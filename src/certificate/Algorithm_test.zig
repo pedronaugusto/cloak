@@ -60,3 +60,26 @@ test "checkEc: each curve's generator passes; another length, a compressed or of
         try std.testing.expectError(error.InvalidPublicKey, A.checkEc(case[0], &compressed));
     }
 }
+
+test "checkEd25519: the base point and RFC 8032's key pass; a y not below p, the identity and small-order points fail" {
+    const hex = std.fmt.hexToBytes;
+    var key: [32]u8 = undefined;
+    // The base point, and RFC 8032 7.1's TEST 1 public key.
+    _ = try hex(&key, "5866666666666666666666666666666666666666666666666666666666666666");
+    try A.checkEd25519(&key);
+    _ = try hex(&key, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+    try A.checkEd25519(&key);
+    for ([_][]const u8{
+        // y = p: not a canonical encoding.
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        // The identity (x = 0, y = 1) and the point of order 2 (x = 0, y = -1).
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        // Points of order 8, x not zero: refused by their order alone.
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    }) |bad| {
+        _ = try hex(&key, bad);
+        try std.testing.expectError(error.InvalidPublicKey, A.checkEd25519(&key));
+    }
+}

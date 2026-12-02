@@ -4,6 +4,19 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+### Added
+
+- `certificates.certificate.Algorithm.checkEd25519`: the checks every Ed25519 public key gets, beside `checkEc` and
+  `checkRsa`, for a key from a certificate, a raw key or one a caller builds (a JWK's x): a canonical encoding of a
+  point on the curve, not the identity or the point of order 2, and of order L, with no small-order component. A
+  certificate's Ed25519 key is checked by it.
+
+### Changed
+
+- A certificate's times are read and written through almanac's calendar (`Date`, `Time`), a new dependency, where
+  cloak counted days by hand and wrote them through `std.time.epoch`; the same times are accepted, refused and
+  written.
+
 ## [0.24.0] - 2026-11-27
 
 ### Breaking

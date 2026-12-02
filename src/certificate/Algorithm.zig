@@ -166,6 +166,15 @@ pub fn checkEc(curve: Curve, point: []const u8) error{InvalidPublicKey}!void {
     }
 }
 
+/// The checks every Ed25519 public key gets, from a certificate, a raw key or built by a caller (a
+/// JWK's x): a canonical encoding of a point on the curve (y below p, an x that exists), not the
+/// identity or the point of order 2 (x = 0), and of order L, with no small-order component.
+pub fn checkEd25519(public: *const [32]u8) error{InvalidPublicKey}!void {
+    @setRuntimeSafety(true);
+    const point = edwards25519.decode(public) orelse return error.InvalidPublicKey;
+    if (point.xIsZero() or !edwards25519.inPrimeOrderSubgroup(&point)) return error.InvalidPublicKey;
+}
+
 /// The checks every RSA public key gets, from a certificate, a raw key or built by a caller (a
 /// JWK's n and e), before it verifies anything: 2048 to 4096 bits, odd, minimal encodings, an odd
 /// exponent of 3 to 2^32-1, and no ROCA fingerprint (CVE-2017-15361: a modulus anyone can factor
@@ -218,9 +227,7 @@ pub fn publicKey(encoded: []const u8) Error!PublicKey {
     }
     if (eql(id, ed_oid)) {
         if (param != null or bytes.len != 32) return error.InvalidPublicKey;
-        // On the curve, not the identity, and of order L: no small-order component.
-        const point = edwards25519.decode(bytes[0..32]) orelse return error.InvalidPublicKey;
-        if (point.xIsZero() or !edwards25519.inPrimeOrderSubgroup(&point)) return error.InvalidPublicKey;
+        try checkEd25519(bytes[0..32]);
         return .{ .ed25519 = bytes };
     }
     if (eql(id, x25519_oid)) {

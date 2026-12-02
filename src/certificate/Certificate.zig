@@ -1,4 +1,5 @@
 //! A bounded borrowed view. The caller owns DER for the view's lifetime.
+const almanac = @import("almanac");
 const Der = @import("../wire/Der.zig");
 pub const Algorithm = @import("Algorithm.zig");
 const Name = @import("Name.zig");
@@ -154,20 +155,11 @@ fn parseTime(e: Der.Element, profile: bool) ParseError!i64 {
     const hour = try digits(s[cursor + 4 ..][0..2]);
     const minute = try digits(s[cursor + 6 ..][0..2]);
     const second = try digits(s[cursor + 8 ..][0..2]);
-    const leap = @mod(year, 4) == 0 and (@mod(year, 100) != 0 or @mod(year, 400) == 0);
-    const days = [_]i64{ 31, if (leap) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-    // Month bounds short-circuit before month - 1 is cast or indexed.
-    if (month < 1 or month > 12 or day < 1 or day > days[@intCast(month - 1)] or hour > 23 or minute > 59 or second > 59) return error.InvalidTime;
-    var total: i64 = 0;
-    var y: i64 = 1970;
-    while (y < year) : (y += 1) total += if (@mod(y, 4) == 0 and (@mod(y, 100) != 0 or @mod(y, 400) == 0)) @as(i64, 366) else 365;
-    while (y > year) {
-        y -= 1;
-        total -= if (@mod(y, 4) == 0 and (@mod(y, 100) != 0 or @mod(y, 400) == 0)) @as(i64, 366) else 365;
-    }
-    // The validated month is in 1..12.
-    for (days[0..@intCast(month - 1)]) |d| total += d;
-    return (total + day - 1) * 86400 + hour * 3600 + minute * 60 + second;
+    // The civil date and time, each field checked against the calendar by almanac (a day of its
+    // month, February 29 only in a leap year, no second 60). Two digits each, so every field fits.
+    const date = almanac.Date.init(@intCast(year), @intCast(month), @intCast(day)) catch return error.InvalidTime;
+    _ = almanac.Time.init(@intCast(hour), @intCast(minute), @intCast(second), 0) catch return error.InvalidTime;
+    return @as(i64, date.days()) * 86400 + hour * 3600 + minute * 60 + second;
 }
 fn digits(s: []const u8) ParseError!i64 {
     @setRuntimeSafety(true);

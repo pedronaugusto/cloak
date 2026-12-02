@@ -4,6 +4,7 @@
 //! types), so a template both write is byte-equal. Everything a verifier would refuse is
 //! refused here first.
 const std = @import("std");
+const almanac = @import("almanac");
 const Builder = @import("../wire/Builder.zig");
 const types = @import("../types.zig");
 const Algorithm = @import("Algorithm.zig");
@@ -418,18 +419,17 @@ fn end(b: *Builder, open: Open) Error!void {
 fn time(b: *Builder, at: std.Io.Timestamp) Error!void {
     @setRuntimeSafety(true);
     const seconds = std.math.cast(u64, types.seconds(at)) orelse return error.InvalidValidity;
-    const epoch: std.time.epoch.EpochSeconds = .{ .secs = seconds };
-    const day = epoch.getEpochDay().calculateYearDay();
-    const month = day.calculateMonthDay();
-    const clock = epoch.getDaySeconds();
-    const year = day.year;
-    if (year > 9999) return error.InvalidValidity;
+    // The instant's civil date by almanac's calendar, which ends at 9999-12-31, and its second of
+    // that day.
+    const date = almanac.Date.fromDays(std.math.cast(i32, seconds / 86400) orelse return error.InvalidValidity) catch return error.InvalidValidity;
+    const of_day: u32 = @intCast(seconds % 86400); // safe: below a day's 86400 seconds
+    const year: u32 = @intCast(date.year.raw()); // safe: on or after 1970, the instant is not negative
     // YYMMDDHHMMSSZ (13 bytes) or YYYYMMDDHHMMSSZ (15), each field zero-padded decimal.
     const generalized = year >= 2050;
     var buffer: [15]u8 = undefined;
     var written: usize = if (generalized) 4 else 2;
     decimal(buffer[0..written], if (generalized) year else year % 100);
-    for ([_]u32{ month.month.numeric(), month.day_index + 1, clock.getHoursIntoDay(), clock.getMinutesIntoHour(), clock.getSecondsIntoMinute() }) |field| {
+    for ([_]u32{ date.month.raw(), date.day.raw(), of_day / 3600, (of_day / 60) % 60, of_day % 60 }) |field| {
         decimal(buffer[written..][0..2], field);
         written += 2;
     }

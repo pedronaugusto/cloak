@@ -199,7 +199,8 @@ fn addAegis(p: *std.Build, m: *std.Build.Module, target: std.Build.ResolvedTarge
     addAssembly(p, m, target);
 }
 
-/// aegis and ladar (which processor features the field routines may use) without the assembly:
+/// aegis, ladar (which processor features the field routines may use) and almanac (a certificate's
+/// civil times) without the assembly:
 /// for a module compiled to one object and never linked (`check`), which COFF cannot hold together
 /// with the assembly's objects, and for a module beside `cloak`'s in one program, which has the
 /// assembly already.
@@ -207,6 +208,7 @@ fn addAegisOnly(p: *std.Build, m: *std.Build.Module, target: std.Build.ResolvedT
     @setRuntimeSafety(true);
     m.addImport("aegis", p.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis"));
     m.addImport("ladar", p.dependency("ladar", .{ .target = target, .optimize = optimize }).module("ladar"));
+    m.addImport("almanac", p.dependency("almanac", .{ .target = target, .optimize = optimize }).module("almanac"));
 }
 
 /// s2n-bignum's routines (src/crypto/vendor, PROVENANCE.md), assembled from its files unchanged:
