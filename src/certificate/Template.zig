@@ -4,6 +4,7 @@
 //! types), so a template both write is byte-equal. Everything a verifier would refuse is
 //! refused here first.
 const std = @import("std");
+const aegis = @import("aegis");
 const almanac = @import("almanac");
 const Builder = @import("../wire/Builder.zig");
 const types = @import("../types.zig");
@@ -423,7 +424,8 @@ fn time(b: *Builder, at: std.Io.Timestamp) Error!void {
     // that day.
     const date = almanac.Date.fromDays(std.math.cast(i32, seconds / 86400) orelse return error.InvalidValidity) catch return error.InvalidValidity;
     const of_day: u32 = @intCast(seconds % 86400); // safe: below a day's 86400 seconds
-    const year: u32 = @intCast(date.year.raw()); // safe: on or after 1970, the instant is not negative
+    // On or after 1970, the instant is not negative: the checked cast never fails here.
+    const year = aegis.int.cast(u32, date.year.raw()) catch return error.InvalidValidity;
     // YYMMDDHHMMSSZ (13 bytes) or YYYYMMDDHHMMSSZ (15), each field zero-padded decimal.
     const generalized = year >= 2050;
     var buffer: [15]u8 = undefined;
