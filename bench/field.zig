@@ -95,7 +95,7 @@ fn element(comptime F: type, seed: u8) !F {
 }
 
 fn row(out: *std.Io.Writer, curve: []const u8, backend: []const u8, operation: []const u8, ns: f64) !void {
-    try out.print("{{\"date\":\"2026-10-25\",\"arch\":\"{s}\",\"curve\":\"{s}\",\"backend\":\"{s}\",\"operation\":\"{s}\",\"ns\":{d:.1}}}\n", .{ @tagName(builtin.cpu.arch), curve, backend, operation, ns });
+    try out.print("{{\"date\":\"2026-10-25\",\"arch\":\"{s}\",\"curve\":\"{s}\",\"backend\":\"{s}\",\"operation\":\"{s}\",\"ns\":{d:.1}}}\n", .{ @tagName(builtin.target.cpu.arch), curve, backend, operation, ns });
 }
 
 fn measure(comptime F: type, comptime curve: []const u8, comptime windows: usize, out: *std.Io.Writer, io: std.Io, name: []const u8, scale: usize) !void {

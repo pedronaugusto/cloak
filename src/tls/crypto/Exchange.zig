@@ -66,7 +66,7 @@ pub const InitError = error{ InvalidEntropy, WeakKey };
 /// X25519 used, not what ML-KEM-1024 would; the ML-KEM key generations are the deepest. A test
 /// holds every bound.
 fn depth(comptime group: Group) usize {
-    const debug = @import("builtin").mode == .debug;
+    const debug = @import("builtin").optimize == .debug;
     return switch (group) {
         .x25519 => if (debug) 64 * 1024 else 32 * 1024,
         .p256, .p384, .p521 => if (debug) 128 * 1024 else 64 * 1024,

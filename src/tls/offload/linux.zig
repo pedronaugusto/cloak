@@ -73,8 +73,8 @@ pub const CryptoInfo = struct {
         const layout = Layout.of(keys.cipher);
         var out: CryptoInfo = .{ .bytes = .init(@splat(0)), .len = @intCast(layout.len) };
         const b = out.bytes.exposeMut();
-        std.mem.writeInt(u16, b[0..2], if (keys.version == .tls13) tls_1_3_version else tls_1_2_version, builtin.cpu.arch.endian());
-        std.mem.writeInt(u16, b[2..4], cipherType(keys.cipher), builtin.cpu.arch.endian());
+        std.mem.writeInt(u16, b[0..2], if (keys.version == .tls13) tls_1_3_version else tls_1_2_version, builtin.target.cpu.arch.endian());
+        std.mem.writeInt(u16, b[2..4], cipherType(keys.cipher), builtin.target.cpu.arch.endian());
         const iv = keys.iv.expose();
         if (keys.cipher == .chacha20_poly1305) {
             b[layout.iv..][0..12].* = iv.*;
@@ -180,7 +180,7 @@ pub const Socket = struct {
         var head: [4]u8 = undefined;
         var head_len: linux.socklen_t = head.len;
         try sockopt(linux.getsockopt(self.fd, sol_tls, optionOf(direction), &head, &head_len));
-        const cipher: Keys.Cipher = switch (std.mem.readInt(u16, head[2..4], builtin.cpu.arch.endian())) {
+        const cipher: Keys.Cipher = switch (std.mem.readInt(u16, head[2..4], builtin.target.cpu.arch.endian())) {
             51 => .aes_128_gcm,
             52 => .aes_256_gcm,
             53 => .aes_128_ccm,

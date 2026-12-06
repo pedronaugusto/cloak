@@ -97,7 +97,7 @@ fn recoverPublic(secret: *const [secret_length]u8) [public_length]u8 {
 
 /// The stack the key derivations and encapsulations reach (X25519 and the labeled HKDF), which
 /// `aegis.secret.scrubbed` erases after each and runs under data-independent timing. A test holds it.
-const secret_stack: usize = if (@import("builtin").mode == .debug) 32 * 1024 else 16 * 1024;
+const secret_stack: usize = if (@import("builtin").optimize == .debug) 32 * 1024 else 16 * 1024;
 
 /// One direction of an HPKE context: the AEAD key, the base nonce and the sequence number.
 pub const Context = struct {

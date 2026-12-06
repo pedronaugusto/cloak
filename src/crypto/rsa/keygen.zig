@@ -90,7 +90,7 @@ pub fn generate(size: Size, source: anytype, out: *Integers) Error!void {
 /// window's table and the products' temporaries. Debug keeps more copies in its frames, and Zig's
 /// own x86_64 backend, which compiles Debug for x86_64 Linux, larger ones than LLVM (37 KiB
 /// measured under LLVM, past 48 KiB there).
-pub const depth = if (@import("builtin").mode == .debug) 64 * 1024 else 32 * 1024;
+pub const depth = if (@import("builtin").optimize == .debug) 64 * 1024 else 32 * 1024;
 
 pub fn generateKernel(size: Size, source: anytype, out: *Integers) Error!void {
     var owner: Secret(State) = .init(undefined);

@@ -7,7 +7,7 @@ const shakedown = @import("shakedown");
 const testdata = @import("testdata");
 test "F23 catalogue_native_receipt_path_token_and_clock (a native receipt binds its request and rechecks expiry at completion)" {
     @setRuntimeSafety(true);
-    if (builtin.os.tag != .macos and builtin.os.tag != .windows) return;
+    if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return;
     const root = testdata.file("verify/fixtures/vectors/p256.der");
     const leaf = testdata.file("verify/fixtures/vectors/leaf.der");
     const request: types.Request = .{ .chain = &.{leaf}, .identity = .{ .dns = "example.com" }, .time = .fromNanoseconds(@as(i96, try std.fmt.parseInt(i64, testdata.file("verify/fixtures/vectors/time.txt"), 10)) * std.time.ns_per_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
@@ -25,7 +25,7 @@ test "F23 catalogue_native_receipt_path_token_and_clock (a native receipt binds 
 
 test "native verification checks a public server against the system's own authorities" {
     @setRuntimeSafety(true);
-    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    if (builtin.target.os.tag != .macos) return error.SkipZigTest;
     const gpa = std.testing.allocator;
     const chain: []const []const u8 = &.{ testdata.file("services/fixtures/public/leaf.der"), testdata.file("services/fixtures/public/intermediate.der"), testdata.file("services/fixtures/public/cross.der") };
     const time = types.instant(try std.fmt.parseInt(i64, std.mem.trimEnd(u8, testdata.file("services/fixtures/public/time.txt"), "\n"), 10));
@@ -46,7 +46,7 @@ test "native verification checks a public server against the system's own author
 
 test "F23 catalogue_native_receipt_path_token_and_clock (a late native receipt rejects a backwards real clock)" {
     @setRuntimeSafety(true);
-    if (builtin.os.tag != .macos and builtin.os.tag != .windows) return;
+    if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return;
     const request: types.Request = .{ .chain = &.{testdata.file("verify/fixtures/vectors/leaf.der")}, .identity = .{ .dns = "example.com" }, .time = .fromNanoseconds(@as(i96, try std.fmt.parseInt(i64, testdata.file("verify/fixtures/vectors/time.txt"), 10)) * std.time.ns_per_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
     var budget: services.Budget = .init(.{});
     const native = try Native.init(std.testing.allocator, &budget, request, .{ .anchors = &.{testdata.file("verify/fixtures/vectors/p256.der")} });
@@ -56,7 +56,7 @@ test "F23 catalogue_native_receipt_path_token_and_clock (a late native receipt r
 
 test "F26 catalogue_verify_job_cancel_alloc_and_late_result (native completion: owned allocation failures without resize)" {
     @setRuntimeSafety(true);
-    if (builtin.os.tag != .macos and builtin.os.tag != .windows) return error.SkipZigTest;
+    if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return error.SkipZigTest;
     var no_resize = shakedown.alloc.NoResize.init(std.testing.allocator);
     try std.testing.checkAllAllocationFailures(no_resize.allocator(), nativeAllocations, .{});
 }
@@ -77,7 +77,7 @@ fn nativeAllocations(gpa: std.mem.Allocator) !void {
 
 test "F26 catalogue_verify_job_cancel_alloc_and_late_result (native completion: repeated release keeps the owned heap and budget bounded)" {
     @setRuntimeSafety(true);
-    if (builtin.os.tag != .macos and builtin.os.tag != .windows) return error.SkipZigTest;
+    if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return error.SkipZigTest;
     var counting = shakedown.alloc.Counting.init(std.testing.allocator);
     for (0..256) |_| {
         try nativeAllocations(counting.allocator());

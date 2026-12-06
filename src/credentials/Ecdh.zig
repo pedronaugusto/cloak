@@ -13,7 +13,7 @@ const aegis = @import("aegis");
 
 /// Stack a derivation or an agreement reaches below its entry, erased when it returns; a test
 /// measures both curves against it in each build mode.
-const secret_stack: usize = if (@import("builtin").mode == .debug) 32 * 1024 else 24 * 1024;
+const secret_stack: usize = if (@import("builtin").optimize == .debug) 32 * 1024 else 24 * 1024;
 
 /// ECDH on one of cloak's curves (`crypto/weierstrass.zig`): the base point's comb or walk for a
 /// public key, the signed-window walk over the peer's multiples for an agreement.

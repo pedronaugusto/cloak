@@ -12,16 +12,16 @@ const builtin = @import("builtin");
 
 /// The stack HMAC over a secret reaches, with room (about 3.5 KiB optimized on AArch64, the
 /// TLS 1.2 PRF the deepest; Debug frames are several times larger).
-pub const depth = if (builtin.mode == .debug) 32 * 1024 else 8 * 1024;
+pub const depth = if (builtin.optimize == .debug) 32 * 1024 else 8 * 1024;
 /// The stack a record or mask kernel reaches, with room (under 2 KiB optimized): every record
 /// pays for this scrub, so it is the records' own.
-pub const record_depth = if (builtin.mode == .debug) 32 * 1024 else 4 * 1024;
+pub const record_depth = if (builtin.optimize == .debug) 32 * 1024 else 4 * 1024;
 /// The stack an AES kernel reaches where std runs AES in software (x86_64 without AES-NI and
 /// AVX, AArch64 without its AES instructions), with room: the software rounds keep the key
 /// schedule and their tables in std's frames, about 19 KiB optimized and 88 KiB in Debug on
 /// x86_64 (AES-256-GCM the deepest). There the AES kernels erase this; ChaCha20's keep the
 /// records' own.
-pub const software_aes_depth = if (builtin.mode == .debug) 128 * 1024 else 32 * 1024;
+pub const software_aes_depth = if (builtin.optimize == .debug) 128 * 1024 else 32 * 1024;
 
 /// What a kernel of the AEAD `A` erases: every AEAD here but ChaCha20-Poly1305 is AES's.
 fn aeadDepth(comptime A: type) usize {

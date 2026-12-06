@@ -133,7 +133,7 @@ pub fn addDir(t: *Trust, io: std.Io, path: []const u8, options: LoadOptions) Add
 }
 pub fn addSystem(t: *Trust, io: std.Io, options: LoadOptions) AddSystemError!void {
     @setRuntimeSafety(true);
-    if (builtin.os.tag == .macos or builtin.os.tag == .windows) return t.systemLoad(io, options.limits);
+    if (builtin.target.os.tag == .macos or builtin.target.os.tag == .windows) return t.systemLoad(io, options.limits);
     // The system-file loader shares one deadline across all fallback paths.
     try t.systemTimed(io, options);
 }
@@ -262,7 +262,7 @@ fn directory(t: *Trust, io: std.Io, path: []const u8, limits: Limits) AddDirErro
 /// are trusted besides the system's, by the portable verifier.
 fn systemLoad(t: *Trust, io: std.Io, limits: Limits) AddSystemError!void {
     @setRuntimeSafety(true);
-    switch (builtin.os.tag) {
+    switch (builtin.target.os.tag) {
         .macos => t.system = .macos,
         .windows => t.system = .windows,
         .linux => try t.firstBundle(io, &.{ "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem" }, limits),

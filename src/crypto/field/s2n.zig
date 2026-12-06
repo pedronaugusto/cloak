@@ -13,9 +13,9 @@ const ladar = @import("ladar");
 
 /// Whether s2n-bignum's assembly is in this build: x86_64, and AArch64 where the object format
 /// is ELF or Mach-O (its AArch64 files carry no COFF directives).
-pub const assembly = switch (builtin.cpu.arch) {
+pub const assembly = switch (builtin.target.cpu.arch) {
     .x86_64 => true,
-    .aarch64 => builtin.os.tag != .windows,
+    .aarch64 => builtin.target.os.tag != .windows,
     else => false,
 };
 
@@ -36,14 +36,14 @@ pub inline fn chosen() Variant {
 
 /// Whether this processor runs the plain routines at all: on x86_64 they need BMI2 and ADX.
 pub fn plainRuns() bool {
-    if (builtin.cpu.arch != .x86_64) return true;
+    if (builtin.target.cpu.arch != .x86_64) return true;
     return ladar.has(.x86_bmi2_adx);
 }
 
 /// The variant the target alone decides, if it does.
-const fixed: ?Variant = switch (builtin.cpu.arch) {
+const fixed: ?Variant = switch (builtin.target.cpu.arch) {
     .x86_64 => if (ladar.guaranteed.contains(.x86_bmi2_adx)) .plain else null,
-    .aarch64 => if (builtin.os.tag.isDarwin()) .alt else if (builtin.os.tag == .linux) null else .plain,
+    .aarch64 => if (builtin.target.os.tag.isDarwin()) .alt else if (builtin.target.os.tag == .linux) null else .plain,
     else => null,
 };
 
@@ -58,7 +58,7 @@ const asked = struct {
             .plain => return .plain,
             .alt => return .alt,
         }
-        const variant: Variant = switch (builtin.cpu.arch) {
+        const variant: Variant = switch (builtin.target.cpu.arch) {
             .x86_64 => if (ladar.has(.x86_bmi2_adx)) .plain else .alt,
             .aarch64 => if (wideMultiplier()) .alt else .plain,
             else => unreachable, // unreachable: `assembly` holds only on x86_64 and AArch64
@@ -86,7 +86,7 @@ test "s2n-bignum's cached choice holds either variant" {
 }
 
 test "on x86_64 the plain routines run exactly where ladar finds BMI2 and ADX" {
-    if (builtin.cpu.arch != .x86_64) return error.SkipZigTest;
+    if (builtin.target.cpu.arch != .x86_64) return error.SkipZigTest;
     try std.testing.expectEqual(ladar.has(.x86_bmi2_adx), plainRuns());
     try std.testing.expectEqual(@as(Variant, if (ladar.has(.x86_bmi2_adx)) .plain else .alt), chosen());
 }
@@ -100,7 +100,7 @@ test "on x86_64 the plain routines run exactly where ladar finds BMI2 and ADX" {
 /// design keeps model reads out), and a family-wide model query waits for a second user; so this
 /// read, cloak's only one, stays here, the one place cloak asks the processor itself.
 fn wideMultiplier() bool {
-    if (builtin.os.tag != .linux) return false;
+    if (builtin.target.os.tag != .linux) return false;
     if (std.os.linux.getauxval(std.elf.AT.HWCAP) & (1 << 11) == 0) return false;
     // MIDR_EL1, which the kernel emulates for user space under HWCAP_CPUID
     const midr = asm volatile ("mrs %[midr], midr_el1"

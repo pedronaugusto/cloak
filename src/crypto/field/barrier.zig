@@ -6,7 +6,7 @@ const builtin = @import("builtin");
 pub inline fn barrier(value: u64) u64 {
     var v = value;
     if (@inComptime()) return v;
-    switch (builtin.cpu.arch) {
+    switch (builtin.target.cpu.arch) {
         .x86_64, .aarch64 => asm volatile (""
             : [v] "+r" (v),
         ),

@@ -330,7 +330,7 @@ test "a custom verifier that is canceled cancels the open, and sends the peer no
 }
 
 test "C2 session checks a snapshot of the system's policy with the system, and its own roots besides" {
-    if (@import("builtin").os.tag != .macos and @import("builtin").os.tag != .windows) return error.SkipZigTest;
+    if (@import("builtin").target.os.tag != .macos and @import("builtin").target.os.tag != .windows) return error.SkipZigTest;
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();

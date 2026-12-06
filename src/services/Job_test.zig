@@ -177,7 +177,7 @@ test "F26 catalogue_verify_job_cancel_alloc_and_late_result (path cleanup releas
 
 test "F26 catalogue_verify_job_cancel_alloc_and_late_result (abandoned during evaluation, the result is reaped outside the guard)" {
     @setRuntimeSafety(true);
-    if (builtin.os.tag != .macos and builtin.os.tag != .windows) return error.SkipZigTest;
+    if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return error.SkipZigTest;
     const root = testdata.file("verify/fixtures/vectors/p256.der");
     const leaf = testdata.file("verify/fixtures/vectors/leaf.der");
     const req: types.Request = .{ .chain = &.{leaf}, .identity = .{ .dns = "example.com" }, .time = .fromNanoseconds(@as(i96, try std.fmt.parseInt(i64, testdata.file("verify/fixtures/vectors/time.txt"), 10)) * std.time.ns_per_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
@@ -205,7 +205,7 @@ fn execute(job: Job) anyerror!void {
 }
 test "F26 catalogue_verify_job_cancel_alloc_and_late_result (a concurrent abandon retains the charge until reaped)" {
     @setRuntimeSafety(true);
-    if (builtin.os.tag != .macos and builtin.os.tag != .windows) return error.SkipZigTest;
+    if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return error.SkipZigTest;
     var threaded = std.Io.Threaded.init(std.testing.allocator, .{ .concurrent_limit = .limited(1) });
     defer threaded.deinit();
     const io = threaded.io();

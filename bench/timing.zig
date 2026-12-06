@@ -288,7 +288,7 @@ fn report(out: *std.Io.Writer, row: Row, r: leak.Report) !void {
 /// Data-independent timing (Arm FEAT_DIT): on, the listed instructions take time independent of
 /// their data, and on Apple's M3 and later the data-memory prefetcher stops reading secrets.
 fn setDit() void {
-    if (@import("builtin").cpu.arch != .aarch64) return;
+    if (@import("builtin").target.cpu.arch != .aarch64) return;
     asm volatile ("msr s3_3_c4_c2_5, %[on]"
         :
         : [on] "r" (@as(u64, 1 << 24)),

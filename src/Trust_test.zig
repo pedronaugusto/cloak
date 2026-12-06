@@ -140,7 +140,7 @@ test "trust native system policy keeps explicit anchors besides it" {
 
 test "trust Linux system bundle freezes into the indexed explicit store" {
     @setRuntimeSafety(true);
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    if (builtin.target.os.tag != .linux) return error.SkipZigTest;
     var trust = Trust.init(std.testing.allocator);
     defer trust.deinit();
     try trust.addSystem(std.testing.io, .{ .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } } });

@@ -5,7 +5,7 @@ const types = @import("../types.zig");
 const testdata = @import("testdata");
 test "service macOS scoped anchors selected chain and policy rejection offline" {
     @setRuntimeSafety(true);
-    if (builtin.os.tag != .macos) return;
+    if (builtin.target.os.tag != .macos) return;
     const root = testdata.file("verify/fixtures/vectors/p256.der");
     const leaf = testdata.file("verify/fixtures/vectors/leaf.der");
     var request: types.Request = .{ .chain = &.{leaf}, .identity = .{ .dns = "example.com" }, .time = .fromNanoseconds(@as(i96, try std.fmt.parseInt(i64, testdata.file("verify/fixtures/vectors/time.txt"), 10)) * std.time.ns_per_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
@@ -20,7 +20,7 @@ test "service macOS scoped anchors selected chain and policy rejection offline" 
 }
 test "service macOS Security opens once and refuses a missing framework or symbol" {
     @setRuntimeSafety(true);
-    if (builtin.os.tag != .macos) return;
+    if (builtin.target.os.tag != .macos) return;
     const table = try Native.Security.load();
     try std.testing.expectEqual(table, try Native.Security.load());
     var refused: Native.Security = undefined;

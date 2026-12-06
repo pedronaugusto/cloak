@@ -7,7 +7,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const instructions = @import("sha1/armv8.zig");
 
-const accelerated = builtin.cpu.arch == .aarch64 and builtin.zig_backend != .stage2_c and builtin.cpu.has(.aarch64, .sha2);
+const accelerated = builtin.target.cpu.arch == .aarch64 and builtin.zig_backend != .stage2_c and builtin.target.cpu.has(.aarch64, .sha2);
 pub const Sha1 = if (accelerated) Armv8 else std.crypto.hash.Sha1;
 
 /// The ARMv8 compression behind std's streaming shape.

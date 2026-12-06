@@ -23,7 +23,7 @@ pub const Path = enum { fast, generic };
 /// The path a k-limb modulus takes in this process.
 pub fn path(k: usize) Path {
     if (k % 8 != 0) return .generic;
-    return switch (builtin.cpu.arch) {
+    return switch (builtin.target.cpu.arch) {
         .aarch64 => .fast,
         // The x86_64 fast routines use mulx, adcx and adox: the processor runs them exactly
         // when it runs s2n-bignum's plain forms.

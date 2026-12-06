@@ -69,7 +69,7 @@ test "C9.1 the write direction's count from bytes: ceil(2n / 1025) full-size rec
 }
 
 test "C9.1 the kernel probe: what this FreeBSD kernel's record layer takes, keys once a direction" {
-    if (comptime builtin.os.tag != .freebsd) return error.SkipZigTest;
+    if (comptime builtin.target.os.tag != .freebsd) return error.SkipZigTest;
     const caps = ktls.probe();
     var any = false;
     for ([_]Keys.Version{ .tls12, .tls13 }) |version| for (std.enums.values(Keys.Cipher)) |cipher| for ([_]Keys.Direction{ .read, .write }) |direction| {
@@ -86,7 +86,7 @@ test "C9.1 the kernel probe: what this FreeBSD kernel's record layer takes, keys
 }
 
 test "C9.1 a record size limit keeps FreeBSD's write direction in software" {
-    if (comptime builtin.os.tag != .freebsd) return error.SkipZigTest;
+    if (comptime builtin.target.os.tag != .freebsd) return error.SkipZigTest;
     var keys = keysOf(.tls13, .aes_128_gcm, 0);
     defer keys.deinit();
     keys.max_payload = 1024;
@@ -408,7 +408,7 @@ fn run(suite: Suite) !void {
 }
 
 test "C9.1 TLS 1.3 through FreeBSD's kernel record layer, every cipher it has: records of 1, 1200, 2^14 and 2^14 + 1 bytes each way, a file by sendfile, the record counts, then close_notify" {
-    if (comptime builtin.os.tag != .freebsd) return error.SkipZigTest;
+    if (comptime builtin.target.os.tag != .freebsd) return error.SkipZigTest;
     var ran: usize = 0;
     for ([_]Suite{ .aes_128_gcm_sha256, .aes_256_gcm_sha384, .chacha20_poly1305_sha256 }) |suite| {
         run(suite) catch |err| switch (err) {
@@ -421,7 +421,7 @@ test "C9.1 TLS 1.3 through FreeBSD's kernel record layer, every cipher it has: r
 }
 
 test "C9.1 TLS 1.2 through FreeBSD's kernel record layer, every cipher it has: records of 1, 1200, 2^14 and 2^14 + 1 bytes each way, a file by sendfile, the record counts, then close_notify" {
-    if (comptime builtin.os.tag != .freebsd) return error.SkipZigTest;
+    if (comptime builtin.target.os.tag != .freebsd) return error.SkipZigTest;
     var ran: usize = 0;
     for ([_]Suite{ .ecdhe_ecdsa_aes_128_gcm_sha256, .ecdhe_ecdsa_aes_256_gcm_sha384, .ecdhe_ecdsa_chacha20_poly1305_sha256 }) |suite| {
         run(suite) catch |err| switch (err) {
@@ -434,7 +434,7 @@ test "C9.1 TLS 1.2 through FreeBSD's kernel record layer, every cipher it has: r
 }
 
 test "C9.1 a KeyUpdate under FreeBSD's kernel, which takes keys once: the peer's ends the connection with an alert the kernel seals; its own is refused and the close goes out" {
-    if (comptime builtin.os.tag != .freebsd) return error.SkipZigTest;
+    if (comptime builtin.target.os.tag != .freebsd) return error.SkipZigTest;
     if (!ktls.probe().supports(.tls13, .aes_128_gcm, .read)) return error.SkipZigTest;
     var out: [1 << 16]u8 = undefined;
     var lengths: std.ArrayList(usize) = .empty;

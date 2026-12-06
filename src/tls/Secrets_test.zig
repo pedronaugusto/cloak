@@ -3,6 +3,7 @@
 //! carrier, at every point a caller may let it go: mid-handshake, connected, after key updates,
 //! closed or failed. The key log is the one intentional export of secrets: its sink is the
 //! caller's, outside cloak's confidentiality, and these tests read their needles from it.
+const builtin = @import("builtin");
 const std = @import("std");
 const Connection = @import("Connection.zig");
 const Session = @import("Session.zig");
@@ -190,8 +191,9 @@ const Needles = struct {
 
 /// Released memory is searched only in the builds that ship (the ReleaseFast tier): with runtime
 /// safety on, `Allocator.free` and `self.* = undefined` overwrite it before the allocator sees it,
-/// so it would show nothing of what an owner left. The stack is searched in every build.
-const heap_searched = !std.debug.runtime_safety;
+/// so it would show nothing of what an owner left. The stack is searched in every build. This
+/// test is in the root module, whose mode std and cloak take.
+const heap_searched = !builtin.optimize.runtimeSafety();
 
 /// The stack below a caller's frame as the calls it made left it: a frame at the depth of those
 /// calls overlays theirs. What no owner names (by-value arguments and results, std's key

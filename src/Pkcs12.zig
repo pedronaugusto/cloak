@@ -39,7 +39,7 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, options: Options) ParseE
     return aegis.secret.scrubbed(parse_stack, parseFile, .{ gpa, bytes, options });
 }
 
-const parse_stack: usize = if (@import("builtin").mode == .debug) 128 * 1024 else 64 * 1024;
+const parse_stack: usize = if (@import("builtin").optimize == .debug) 128 * 1024 else 64 * 1024;
 
 /// The key's certificate and its issuers, leaf first: what `Identity.init` takes.
 pub fn chain(self: *const Pkcs12) []const []const u8 {
