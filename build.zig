@@ -144,7 +144,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     session_module.addImport("cloak", package.module("cloak"));
     const session_example = b.addTest(.{ .name = "cloak-readme-session", .root_module = session_module });
     b.step("check-session", "Compile the documented session example against the public surface").dependOn(&b.addRunArtifact(session_example).step);
-    preflight.addConsumerCheck(b, p, .{ .package = "cloak", .modules = &.{"cloak"}, .packages = &.{ p.dependency("aegis", .{ .target = target, .optimize = optimize }), p.dependency("ladar", .{ .target = target, .optimize = optimize }) }, .program = p.path("ci/consumer.zig") });
+    preflight.addConsumerCheck(b, p, .{ .package = "cloak", .modules = &.{"cloak"}, .program = p.path("ci/consumer.zig") });
 }
 
 /// One module: certificates and TLS are namespaces of the root. TLS builds on certificates, which
