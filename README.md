@@ -4,7 +4,7 @@ Work in progress: credentials, certificate verification and a TLS 1.3 and TLS 1.
 
 ## Install
 
-Requires Zig 0.17.0. Pin a reviewed commit:
+Requires Zig 0.17.1. Pin a reviewed commit:
 
 ```sh
 zig fetch --save git+https://github.com/pedronaugusto/cloak#<commit>

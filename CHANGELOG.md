@@ -13,6 +13,7 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Changed
 
+- Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
 - Development on preflight fab26f2, and the workflow generated for its ci, release and nightly tiers.
 - A certificate's times are read and written through almanac's calendar (`Date`, `Time`), a new dependency, where
   cloak counted days by hand and wrote them through `std.time.epoch`; the same times are accepted, refused and
