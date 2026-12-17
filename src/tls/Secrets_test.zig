@@ -5,6 +5,7 @@
 //! caller's, outside cloak's confidentiality, and these tests read their needles from it.
 const builtin = @import("builtin");
 const std = @import("std");
+const aegis = @import("aegis");
 const Connection = @import("Connection.zig");
 const Session = @import("Session.zig");
 const Datagram = @import("dtls/Datagram.zig");
@@ -198,13 +199,20 @@ const heap_searched = !builtin.optimize.runtimeSafety();
 /// The stack below a caller's frame as the calls it made left it: a frame at the depth of those
 /// calls overlays theirs. What no owner names (by-value arguments and results, std's key
 /// schedules and hash states, spills) is erased by the scrubbed kernels, so no secret may remain.
-/// The buffer is taken before the calls, so taking it overwrites nothing of theirs.
+/// The buffer is taken before the calls, so taking it overwrites nothing of theirs, and the
+/// window is zeroed then: a test runner's worker runs its tests one after another on one stack,
+/// so what an earlier test left below this frame is no secret these calls left.
 const Stack = struct {
     const window = 512 * 1024;
+    /// Past the window, the frame `capture` takes beside it.
+    const margin = 64 * 1024;
     bytes: *[window]u8,
 
-    fn init() !Stack {
-        return .{ .bytes = try std.heap.page_allocator.create([window]u8) };
+    /// Inline, so the window is zeroed from the caller's frame, where `capture` reads it from.
+    inline fn init() !Stack {
+        const bytes = try std.heap.page_allocator.create([window]u8);
+        aegis.secret.scrubStack(window + margin);
+        return .{ .bytes = bytes };
     }
 
     fn deinit(self: *Stack) void {
@@ -303,6 +311,23 @@ test "F93 catalogue_secret_diagnostics_and_release_campaign (streams: both ends 
             return err;
         };
     }
+}
+
+/// Copies of `secret` over the stack below the caller's frame, past the window a release below it
+/// reads: what an earlier test of a worker's could have left there.
+noinline fn plant(secret: *const [32]u8) void {
+    var below: [Stack.window + 2 * Stack.margin]u8 = undefined;
+    for (0..below.len / secret.len) |i| below[i * secret.len ..][0..secret.len].* = secret.*;
+    asm volatile (""
+        :
+        : [below] "r" (&below),
+        : .{ .memory = true });
+}
+
+test "F93 catalogue_secret_diagnostics_and_release_campaign (streams: a key an earlier call left on the stack is not one the release left)" {
+    plant(pki.p256_secret[0..32]);
+    defer aegis.secret.scrubStack(Stack.window + 2 * Stack.margin);
+    try releaseStream(.{ .client_suites = &.{.aes_128_gcm_sha256} }, .created, 16);
 }
 
 /// The keys of every epoch `dtls` holds: record keys, DTLS 1.3's sequence number keys and
