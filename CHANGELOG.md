@@ -14,7 +14,7 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 ### Changed
 
 - Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
-- Development on preflight 8a44524, and the workflow generated for its ci, release and nightly tiers (its Linux release legs in pairs, its Windows links in one job and its riscv64 suite in three shards).
+- Development on preflight 67c59be, and the workflow generated for its ci, release and nightly tiers (its Linux release legs in pairs, its Windows links in one job and its riscv64 suite in three shards).
 - A certificate's times are read and written through almanac's calendar (`Date`, `Time`), a new dependency, where
   cloak counted days by hand and wrote them through `std.time.epoch`; the same times are accepted, refused and
   written.
