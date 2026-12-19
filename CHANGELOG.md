@@ -19,6 +19,11 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   cloak counted days by hand and wrote them through `std.time.epoch`; the same times are accepted, refused and
   written.
 
+### Fixed
+
+- RSA-OAEP decryption (`PrivateKey.decrypt`) compiles for a 32-bit target: the separator's offset slices the
+  message as a usize, where a u64 was refused.
+
 ## [0.24.0] - 2026-11-27
 
 ### Breaking

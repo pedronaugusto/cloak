@@ -155,7 +155,9 @@ pub fn decode(scheme: Oaep, em: []const u8, out: []u8) DecodeError![]u8 {
     good &= ~looking & ~invalid;
     // Whether the encoding held is the decryption's one public answer.
     if (ct.barrier(good) == 0) return error.DecryptionFailed;
-    const message = db[h + index + 1 ..];
+    // The separator's offset is inside db, so it fits any usize: truncated, where a checked
+    // cast would compare the secret offset on a 32-bit target.
+    const message = db[h + @as(usize, @truncate(index)) + 1 ..];
     @memcpy(out[0..message.len], message);
     return out[0..message.len];
 }
