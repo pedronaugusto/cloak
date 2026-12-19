@@ -4,6 +4,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-19
+
 ### Breaking
 
 - Post-handshake authentication counts its exchanges in one atomic word of the target's size, so it builds on every
