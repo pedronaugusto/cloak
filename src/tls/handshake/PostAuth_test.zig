@@ -48,3 +48,32 @@ test "C10 post-handshake auth is a stream's: QUIC and datagrams refuse the optio
     const server = try Server.init(gpa, .{ .credentials = &credentials, .post_handshake_auth = true });
     server.deinit();
 }
+
+test "C10 post-handshake requests stop at the most a connection counts: no context repeats" {
+    const gpa = std.testing.allocator;
+    const transcripts = base();
+    // The last request a connection counts carries the largest number as its context.
+    const last_post = try PostAuth.init(gpa, .server, .aes_128_gcm_sha256, &transcripts, false, false, &.{}, &.{});
+    defer last_post.deinit();
+    last_post.requests = PostAuth.max_generation - 1;
+    var buf: [256]u8 = undefined;
+    const last = try last_post.request(&buf);
+    try expect.equal(PostAuth.max_generation, last.number);
+    var context: [8]u8 = undefined;
+    std.mem.writeInt(u64, &context, PostAuth.max_generation, .big);
+    try expect.equalSlices(u8, &context, last.message[5..13]);
+    // Past it the server builds nothing: the count stays and no exchange starts.
+    const full = try PostAuth.init(gpa, .server, .aes_128_gcm_sha256, &transcripts, false, false, &.{}, &.{});
+    defer full.deinit();
+    full.requests = PostAuth.max_generation;
+    try expect.failure(error.RequestLimit, full.request(&buf));
+    try expect.equal(PostAuth.max_generation, full.requests);
+    try std.testing.expect(full.exchange == null);
+    // A client that has answered as many refuses the next request: its generation never wraps.
+    const client = try PostAuth.init(gpa, .client, .aes_128_gcm_sha256, &transcripts, false, false, &.{}, &.{});
+    defer client.deinit();
+    client.outcome.store(@fromBackingInt(@intCast(@as(usize, @intCast(PostAuth.max_generation)) << 1)), .release);
+    try expect.failure(error.HandshakeLimit, client.onRequest(last.message, &.{}));
+    try expect.equal(PostAuth.Outcome{ .generation = PostAuth.max_generation, .authenticated = false }, client.result());
+    try std.testing.expect(client.exchange == null);
+}

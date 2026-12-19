@@ -4,6 +4,20 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+### Breaking
+
+- Post-handshake authentication counts its exchanges in one atomic word of the target's size, so it builds on every
+  target, wasm32 among them (which has no 64-bit atomics): a connection makes at most 2^63 - 1 requests on a 64-bit
+  target and 2^31 - 1 on a 32-bit one. `tls.Connection.requestCertificate` and `tls.Session.requestCertificate`
+  refuse one past that with `error.RequestLimit`, the connection going on, where a context would repeat; a client
+  asked past it ends the connection with `HandshakeLimit`. `tls.Connection.RequestError` and
+  `tls.Session.RequestError` gain `RequestLimit`: an exhaustive switch over either needs the arm.
+- `Trust.addFile`, `Trust.addDir` and `Trust.addSystem`, with `Trust.AddFileError`, `Trust.AddDirError` and
+  `Trust.AddSystemError` (the same as `certificates.Trust.addFile`, `certificates.Trust.addDir`,
+  `certificates.Trust.addSystem`, `certificates.Trust.AddFileError`, `certificates.Trust.AddDirError` and
+  `certificates.Trust.AddSystemError`), are refused by name on a freestanding target, which has no file system, where
+  they failed inside std: roots come from bytes there, through `Trust.addDer` and `Trust.addPem`.
+
 ### Added
 
 - `certificates.certificate.Algorithm.checkEd25519`: the checks every Ed25519 public key gets, beside `checkEc` and

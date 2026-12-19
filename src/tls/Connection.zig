@@ -920,6 +920,10 @@ pub const RequestError = SendError || error{
     PostAuthUnavailable,
     /// The last request has no checked answer yet.
     RequestOutstanding,
+    /// The connection has made the most requests it counts, 2^63 - 1 on a 64-bit target and
+    /// 2^31 - 1 on a 32-bit one, so another would repeat a context. The connection goes on; a
+    /// new connection asks again.
+    RequestLimit,
 };
 
 /// Asks the client for a certificate (RFC 8446 section 4.6.2), as the write half: a
@@ -941,6 +945,7 @@ pub fn requestCertificate(self: *Connection) RequestError!u64 {
     var buf: [256 + @import("handshake/Authorities.zig").max_bytes]u8 = undefined;
     const made = post.request(&buf) catch |err| switch (err) {
         error.RequestOutstanding => return error.RequestOutstanding,
+        error.RequestLimit => return error.RequestLimit,
         else => |e| return self.writeFailed(e),
     };
     self.budgetWrite(4, 2 * max_content) catch |err| return self.writeFailed(err);

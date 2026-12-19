@@ -32,9 +32,14 @@ pub const Limits = struct {
 pub const AddDerError = std.mem.Allocator.Error || certificate.ParseError || error{TrustLimit};
 pub const AddPemError = AddDerError || error{ InvalidPem, InvalidPadding, InvalidCharacter };
 pub const LoadOptions = struct { limits: Limits = .{}, timeout: std.Io.Timeout = .none };
-pub const AddFileError = AddPemError || aegis.own.ReadFileError || std.Io.Dir.OpenError || std.Io.Dir.Iterator.Error || std.Io.ConcurrentError || std.Io.Cancelable || std.Io.Timeout.Error;
-pub const AddDirError = AddFileError || std.Io.Dir.OpenError || std.Io.Dir.Iterator.Error;
-pub const AddSystemError = AddDirError || error{ SystemTrustUnavailable, UnsupportedPlatform };
+/// Whether the target has a file system to load roots from. A freestanding one has none (std
+/// has no directory for it), so there the loaders and their error sets are refused by name and
+/// roots come from bytes, through `addDer` and `addPem`.
+const has_files = builtin.target.os.tag != .freestanding;
+const no_files = "cloak's trust loaders read files and directories, which a freestanding target does not have: add roots from bytes with addDer or addPem";
+pub const AddFileError = if (has_files) AddPemError || aegis.own.ReadFileError || std.Io.Dir.OpenError || std.Io.Dir.Iterator.Error || std.Io.ConcurrentError || std.Io.Cancelable || std.Io.Timeout.Error else @compileError(no_files);
+pub const AddDirError = if (has_files) AddFileError || std.Io.Dir.OpenError || std.Io.Dir.Iterator.Error else @compileError(no_files);
+pub const AddSystemError = if (has_files) AddDirError || error{ SystemTrustUnavailable, UnsupportedPlatform } else @compileError(no_files);
 pub const FreezeError = certificate.Issuers.InitError || error{ NoTrustAnchors, GenerationExhausted };
 
 pub fn init(gpa: std.mem.Allocator) Trust {
@@ -124,15 +129,21 @@ fn importPem(comptime system_bundle: bool, t: *Trust, pem: []const u8, limits: L
 
 /// Loading occurs before traffic. Finite deadlines use caller-provided Io concurrency;
 /// cancellation joins the loader before rolling back borrowed builder memory.
-pub fn addFile(t: *Trust, io: std.Io, path: []const u8, options: LoadOptions) AddFileError!void {
+/// Where the target has no file system, refused by name.
+pub const addFile = if (has_files) addFileImpl else @compileError(no_files);
+fn addFileImpl(t: *Trust, io: std.Io, path: []const u8, options: LoadOptions) AddFileError!void {
     @setRuntimeSafety(true);
     try t.load(io, path, options, .file);
 }
-pub fn addDir(t: *Trust, io: std.Io, path: []const u8, options: LoadOptions) AddDirError!void {
+/// Every certificate file of a directory. Where the target has no file system, refused by name.
+pub const addDir = if (has_files) addDirImpl else @compileError(no_files);
+fn addDirImpl(t: *Trust, io: std.Io, path: []const u8, options: LoadOptions) AddDirError!void {
     @setRuntimeSafety(true);
     try t.load(io, path, options, .directory);
 }
-pub fn addSystem(t: *Trust, io: std.Io, options: LoadOptions) AddSystemError!void {
+/// The system's trust store. Where the target has no file system, refused by name.
+pub const addSystem = if (has_files) addSystemImpl else @compileError(no_files);
+fn addSystemImpl(t: *Trust, io: std.Io, options: LoadOptions) AddSystemError!void {
     @setRuntimeSafety(true);
     if (builtin.target.os.tag == .macos or builtin.target.os.tag == .windows) return t.systemLoad(io, options.limits);
     // The system-file loader shares one deadline across all fallback paths.

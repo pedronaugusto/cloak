@@ -173,13 +173,23 @@ pub fn result(self: *const PostAuth) Outcome {
     return self.outcome.load(.acquire).unpack();
 }
 
+/// The most exchanges one connection counts. The outcome is one atomic word of the target's
+/// size, the generation shifted left by one and the verdict in the low bit, so either half reads
+/// a generation with its own verdict on every target, wasm32 too (it has no 64-bit atomics):
+/// 2^63 - 1 on a 64-bit target, 2^31 - 1 on a 32-bit one. A server's request past it is refused
+/// (`RequestLimit`) and a client's ends the connection (`HandshakeLimit`), so a generation never
+/// wraps and no request's context repeats on the connection.
+pub const max_generation: u64 = std.math.maxInt(usize) >> 1;
+
 /// An `Outcome` in one word: the generation shifted left by one, the verdict in the low bit.
-const Packed = enum(u64) {
+const Packed = enum(usize) {
     none = 0,
     _,
 
     fn pack(outcome: Outcome) Packed {
-        return @fromBackingInt((outcome.generation << 1) | @intFromBool(outcome.authenticated));
+        aegis.assert.invariant(outcome.generation <= max_generation, "a generation stays within the word");
+        const generation: usize = @intCast(outcome.generation);
+        return @fromBackingInt((generation << 1) | @intFromBool(outcome.authenticated));
     }
 
     fn unpack(self: Packed) Outcome {
@@ -229,10 +239,12 @@ fn digestLength(self: *const PostAuth) usize {
 
 /// A CertificateRequest after the handshake, in the read half. A request while the last answer
 /// still waits for the write half is a second one outstanding, and refused. The answer is ready
-/// (`answered`) at once or after the services it asks for.
+/// (`answered`) at once or after the services it asks for. A request past the exchanges one
+/// connection counts (`max_generation`) is past the client's bounds: `HandshakeLimit`.
 pub fn onRequest(self: *PostAuth, msg: []const u8, credentials: []const Terms.ClientCredential) Error!void {
     @setRuntimeSafety(true);
     if (self.holder.load(.acquire) != .read) return error.UnexpectedMessage;
+    if (self.result().generation >= max_generation) return error.HandshakeLimit;
     _ = self.machine.client.step(.request) catch return error.UnexpectedMessage;
     const parsed = try Messages.certificateRequest(msg);
     const ex = try self.startExchange();
@@ -375,11 +387,14 @@ pub const Request = struct {
 
 /// Builds the next CertificateRequest into `out`, in the write half: a context of its own (the
 /// request's number, never repeated on the connection) and the signature schemes the handshake's
-/// request named. `RequestOutstanding` while the last one has no checked answer. The read half
-/// takes the answer only once `publish` hands the request over, after it is sealed.
-pub fn request(self: *PostAuth, out: []u8) (Error || error{RequestOutstanding})!Request {
+/// request named. `RequestOutstanding` while the last one has no checked answer, `RequestLimit`
+/// once the connection has made the most it counts (`max_generation`), so no context repeats.
+/// The read half takes the answer only once `publish` hands the request over, after it is
+/// sealed.
+pub fn request(self: *PostAuth, out: []u8) (Error || error{ RequestOutstanding, RequestLimit })!Request {
     @setRuntimeSafety(true);
     if (self.holder.load(.acquire) != .write) return error.RequestOutstanding;
+    if (self.requests >= max_generation) return error.RequestLimit;
     aegis.assert.invariant(self.machine.server.current() == .idle, "the write half holds the server's exchange only when idle");
     const number = self.requests + 1;
     var context: [8]u8 = undefined;
