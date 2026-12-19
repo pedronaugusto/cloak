@@ -1,6 +1,7 @@
 //! Delegated credentials (RFC 9345) end to end, cloak client against cloak server: the server's,
 //! the client's, the fallback to the certificate's key, and resumption bounded by the credential.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const certificates = @import("../certificates.zig");
 const Duo = @import("../testing/Duo.zig");
 const SessionCache = @import("resumption/SessionCache.zig");
@@ -20,7 +21,7 @@ fn exportsMatch(duo: *Duo) !void {
     var b: [32]u8 = undefined;
     try duo.client.exportKeyingMaterial(&a, "cloak dc", "");
     try duo.server.exportKeyingMaterial(&b, "cloak dc", "");
-    try std.testing.expectEqualSlices(u8, &a, &b);
+    try expect.equalSlices(u8, &a, &b);
 }
 
 test "C10 delegated credentials: a server proves possession with its credential's key" {
@@ -28,10 +29,10 @@ test "C10 delegated credentials: a server proves possession with its credential'
     defer duo.deinit();
     const info = duo.client.info().?;
     try std.testing.expect(info.peer_authenticated and info.delegated_credential);
-    try std.testing.expectEqual(.tls13, info.version);
+    try expect.equal(.tls13, info.version);
     try exportsMatch(duo);
     var out: [8]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, "dc", try duo.echo(&duo.client, &duo.server, "dc", &out));
+    try expect.equalSlices(u8, "dc", try duo.echo(&duo.client, &duo.server, "dc", &out));
 }
 
 test "C10 delegated credentials: the certificate's key signs for a client that does not take one, or once it is not valid" {
@@ -68,12 +69,12 @@ test "C10 delegated credentials: a client authenticates with its credential, bot
 
 test "C10 delegated credentials: options that cannot hold one are refused" {
     // Taking one needs full verification and TLS 1.3.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_accept_delegated = true, .client_verify_none = true }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_accept_delegated = true, .client_max = .tls12 }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_accept_delegated = true }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_accept_delegated = true, .client_auth = .required, .server_max = .tls12 }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_accept_delegated = true, .client_verify_none = true }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_accept_delegated = true, .client_max = .tls12 }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_accept_delegated = true }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_accept_delegated = true, .client_auth = .required, .server_max = .tls12 }));
     // A client's own needs its certificate and full verification of the server.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_cert = true, .client_delegated = true, .client_verify_none = true }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_cert = true, .client_delegated = true, .client_verify_none = true }));
 }
 
 test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (delegation: resumption ends with the credential)" {
@@ -124,7 +125,7 @@ test "C10 delegated credentials: a credential that signs only through its delega
         const duo = try connect(.{ .server_delegated = true, .server_delegated_only = true, .client_accept_delegated = true, .server_also = &.{.p256} });
         defer duo.deinit();
         try std.testing.expect(duo.client.info().?.delegated_credential);
-        try std.testing.expectEqual(@as(?u8, 0), duo.server.info().?.credential);
+        try expect.equal(@as(?u8, 0), duo.server.info().?.credential);
     }
     for ([_]Duo.Options{
         .{ .server_delegated = true, .server_delegated_only = true, .server_also = &.{.p256} },
@@ -133,12 +134,12 @@ test "C10 delegated credentials: a credential that signs only through its delega
         const duo = try connect(options);
         defer duo.deinit();
         try std.testing.expect(!duo.client.info().?.delegated_credential);
-        try std.testing.expectEqual(@as(?u8, 1), duo.server.info().?.credential);
+        try expect.equal(@as(?u8, 1), duo.server.info().?.credential);
     }
     // Alone, it answers no such client: the handshake fails rather than sign with the certificate's key.
     const alone = try Duo.init(gpa, .{ .server_delegated = true, .server_delegated_only = true });
     defer alone.deinit();
-    try std.testing.expectError(error.NoSignatureScheme, alone.handshake());
+    try expect.failure(error.NoSignatureScheme, alone.handshake());
     // A credential with no delegated credential to sign with is refused.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_delegated_only = true }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_delegated_only = true }));
 }

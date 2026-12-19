@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Ech = @import("Ech.zig");
 const Hpke = @import("../crypto/Hpke.zig");
 
@@ -17,11 +18,11 @@ test "C6 ECH configs: built, listed, parsed back and chosen by what a client can
     const list = try Ech.writeList(&list_buf, &.{ first, second });
     try Ech.checkList(list);
     const chosen = (try Ech.choose(list)).?;
-    try std.testing.expectEqual(1, chosen.id);
+    try expect.equal(1, chosen.id);
     try std.testing.expectEqualStrings("public.example", chosen.public_name);
-    try std.testing.expectEqual(32, chosen.max_name_length);
-    try std.testing.expectEqual(Hpke.Aead.aes_128_gcm, chosen.suite().?.aead);
-    try std.testing.expectEqualSlices(u8, first, chosen.raw);
+    try expect.equal(32, chosen.max_name_length);
+    try expect.equal(Hpke.Aead.aes_128_gcm, chosen.suite().?.aead);
+    try expect.equalSlices(u8, first, chosen.raw);
 
     // A config of an unknown version is skipped by its length, and the next one is used.
     var unknown_buf: [300]u8 = undefined;
@@ -29,7 +30,7 @@ test "C6 ECH configs: built, listed, parsed back and chosen by what a client can
     @memcpy(unknown_buf[2..][0..6], &[_]u8{ 0xfe, 0x0c, 0, 2, 0xaa, 0xbb });
     @memcpy(unknown_buf[8..][0..second.len], second);
     std.mem.writeInt(u16, unknown_buf[0..2], @intCast(6 + second.len), .big);
-    try std.testing.expectEqual(2, (try Ech.choose(unknown_buf[0 .. 8 + second.len])).?.id);
+    try expect.equal(2, (try Ech.choose(unknown_buf[0 .. 8 + second.len])).?.id);
 
     // A mandatory extension the client does not know makes a config unusable.
     var mandatory: [160]u8 = undefined;
@@ -45,8 +46,8 @@ test "C6 ECH configs: built, listed, parsed back and chosen by what a client can
     try std.testing.expect((try Ech.parseConfig(mandatory[0 .. first.len + 4])).config.?.usable());
 
     // Truncation and trailing bytes are syntax errors.
-    try std.testing.expectError(error.InvalidLength, Ech.checkList(list[0 .. list.len - 1]));
-    try std.testing.expectError(error.InvalidLength, Ech.checkList(&[_]u8{ 0, 1 }));
+    try expect.failure(error.InvalidLength, Ech.checkList(list[0 .. list.len - 1]));
+    try expect.failure(error.InvalidLength, Ech.checkList(&[_]u8{ 0, 1 }));
 }
 
 test "C6 ECH public names: DNS names only, never an IPv4 literal" {
@@ -55,32 +56,32 @@ test "C6 ECH public names: DNS names only, never an IPv4 literal" {
 }
 
 test "C6 ECH padding rounds the encoded inner hello to 32 bytes past the name bound" {
-    try std.testing.expectEqual(32, Ech.paddedLength(1, 0, 0));
+    try expect.equal(32, Ech.paddedLength(1, 0, 0));
     // A name of 10 bytes under a bound of 32: 22 bytes of padding, then the round-up.
-    try std.testing.expectEqual(224, Ech.paddedLength(200, 10, 32));
+    try expect.equal(224, Ech.paddedLength(200, 10, 32));
     // No name: the bound plus nine, the size of a server_name extension with such a name.
-    try std.testing.expectEqual(256, Ech.paddedLength(200, 0, 32));
+    try expect.equal(256, Ech.paddedLength(200, 0, 32));
     // A name longer than the bound adds nothing.
-    try std.testing.expectEqual(224, Ech.paddedLength(200, 40, 32));
-    try std.testing.expectEqual(0, Ech.paddedLength(256, 1, 0) % 32);
+    try expect.equal(224, Ech.paddedLength(200, 40, 32));
+    try expect.equal(0, Ech.paddedLength(256, 1, 0) % 32);
 }
 
 test "C6 ECH offers: inner and outer forms parse; anything else is refused" {
-    try std.testing.expectEqual(Ech.Offer.inner, try Ech.parseOffer(&.{1}));
-    try std.testing.expectError(error.DecodeError, Ech.parseOffer(&.{ 1, 0 }));
-    try std.testing.expectError(error.IllegalParameter, Ech.parseOffer(&.{2}));
-    try std.testing.expectError(error.DecodeError, Ech.parseOffer(&.{}));
+    try expect.equal(Ech.Offer.inner, try Ech.parseOffer(&.{1}));
+    try expect.failure(error.DecodeError, Ech.parseOffer(&.{ 1, 0 }));
+    try expect.failure(error.IllegalParameter, Ech.parseOffer(&.{2}));
+    try expect.failure(error.DecodeError, Ech.parseOffer(&.{}));
     var buf: [64]u8 = undefined;
     const body = try Ech.writeOuter(&buf, .{ .kdf = .hkdf_sha256, .aead = .chacha20_poly1305 }, 7, "enc", 20);
     const offer = (try Ech.parseOffer(body)).outer;
-    try std.testing.expectEqual(7, offer.config_id);
-    try std.testing.expectEqual(Hpke.Aead.chacha20_poly1305, offer.suite.aead);
+    try expect.equal(7, offer.config_id);
+    try expect.equal(Hpke.Aead.chacha20_poly1305, offer.suite.aead);
     try std.testing.expectEqualStrings("enc", offer.enc);
-    try std.testing.expectEqual(20, offer.payload.len);
-    try std.testing.expectError(error.DecodeError, Ech.parseOffer(body[0 .. body.len - 1]));
+    try expect.equal(20, offer.payload.len);
+    try expect.failure(error.DecodeError, Ech.parseOffer(body[0 .. body.len - 1]));
     // An empty payload is no payload.
     const empty = try Ech.writeOuter(&buf, .{ .kdf = .hkdf_sha256, .aead = .aes_128_gcm }, 7, "", 0);
-    try std.testing.expectError(error.DecodeError, Ech.parseOffer(empty));
+    try expect.failure(error.DecodeError, Ech.parseOffer(empty));
 }
 
 /// A minimal ClientHello with the given extensions, in order.
@@ -135,7 +136,7 @@ test "C6 ECH reconstruction copies named outer extensions once, in order, and re
     const inner = inner_owner.expose();
     var want_buf: [256]u8 = undefined;
     const want = hello(&want_buf, "sess", &.{ .{ 0, "secret" }, .{ 10, "groups" }, .{ 51, "share" }, .{ 0xfe0d, &.{1} } });
-    try std.testing.expectEqualSlices(u8, want, inner);
+    try expect.equalSlices(u8, want, inner);
 
     const refusals = [_][]const u8{
         // Out of order, repeated, missing, encrypted_client_hello itself, an odd list.
@@ -148,14 +149,14 @@ test "C6 ECH reconstruction copies named outer extensions once, in order, and re
     };
     for (refusals) |list| {
         const bad = hello(&encoded_buf, "", &.{ .{ 0xfd00, list }, .{ 0xfe0d, &.{1} } });
-        try std.testing.expectError(error.IllegalParameter, Ech.reconstruct(gpa, outer, bad[4..], .stream));
+        try expect.failure(error.IllegalParameter, Ech.reconstruct(gpa, outer, bad[4..], .stream));
     }
     // Nonzero padding, and a session id inside the encoded hello.
     const padded = hello(&encoded_buf, "", &.{.{ 0xfe0d, &.{1} }});
     encoded_buf[padded.len] = 1;
-    try std.testing.expectError(error.IllegalParameter, Ech.reconstruct(gpa, outer, encoded_buf[4 .. padded.len + 1], .stream));
+    try expect.failure(error.IllegalParameter, Ech.reconstruct(gpa, outer, encoded_buf[4 .. padded.len + 1], .stream));
     const with_session = hello(&encoded_buf, "x", &.{.{ 0xfe0d, &.{1} }});
-    try std.testing.expectError(error.IllegalParameter, Ech.reconstruct(gpa, outer, with_session[4..], .stream));
+    try expect.failure(error.IllegalParameter, Ech.reconstruct(gpa, outer, with_session[4..], .stream));
 }
 
 test "C8 ECH over DTLS: a datagram hello's cookie field is read past, and the inner hello keeps its own" {
@@ -163,7 +164,7 @@ test "C8 ECH over DTLS: a datagram hello's cookie field is read past, and the in
     var outer_buf: [256]u8 = undefined;
     const outer = helloOf(&outer_buf, "", "", &.{ .{ 0, "public" }, .{ 10, "groups" }, .{ 0xfe0d, "payload" } });
     const span = Ech.extensionSpan(outer, .datagram).?;
-    try std.testing.expectEqualSlices(u8, "payload", outer[span.start..][0..span.len]);
+    try expect.equalSlices(u8, "payload", outer[span.start..][0..span.len]);
     // Read as a stream hello, the cookie field shifts every field after it.
     try std.testing.expect(Ech.extensionSpan(outer, .stream) == null);
     var encoded_buf: [256]u8 = undefined;
@@ -173,13 +174,13 @@ test "C8 ECH over DTLS: a datagram hello's cookie field is read past, and the in
     const inner = inner_owner.expose();
     var want_buf: [256]u8 = undefined;
     const want = helloOf(&want_buf, "", "", &.{ .{ 0, "secret" }, .{ 10, "groups" }, .{ 0xfe0d, &.{1} } });
-    try std.testing.expectEqualSlices(u8, want, inner);
+    try expect.equalSlices(u8, want, inner);
     // The inner hello's cookie field is its own, whatever the outer one holds: the server refuses
     // a non-empty one as it refuses it in any DTLS 1.3 hello.
     const with_field = helloOf(&encoded_buf, "", "c", &.{.{ 0xfe0d, &.{1} }});
     var kept = try Ech.reconstruct(gpa, outer, with_field[4..], .datagram);
     defer kept.deinit(gpa);
-    try std.testing.expectEqualSlices(u8, &.{ 1, 'c' }, kept.expose()[4 + 2 + 32 + 1 ..][0..2]);
+    try expect.equalSlices(u8, &.{ 1, 'c' }, kept.expose()[4 + 2 + 32 + 1 ..][0..2]);
 }
 
 test "C6 ECH server keys must match their configs" {
@@ -190,9 +191,9 @@ test "C6 ECH server keys must match their configs" {
     try Ech.checkKeys(&.{.{ .config = config, .secret = pair.secret.expose() }});
     var other = Hpke.deriveKeyPair(&(@as([32]u8, @splat(2))));
     defer other.deinit();
-    try std.testing.expectError(error.InvalidConfig, Ech.checkKeys(&.{.{ .config = config, .secret = other.secret.expose() }}));
-    try std.testing.expectError(error.InvalidConfig, Ech.checkKeys(&.{.{ .config = config[0 .. config.len - 1], .secret = pair.secret.expose() }}));
-    try std.testing.expectError(error.InvalidConfig, Ech.writeConfig(&buf, .{ .id = 1, .public_key = pair.public, .public_name = "1.2.3.4" }));
+    try expect.failure(error.InvalidConfig, Ech.checkKeys(&.{.{ .config = config, .secret = other.secret.expose() }}));
+    try expect.failure(error.InvalidConfig, Ech.checkKeys(&.{.{ .config = config[0 .. config.len - 1], .secret = pair.secret.expose() }}));
+    try expect.failure(error.InvalidConfig, Ech.writeConfig(&buf, .{ .id = 1, .public_key = pair.public, .public_name = "1.2.3.4" }));
 }
 
 const shakedown = @import("shakedown");
@@ -232,7 +233,7 @@ fn fuzzEchInput(_: void, case: *shakedown.Case) !void {
     } else |_| {}
     // fuzzed input may parse or not; the target checks only what parses
     if (Ech.parseOffer(input)) |parsed| switch (parsed) {
-        .inner => try std.testing.expectEqual(1, input.len),
+        .inner => try expect.equal(1, input.len),
         .outer => |o| try std.testing.expect(o.payload.len != 0 and o.enc.len + o.payload.len + 10 == input.len),
     } else |_| {}
     var owner = Ech.reconstruct(gpa_fuzz, outer, input, .stream) catch return;
@@ -240,7 +241,7 @@ fn fuzzEchInput(_: void, case: *shakedown.Case) !void {
     const inner = owner.expose();
     // Never larger than what both hellos hold.
     try std.testing.expect(inner.len <= outer.len + input.len + 4);
-    try std.testing.expectEqual(inner.len - 4, std.mem.readInt(u24, inner[1..4], .big));
+    try expect.equal(inner.len - 4, std.mem.readInt(u24, inner[1..4], .big));
 }
 
 test "C8 ECH over DTLS: an inner hello offering DTLS 1.2 (or 1.0) is no inner hello" {
@@ -261,6 +262,6 @@ test "C8 ECH over DTLS: an inner hello offering DTLS 1.2 (or 1.0) is no inner he
         const block = 4 + 2 + 32 + 1 + 1 + 2 + std.mem.readInt(u16, message[4 + 2 + 32 + 2 ..][0..2], .big) + 2;
         std.mem.writeInt(u16, message[block..][0..2], std.mem.readInt(u16, message[block..][0..2], .big) + 5, .big);
         const parsed = try ClientHello.parse(message, .datagram);
-        if (min == .tls13) try Server.checkInner(&parsed) else try std.testing.expectError(error.IllegalParameter, Server.checkInner(&parsed));
+        if (min == .tls13) try Server.checkInner(&parsed) else try expect.failure(error.IllegalParameter, Server.checkInner(&parsed));
     }
 }

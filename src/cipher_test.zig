@@ -3,6 +3,7 @@
 //! case sealed byte for byte and opened, every invalid one refused. AES-192 cases are counted
 //! as not offered.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const cipher = @import("cipher.zig");
 const testdata = @import("testdata");
 
@@ -49,14 +50,14 @@ test "Wycheproof aes_gcm: every 128- and 256-bit case with a 96-bit nonce sealed
                 const opened = G.open(out, ct, tag[0..16], aad, iv[0..12], key[0..G.key_length]);
                 if (valid) {
                     try opened;
-                    try std.testing.expectEqualSlices(u8, msg, out);
+                    try expect.equalSlices(u8, msg, out);
                     var sealed_tag: [16]u8 = undefined;
                     const sealed = try arena.alloc(u8, msg.len);
                     G.seal(sealed, &sealed_tag, msg, aad, iv[0..12], key[0..G.key_length]);
-                    try std.testing.expectEqualSlices(u8, ct, sealed);
-                    try std.testing.expectEqualSlices(u8, tag, &sealed_tag);
+                    try expect.equalSlices(u8, ct, sealed);
+                    try expect.equalSlices(u8, tag, &sealed_tag);
                 } else {
-                    std.testing.expectError(error.AuthenticationFailed, opened) catch |err| {
+                    expect.failure(error.AuthenticationFailed, opened) catch |err| {
                         std.debug.print("aes_gcm tcId {d} opened\n", .{t.tcId});
                         return err;
                     };
@@ -68,7 +69,7 @@ test "Wycheproof aes_gcm: every 128- and 256-bit case with a 96-bit nonce sealed
         }
     };
     try std.testing.expect(ran > 100);
-    try std.testing.expectEqual(@as(usize, file.numberOfTests), ran + not_offered);
+    try expect.equal(@as(usize, file.numberOfTests), ran + not_offered);
 }
 
 test "Wycheproof aes_wrap: valid keys wrapped byte for byte and unwrapped, every invalid wrap refused" {
@@ -91,16 +92,16 @@ test "Wycheproof aes_wrap: valid keys wrapped byte for byte and unwrapped, every
         // "acceptable": a key shorter than RFC 3394's two blocks, which may be refused.
         if (std.mem.eql(u8, t.result, "acceptable") and msg.len < 16) {
             const wrapped = try arena.alloc(u8, msg.len + 8);
-            try std.testing.expectError(error.InvalidLength, cipher.keyWrap.wrap(kek, msg, wrapped));
+            try expect.failure(error.InvalidLength, cipher.keyWrap.wrap(kek, msg, wrapped));
             continue;
         }
         if (valid) {
             const wrapped = try arena.alloc(u8, msg.len + 8);
             try cipher.keyWrap.wrap(kek, msg, wrapped);
-            try std.testing.expectEqualSlices(u8, ct, wrapped);
+            try expect.equalSlices(u8, ct, wrapped);
             const unwrapped = try arena.alloc(u8, msg.len);
             try cipher.keyWrap.unwrap(kek, ct, unwrapped);
-            try std.testing.expectEqualSlices(u8, msg, unwrapped);
+            try expect.equalSlices(u8, msg, unwrapped);
         } else {
             const out = try arena.alloc(u8, if (ct.len >= 8) ct.len - 8 else 0);
             @memset(out, 0x5c);
@@ -109,12 +110,12 @@ test "Wycheproof aes_wrap: valid keys wrapped byte for byte and unwrapped, every
                 return error.InvalidUnwrapped;
             } else |err| switch (err) {
                 // A refusal leaves `out` as it was.
-                error.AuthenticationFailed => for (out) |b| try std.testing.expectEqual(@as(u8, 0x5c), b),
+                error.AuthenticationFailed => for (out) |b| try expect.equal(@as(u8, 0x5c), b),
                 error.InvalidLength => {},
             }
         }
     };
-    try std.testing.expectEqual(@as(usize, file.numberOfTests), ran + not_offered);
+    try expect.equal(@as(usize, file.numberOfTests), ran + not_offered);
 }
 
 fn compositeFile(comptime name: []const u8, comptime which: anytype) !void {
@@ -142,22 +143,22 @@ fn compositeFile(comptime name: []const u8, comptime which: anytype) !void {
         @memset(out, 0x5c);
         const opened = C.open(out, ct, tag[0..C.tag_length], aad, iv[0..16], key[0..C.key_length]);
         if (valid) {
-            try std.testing.expectEqualSlices(u8, msg, try opened);
+            try expect.equalSlices(u8, msg, try opened);
             const sealed = try arena.alloc(u8, C.ciphertextLength(msg.len));
             var sealed_tag: [C.tag_length]u8 = undefined;
             C.seal(sealed, &sealed_tag, msg, aad, iv[0..16], key[0..C.key_length]);
-            try std.testing.expectEqualSlices(u8, ct, sealed);
-            try std.testing.expectEqualSlices(u8, tag, &sealed_tag);
+            try expect.equalSlices(u8, ct, sealed);
+            try expect.equalSlices(u8, tag, &sealed_tag);
         } else {
-            std.testing.expectError(error.AuthenticationFailed, opened) catch |err| {
+            expect.failure(error.AuthenticationFailed, opened) catch |err| {
                 std.debug.print("{s} tcId {d} opened\n", .{ name, t.tcId });
                 return err;
             };
             // A refusal, by tag or by padding, leaves `out` as it was.
-            for (out) |b| try std.testing.expectEqual(@as(u8, 0x5c), b);
+            for (out) |b| try expect.equal(@as(u8, 0x5c), b);
         }
     };
-    try std.testing.expectEqual(@as(usize, file.numberOfTests), ran);
+    try expect.equal(@as(usize, file.numberOfTests), ran);
 }
 
 test "Wycheproof a128cbc_hs256 and a256cbc_hs512: RFC 7518 5.2's composite, the tag checked before any block" {

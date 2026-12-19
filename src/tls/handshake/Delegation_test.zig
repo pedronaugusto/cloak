@@ -1,6 +1,7 @@
 //! Delegated credentials (RFC 9345): the format, the receiver's checks, issuing, and the
 //! Certificate message's leaf extension.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const certificates = @import("../../certificates.zig");
 const Delegation = @import("Delegation.zig");
@@ -68,24 +69,24 @@ test "C10 delegated credentials: issued, taken by the owner and checked by a pee
     const bytes = try Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(expires) }, &noise);
     defer gpa.free(bytes);
     const view = try Delegation.parse(bytes);
-    try std.testing.expectEqual(@as(u16, 0x0503), view.scheme);
-    try std.testing.expectEqual(@as(u16, 0x0403), view.algorithm);
+    try expect.equal(@as(u16, 0x0503), view.scheme);
+    try expect.equal(@as(u16, 0x0403), view.algorithm);
     const checked = try checkAt(bytes, pki.dc_p256, .server, pki.time);
-    try std.testing.expectEqual(expires, checked.expires);
-    try std.testing.expectEqual(Hello.SignatureScheme.ecdsa_p384_sha384, checked.scheme);
+    try expect.equal(expires, checked.expires);
+    try expect.equal(Hello.SignatureScheme.ecdsa_p384_sha384, checked.scheme);
     // The owner's side: the key must be the credential's.
     const key = try certificates.PrivateKey.parse(gpa, pki.p384_pem, .{});
     defer key.deinit();
     const credential = try Delegation.Credential.init(gpa, identity, bytes, key, .server);
     defer credential.deinit();
     try std.testing.expect(credential.belongsTo(identity));
-    try std.testing.expectEqual(expires, certificates.types.seconds(credential.expiresAt()));
+    try expect.equal(expires, certificates.types.seconds(credential.expiresAt()));
     const wrong = try certificates.PrivateKey.parse(gpa, pki.client_pem, .{});
     defer wrong.deinit();
-    try std.testing.expectError(error.KeyMismatch, Delegation.Credential.init(gpa, identity, bytes, wrong, .server));
+    try expect.failure(error.KeyMismatch, Delegation.Credential.init(gpa, identity, bytes, wrong, .server));
     // A client's label is not a server's: the delegation does not verify under the other role.
-    try std.testing.expectError(error.BadDelegation, Delegation.Credential.init(gpa, identity, bytes, key, .client));
-    try std.testing.expectError(error.IllegalParameter, checkAt(bytes, pki.dc_p256, .client, pki.time));
+    try expect.failure(error.BadDelegation, Delegation.Credential.init(gpa, identity, bytes, key, .client));
+    try expect.failure(error.IllegalParameter, checkAt(bytes, pki.dc_p256, .client, pki.time));
 }
 
 test "C10 delegated credentials: a certificate delegates only with DelegationUsage and digitalSignature" {
@@ -97,11 +98,11 @@ test "C10 delegated credentials: a certificate delegates only with DelegationUsa
         defer key.deinit();
         const identity = try certificates.Identity.init(gpa, &.{ leaf, root }, key, .{});
         defer identity.deinit();
-        try std.testing.expectError(error.NotDelegator, Delegation.issue(gpa, identity, spec, &noise));
+        try expect.failure(error.NotDelegator, Delegation.issue(gpa, identity, spec, &noise));
         // Signed anyway, a peer refuses it.
         const forged = try forge(identity, .server, validTime(leaf, pki.time + day), 0x0503, .ecdsa_p256_sha256, p384Spki());
         defer gpa.free(forged);
-        try std.testing.expectError(error.IllegalParameter, checkAt(forged, leaf, .server, pki.time));
+        try expect.failure(error.IllegalParameter, checkAt(forged, leaf, .server, pki.time));
     }
 }
 
@@ -113,25 +114,25 @@ test "C10 delegated credentials: schemes the credential and the delegation may u
     for ([_]u16{ 0x0804, 0x0403, 0x0807, 0x0401, 0xfefe }) |scheme| {
         const forged = try forge(identity, .server, valid, scheme, .ecdsa_p256_sha256, p384Spki());
         defer gpa.free(forged);
-        try std.testing.expectError(error.IllegalParameter, checkAt(forged, pki.dc_p256, .server, pki.time));
+        try expect.failure(error.IllegalParameter, checkAt(forged, pki.dc_p256, .server, pki.time));
     }
     var noise: [32]u8 = @splat(3);
-    try std.testing.expectError(error.UnsupportedScheme, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .rsa_pss_rsae_sha256, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(pki.time + day) }, &noise));
+    try expect.failure(error.UnsupportedScheme, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .rsa_pss_rsae_sha256, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(pki.time + day) }, &noise));
     // The credential's scheme must be one the receiver listed for credentials, the delegation's
     // one it listed in signature_algorithms.
     const good = try forge(identity, .server, valid, 0x0503, .ecdsa_p256_sha256, p384Spki());
     defer gpa.free(good);
     const view = try Delegation.parse(good);
-    try std.testing.expectError(error.IllegalParameter, Delegation.check(gpa, view, pki.dc_p256, .server, pki.time, &Hello.schemes, &.{.ecdsa_p256_sha256}));
-    try std.testing.expectError(error.IllegalParameter, Delegation.check(gpa, view, pki.dc_p256, .server, pki.time, &.{.ecdsa_p384_sha384}, &Delegation.schemes));
+    try expect.failure(error.IllegalParameter, Delegation.check(gpa, view, pki.dc_p256, .server, pki.time, &Hello.schemes, &.{.ecdsa_p256_sha256}));
+    try expect.failure(error.IllegalParameter, Delegation.check(gpa, view, pki.dc_p256, .server, pki.time, &.{.ecdsa_p384_sha384}, &Delegation.schemes));
     _ = try Delegation.check(gpa, view, pki.dc_p256, .server, pki.time, &.{.ecdsa_p256_sha256}, &.{.ecdsa_p384_sha384});
     // A delegation whose signature is damaged.
     const damaged = try gpa.dupe(u8, good);
     defer gpa.free(damaged);
     damaged[damaged.len - 3] ^= 1;
-    try std.testing.expectError(error.IllegalParameter, checkAt(damaged, pki.dc_p256, .server, pki.time));
+    try expect.failure(error.IllegalParameter, checkAt(damaged, pki.dc_p256, .server, pki.time));
     // Signed by the key of another certificate than the one presented with it.
-    try std.testing.expectError(error.IllegalParameter, checkAt(good, pki.dc_client, .server, pki.time));
+    try expect.failure(error.IllegalParameter, checkAt(good, pki.dc_client, .server, pki.time));
 }
 
 test "C10 delegated credentials: the wire form is exact" {
@@ -140,13 +141,13 @@ test "C10 delegated credentials: the wire form is exact" {
     const good = try forge(identity, .server, 100, 0x0503, .ecdsa_p256_sha256, p384Spki());
     defer gpa.free(good);
     _ = try Delegation.parse(good);
-    for (0..good.len) |cut| try std.testing.expectError(error.InvalidCredential, Delegation.parse(good[0..cut]));
+    for (0..good.len) |cut| try expect.failure(error.InvalidCredential, Delegation.parse(good[0..cut]));
     const longer = try std.mem.concat(gpa, u8, &.{ good, "\x00" });
     defer gpa.free(longer);
-    try std.testing.expectError(error.InvalidCredential, Delegation.parse(longer));
+    try expect.failure(error.InvalidCredential, Delegation.parse(longer));
     // An empty key or signature.
-    try std.testing.expectError(error.InvalidCredential, Delegation.parse("\x00\x00\x00\x01\x05\x03\x00\x00\x00\x04\x03\x00\x01\x00"));
-    try std.testing.expectError(error.InvalidCredential, Delegation.parse("\x00\x00\x00\x01\x05\x03\x00\x00\x01\x30\x04\x03\x00\x00"));
+    try expect.failure(error.InvalidCredential, Delegation.parse("\x00\x00\x00\x01\x05\x03\x00\x00\x00\x04\x03\x00\x01\x00"));
+    try expect.failure(error.InvalidCredential, Delegation.parse("\x00\x00\x00\x01\x05\x03\x00\x00\x01\x30\x04\x03\x00\x00"));
 }
 
 test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (delegation: lifetime from the certificate, at most seven days, never past it)" {
@@ -155,21 +156,21 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (delegation: l
     const not_after = notAfter(pki.dc_p256);
     var noise: [32]u8 = @splat(3);
     // Issuing refuses a credential that would outlive its certificate, or start before it.
-    try std.testing.expectError(error.OutlivesCertificate, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(not_after) }, &noise));
-    try std.testing.expectError(error.OutlivesCertificate, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(notBefore(pki.dc_p256)) }, &noise));
+    try expect.failure(error.OutlivesCertificate, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(not_after) }, &noise));
+    try expect.failure(error.OutlivesCertificate, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(notBefore(pki.dc_p256)) }, &noise));
     // A receiver refuses one that expires with or after its certificate, even near the end.
     const late = try forge(identity, .server, validTime(pki.dc_p256, not_after), 0x0503, .ecdsa_p256_sha256, p384Spki());
     defer gpa.free(late);
-    try std.testing.expectError(error.IllegalParameter, checkAt(late, pki.dc_p256, .server, not_after - day));
+    try expect.failure(error.IllegalParameter, checkAt(late, pki.dc_p256, .server, not_after - day));
     // Expired: valid up to the second before its expiry, never at it.
     const short = try forge(identity, .server, validTime(pki.dc_p256, pki.time + 60), 0x0503, .ecdsa_p256_sha256, p384Spki());
     defer gpa.free(short);
     _ = try checkAt(short, pki.dc_p256, .server, pki.time + 59);
-    try std.testing.expectError(error.IllegalParameter, checkAt(short, pki.dc_p256, .server, pki.time + 60));
+    try expect.failure(error.IllegalParameter, checkAt(short, pki.dc_p256, .server, pki.time + 60));
     // At most seven days left to run when it is checked (RFC 9345 section 4.1.3).
     const long = try forge(identity, .server, validTime(pki.dc_p256, pki.time + 8 * day), 0x0503, .ecdsa_p256_sha256, p384Spki());
     defer gpa.free(long);
-    try std.testing.expectError(error.IllegalParameter, checkAt(long, pki.dc_p256, .server, pki.time));
+    try expect.failure(error.IllegalParameter, checkAt(long, pki.dc_p256, .server, pki.time));
     _ = try checkAt(long, pki.dc_p256, .server, pki.time + day);
     // The owner sends it only while a peer would take it.
     const key = try certificates.PrivateKey.parse(gpa, pki.p384_pem, .{});
@@ -194,24 +195,24 @@ test "C10 delegated credentials: the Certificate takes one on the leaf, once, an
     const credential = "\x00\x00\x00\x01\x05\x03\x00\x00\x01\x30\x04\x03\x00\x01\x00";
     const with = try Messages.buildCertificate(&buf, "", &.{ pki.dc_p256, pki.dc_ca }, .{ .delegated = credential });
     const parsed = try Messages.certificate(with, 16, 65536, &out, .{ .delegated = true });
-    try std.testing.expectEqualSlices(u8, credential, parsed.leaf.delegated.?);
-    try std.testing.expectEqual(@as(usize, 2), parsed.count);
+    try expect.equalSlices(u8, credential, parsed.leaf.delegated.?);
+    try expect.equal(@as(usize, 2), parsed.count);
     // Not offered: unexpected_message (RFC 9345 section 4.1.1).
-    try std.testing.expectError(error.UnexpectedMessage, Messages.certificate(with, 16, 65536, &out, .{}));
+    try expect.failure(error.UnexpectedMessage, Messages.certificate(with, 16, 65536, &out, .{}));
     // Absent when offered: none.
     var plain_buf: [2048]u8 = undefined;
     const plain = try Messages.buildCertificate(&plain_buf, "", &.{ pki.dc_p256, pki.dc_ca }, .{});
-    try std.testing.expectEqual(@as(?[]const u8, null), (try Messages.certificate(plain, 16, 65536, &out, .{ .delegated = true })).leaf.delegated);
+    try expect.equal(@as(?[]const u8, null), (try Messages.certificate(plain, 16, 65536, &out, .{ .delegated = true })).leaf.delegated);
     // On another entry, twice on the leaf, or another extension beside it.
     var w: Writer = .{ .bytes = &buf };
     try entryMessage(&w, &.{ .{ pki.dc_p256, "" }, .{ pki.dc_ca, "\x00\x22\x00\x01\x00" } });
-    try std.testing.expectError(error.IllegalParameter, Messages.certificate(w.bytes[0..w.pos], 16, 65536, &out, .{ .delegated = true }));
+    try expect.failure(error.IllegalParameter, Messages.certificate(w.bytes[0..w.pos], 16, 65536, &out, .{ .delegated = true }));
     w = .{ .bytes = &buf };
     try entryMessage(&w, &.{.{ pki.dc_p256, "\x00\x22\x00\x01\x00\x00\x22\x00\x01\x00" }});
-    try std.testing.expectError(error.DuplicateExtension, Messages.certificate(w.bytes[0..w.pos], 16, 65536, &out, .{ .delegated = true }));
+    try expect.failure(error.DuplicateExtension, Messages.certificate(w.bytes[0..w.pos], 16, 65536, &out, .{ .delegated = true }));
     w = .{ .bytes = &buf };
     try entryMessage(&w, &.{.{ pki.dc_p256, "\x00\x12\x00\x00" }});
-    try std.testing.expectError(error.UnsolicitedExtension, Messages.certificate(w.bytes[0..w.pos], 16, 65536, &out, .{ .delegated = true }));
+    try expect.failure(error.UnsolicitedExtension, Messages.certificate(w.bytes[0..w.pos], 16, 65536, &out, .{ .delegated = true }));
 }
 
 fn entryMessage(w: *Writer, entries: []const struct { []const u8, []const u8 }) !void {
@@ -245,7 +246,7 @@ fn changedCredential(_: void, case: *shakedown.Case) !void {
     const good = try forge(identity, role, validTime(pki.dc_p256, expires), 0x0503, .ecdsa_p256_sha256, p384Spki());
     defer gpa.free(good);
     const clean = try checkAt(good, pki.dc_p256, role, pki.time);
-    try std.testing.expectEqual(expires, clean.expires);
+    try expect.equal(expires, clean.expires);
     // A field drawn first, so the short ones are changed as often as the long.
     const view = try Delegation.parse(good);
     const spki_at = 4 + 2 + 3;
@@ -262,11 +263,11 @@ fn changedCredential(_: void, case: *shakedown.Case) !void {
     defer gpa.free(copy);
     copy[region[0] + shakedown.gen.intRange(s, usize, 0, region[1] - 1)] ^= shakedown.gen.intRange(s, u8, 1, 255);
     const got = checkAt(copy, pki.dc_p256, role, pki.time) catch |err| {
-        try std.testing.expectEqual(error.IllegalParameter, err);
+        try expect.equal(error.IllegalParameter, err);
         return;
     };
     const changed = try Delegation.parse(copy);
-    try std.testing.expectEqualSlices(u8, view.spki, changed.spki);
-    try std.testing.expectEqual(clean.scheme, got.scheme);
-    try std.testing.expectEqual(clean.expires, got.expires);
+    try expect.equalSlices(u8, view.spki, changed.spki);
+    try expect.equal(clean.scheme, got.scheme);
+    try expect.equal(clean.expires, got.expires);
 }

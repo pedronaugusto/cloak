@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Client = @import("Client.zig");
 const Hello = @import("Hello.zig");
 const Alert = @import("../wire/Alert.zig").Alert;
@@ -9,11 +10,11 @@ fn options(hello: Hello.Options) Client.Options {
 
 test "C2 client options are validated before any state exists" {
     const gpa = std.testing.allocator;
-    try std.testing.expectError(error.InvalidOptions, Client.init(gpa, .{ .verify = .{ .full = .{ .trust_generation = .fromRaw(1) } } }));
-    try std.testing.expectError(error.InvalidOptions, Client.init(gpa, .{ .hello = .{ .transport = .quic, .alpn = &.{"h3"} }, .verify = .none, .compat = true }));
-    try std.testing.expectError(error.InvalidOptions, Client.init(gpa, .{ .hello = .{ .suites = &.{} }, .verify = .none }));
-    try std.testing.expectError(error.InvalidOptions, Client.init(gpa, .{ .verify = .none, .limits = .{ .message = 10 } }));
-    try std.testing.expectError(error.InvalidOptions, Client.init(gpa, .{ .verify = .none, .limits = .{ .certificates = 0 } }));
+    try expect.failure(error.InvalidOptions, Client.init(gpa, .{ .verify = .{ .full = .{ .trust_generation = .fromRaw(1) } } }));
+    try expect.failure(error.InvalidOptions, Client.init(gpa, .{ .hello = .{ .transport = .quic, .alpn = &.{"h3"} }, .verify = .none, .compat = true }));
+    try expect.failure(error.InvalidOptions, Client.init(gpa, .{ .hello = .{ .suites = &.{} }, .verify = .none }));
+    try expect.failure(error.InvalidOptions, Client.init(gpa, .{ .verify = .none, .limits = .{ .message = 10 } }));
+    try expect.failure(error.InvalidOptions, Client.init(gpa, .{ .verify = .none, .limits = .{ .certificates = 0 } }));
     var ok = try Client.init(gpa, .{ .verify = .none });
     ok.deinit();
 }
@@ -35,10 +36,10 @@ test "C2 client asks for exactly the entropy its first flight needs" {
         o.compat = case.compat;
         const client = try Client.init(gpa, o);
         defer client.deinit();
-        try std.testing.expectEqual(case.expected, client.need().entropy.len);
+        try expect.equal(case.expected, client.need().entropy.len);
         // The wrong amount is refused and leaves the request open.
-        try std.testing.expectError(error.InvalidEntropy, client.provideEntropy(&@as([5]u8, @splat(1))));
-        try std.testing.expectEqual(case.expected, client.need().entropy.len);
+        try expect.failure(error.InvalidEntropy, client.provideEntropy(&@as([5]u8, @splat(1))));
+        try expect.equal(case.expected, client.need().entropy.len);
     }
 }
 
@@ -47,7 +48,7 @@ test "C2 a rejected scalar draw leaves the entropy request open for a fresh one"
     const client = try Client.init(gpa, options(.{ .groups = &.{.p256} }));
     defer client.deinit();
     var zeros: [128]u8 = @splat(0);
-    try std.testing.expectError(error.InvalidEntropy, client.provideEntropy(zeros[0..client.need().entropy.len]));
+    try expect.failure(error.InvalidEntropy, client.provideEntropy(zeros[0..client.need().entropy.len]));
     try std.testing.expect(client.need() == .entropy);
     try std.testing.expect(!client.pending());
     var good: [128]u8 = @splat(7);
@@ -55,9 +56,9 @@ test "C2 a rejected scalar draw leaves the entropy request open for a fresh one"
     try std.testing.expect(client.need() == .none);
     var emit: @import("Flight.zig").Emit = undefined;
     try std.testing.expect(client.pop(&emit));
-    try std.testing.expectEqual(Client.Epoch.initial, emit.message.epoch);
+    try expect.equal(Client.Epoch.initial, emit.message.epoch);
     const hello = client.flightBytes(emit.message.start, emit.message.len);
-    try std.testing.expectEqual(@as(u8, 1), hello[0]);
+    try expect.equal(@as(u8, 1), hello[0]);
     try std.testing.expect(!client.pop(&emit));
 }
 
@@ -65,11 +66,11 @@ test "C2 a message while a service answer is owed is refused" {
     const gpa = std.testing.allocator;
     const client = try Client.init(gpa, options(.{}));
     defer client.deinit();
-    try std.testing.expectError(error.Pending, client.receive("\x02\x00\x00\x00", .initial, true));
+    try expect.failure(error.Pending, client.receive("\x02\x00\x00\x00", .initial, true));
     // Services outside the request kind are refused too.
-    try std.testing.expectError(error.UnexpectedService, client.provideTime(.fromNanoseconds(5 * std.time.ns_per_s)));
-    try std.testing.expectError(error.UnexpectedService, client.provideSignature("sig"));
-    try std.testing.expectError(error.UnexpectedService, client.provideParameters(true));
+    try expect.failure(error.UnexpectedService, client.provideTime(.fromNanoseconds(5 * std.time.ns_per_s)));
+    try expect.failure(error.UnexpectedService, client.provideSignature("sig"));
+    try expect.failure(error.UnexpectedService, client.provideParameters(true));
 }
 
 test "C2 a message after a failure is refused as closed" {
@@ -77,7 +78,7 @@ test "C2 a message after a failure is refused as closed" {
     const client = try Client.init(gpa, .{ .verify = .none });
     defer client.deinit();
     client.state.fail();
-    try std.testing.expectError(error.Closed, client.receive("\x02\x00\x00\x00", .initial, true));
+    try expect.failure(error.Closed, client.receive("\x02\x00\x00\x00", .initial, true));
 }
 
 test "C2 alert mapping names the right description for each failure class" {
@@ -98,7 +99,7 @@ test "C2 alert mapping names the right description for each failure class" {
         .{ .err = error.OutOfMemory, .alert = .internal_error },
         .{ .err = error.EntropyUnavailable, .alert = .internal_error },
     };
-    for (cases) |case| try std.testing.expectEqual(case.alert, Client.alertFor(case.err));
+    for (cases) |case| try expect.equal(case.alert, Client.alertFor(case.err));
 }
 
 test "C2 settle releases scratch only after the connection is established" {

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const C = @import("../certificate.zig");
 const V = @import("Verifier.zig");
 const profiles = @import("limbo_profiles.zig");
@@ -134,7 +135,7 @@ fn corpus(comptime batch: usize) !void {
     defer arena.deinit();
     const parsed = try std.json.parseFromSlice(struct { version: usize, testcases: []Case }, arena.allocator(), testdata.file("verify/fixtures/limbo.json"), .{ .ignore_unknown_fields = true });
     // Fixed fixture cardinality and disjoint residues preserve complete coverage.
-    try std.testing.expectEqual(@as(usize, 9802), parsed.value.testcases.len);
+    try expect.equal(@as(usize, 9802), parsed.value.testcases.len);
     const selected = (parsed.value.testcases.len + 7 - batch) / 8;
     var tally: Tally = .{};
     for (parsed.value.testcases, 0..) |case, case_index| {
@@ -142,9 +143,9 @@ fn corpus(comptime batch: usize) !void {
         try check(case, &tally);
     }
     std.debug.print("LIMBO batch {d}/8 matched {d} flat and {d} indexed, mismatches {d}\n", .{ batch + 1, tally.passed, tally.indexed_passed, tally.mismatches });
-    try std.testing.expectEqual(selected, tally.passed);
-    try std.testing.expectEqual(selected, tally.indexed_passed);
-    try std.testing.expectEqual(@as(usize, 0), tally.mismatches);
+    try expect.equal(selected, tally.passed);
+    try expect.equal(selected, tally.indexed_passed);
+    try expect.equal(@as(usize, 0), tally.mismatches);
 }
 
 /// The corpus cases a failure-catalogue row names: every id equal to an entry, or under an
@@ -169,8 +170,8 @@ pub fn family(names: []const []const u8) !void {
             return error.EmptyFamily;
         }
     }
-    try std.testing.expectEqual(@as(usize, 0), tally.mismatches);
-    try std.testing.expectEqual(tally.passed, tally.indexed_passed);
+    try expect.equal(@as(usize, 0), tally.mismatches);
+    try expect.equal(tally.passed, tally.indexed_passed);
 }
 
 const Tally = struct { passed: usize = 0, indexed_passed: usize = 0, mismatches: usize = 0 };
@@ -251,5 +252,5 @@ test "F13 catalogue_cross_signed_cycles_and_chain_depth (a cycle is never walked
             try std.testing.expect(!expected and err != error.VerificationLimit);
         }
     }
-    try std.testing.expectEqual(@as(usize, 4), seen);
+    try expect.equal(@as(usize, 4), seen);
 }

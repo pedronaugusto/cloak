@@ -2,6 +2,7 @@
 //! offered and answered, each end's protected records held to the limit the peer named, and a
 //! record past this end's own limit refused.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../testing/Duo.zig");
 const DatagramPair = @import("../testing/DatagramPair.zig");
 const server_module = @import("../testing/ServerPair.zig");
@@ -34,18 +35,18 @@ test "C7 record_size_limit is offered: the version's maximum by default, the cal
         const duo = try Duo.init(gpa, .{ .client_max = case.max, .client_record_size_limit = case.limit });
         defer duo.deinit();
         const hello = try firstHello(duo);
-        try std.testing.expectEqual(@as(?u16, case.offered), hello.record_size_limit);
+        try expect.equal(@as(?u16, case.offered), hello.record_size_limit);
     }
 }
 
 test "C7 record_size_limit options: 64 to the versions' maximum, never in QUIC" {
     for ([_]u16{ 0, 63, (1 << 14) + 2, 0xffff }) |limit| {
-        try std.testing.expectError(error.InvalidOptions, Hello.validate(.{ .record_size_limit = limit }));
+        try expect.failure(error.InvalidOptions, Hello.validate(.{ .record_size_limit = limit }));
     }
-    try std.testing.expectError(error.InvalidOptions, Hello.validate(.{ .max_version = .tls12, .record_size_limit = (1 << 14) + 1 }));
+    try expect.failure(error.InvalidOptions, Hello.validate(.{ .max_version = .tls12, .record_size_limit = (1 << 14) + 1 }));
     try Hello.validate(.{ .max_version = .tls12, .record_size_limit = 1 << 14 });
-    try std.testing.expectError(error.InvalidOptions, Hello.validate(.{ .transport = .quic, .min_version = .tls13, .alpn = &.{"h3"}, .record_size_limit = 1000 }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_record_size_limit = 63 }));
+    try expect.failure(error.InvalidOptions, Hello.validate(.{ .transport = .quic, .min_version = .tls13, .alpn = &.{"h3"}, .record_size_limit = 1000 }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_record_size_limit = 63 }));
 }
 
 /// A TLS 1.2 ClientHello whose extensions end with `tail`.
@@ -64,12 +65,12 @@ fn helloWith(out: []u8, tail: []const u8) []const u8 {
 
 test "C7 a ClientHello's record_size_limit is two bytes and at least 64" {
     var buf: [256]u8 = undefined;
-    try std.testing.expectError(error.DecodeError, ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x01\x40"), .stream));
-    try std.testing.expectError(error.DecodeError, ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x03\x00\x40\x00"), .stream));
-    try std.testing.expectError(error.IllegalParameter, ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x02\x00\x3f"), .stream));
-    try std.testing.expectEqual(@as(?u16, 64), (try ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x02\x00\x40"), .stream)).record_size_limit);
+    try expect.failure(error.DecodeError, ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x01\x40"), .stream));
+    try expect.failure(error.DecodeError, ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x03\x00\x40\x00"), .stream));
+    try expect.failure(error.IllegalParameter, ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x02\x00\x3f"), .stream));
+    try expect.equal(@as(?u16, 64), (try ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x02\x00\x40"), .stream)).record_size_limit);
     // A value past every version's maximum is the client's to name (RFC 8449 section 4).
-    try std.testing.expectEqual(@as(?u16, 0xffff), (try ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x02\xff\xff"), .stream)).record_size_limit);
+    try expect.equal(@as(?u16, 0xffff), (try ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x02\xff\xff"), .stream)).record_size_limit);
 }
 
 /// A TLS 1.2 ServerHello with the extension block `extensions`.
@@ -88,14 +89,14 @@ test "C7 a server's record_size_limit: TLS 1.2's ServerHello or TLS 1.3's Encryp
     const good = "\x00\x17\x00\x00\xff\x01\x00\x01\x00";
     var buf: [256]u8 = undefined;
     const answer = try Hello.server(serverHello12(&buf, good ++ "\x00\x1c\x00\x02\x01\x00"), "", &.{}, client12, .{});
-    try std.testing.expectEqual(@as(?u16, 256), answer.tls12.record_size_limit);
-    try std.testing.expectError(error.InvalidHello, Hello.server(serverHello12(&buf, good ++ "\x00\x1c\x00\x02\x00\x3f"), "", &.{}, client12, .{}));
-    try std.testing.expectError(error.DecodeError, Hello.server(serverHello12(&buf, good ++ "\x00\x1c\x00\x01\x40"), "", &.{}, client12, .{}));
+    try expect.equal(@as(?u16, 256), answer.tls12.record_size_limit);
+    try expect.failure(error.InvalidHello, Hello.server(serverHello12(&buf, good ++ "\x00\x1c\x00\x02\x00\x3f"), "", &.{}, client12, .{}));
+    try expect.failure(error.DecodeError, Hello.server(serverHello12(&buf, good ++ "\x00\x1c\x00\x01\x40"), "", &.{}, client12, .{}));
     // EncryptedExtensions: taken on streams and datagrams, unsolicited in QUIC.
     const ee = "\x08\x00\x00\x08\x00\x06\x00\x1c\x00\x02\x02\x00";
-    try std.testing.expectEqual(@as(?u16, 512), (try Hello.encrypted(ee, .{}, false)).record_size_limit);
-    try std.testing.expectError(error.UnsolicitedExtension, Hello.encrypted(ee, .{ .transport = .quic, .min_version = .tls13, .alpn = &.{"h3"} }, false));
-    try std.testing.expectError(error.InvalidHello, Hello.encrypted("\x08\x00\x00\x08\x00\x06\x00\x1c\x00\x02\x00\x10", .{}, false));
+    try expect.equal(@as(?u16, 512), (try Hello.encrypted(ee, .{}, false)).record_size_limit);
+    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(ee, .{ .transport = .quic, .min_version = .tls13, .alpn = &.{"h3"} }, false));
+    try expect.failure(error.InvalidHello, Hello.encrypted("\x08\x00\x00\x08\x00\x06\x00\x1c\x00\x02\x00\x10", .{}, false));
 }
 
 /// Sends `message` from `from` to `to`, reading as it goes; returns the longest protected record
@@ -126,7 +127,7 @@ fn transfer(from: *Connection, to: *Connection, message: []const u8, out: []u8) 
         fed += n;
     }
     from.acknowledge(bytes.len);
-    try std.testing.expectEqualSlices(u8, message, out[0..got]);
+    try expect.equalSlices(u8, message, out[0..got]);
     return longest;
 }
 
@@ -170,8 +171,8 @@ test "C7 each end seals its protected records within the limit the peer named, h
         try std.testing.expect(longest[1] <= expansion + (case.client orelse full));
         try std.testing.expect(longest[0] <= expansion + (case.server orelse full));
         // And filled to it: the 5000 bytes sent come in records of the limit.
-        if (case.client) |limit| if (limit < 4000) try std.testing.expectEqual(expansion + limit, longest[1]);
-        if (case.server) |limit| if (limit < 4000) try std.testing.expectEqual(expansion + limit, longest[0]);
+        if (case.client) |limit| if (limit < 4000) try expect.equal(expansion + limit, longest[1]);
+        if (case.server) |limit| if (limit < 4000) try expect.equal(expansion + limit, longest[0]);
     }
 }
 
@@ -180,16 +181,16 @@ test "C7 a server answers record_size_limit only to a client that sent it, at mo
         const pair = try ServerPair(.aes_128_gcm_sha256).init(gpa, .{ .record_size_limit = offered }, .{ .record_size_limit = 4000 });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(@as(?u16, if (offered == null) null else 4000), pair.client.record_size_answer);
+        try expect.equal(@as(?u16, if (offered == null) null else 4000), pair.client.record_size_answer);
         // The client's 2^16 - 1 is taken as TLS 1.3's 2^14 + 1: a full record reaches it.
         var big: [1 << 14]u8 = @splat('x');
-        try std.testing.expectEqual(if (offered) |limit| @min(limit - 1, 1 << 14) else 1 << 14, try pair.conn.send(&big));
+        try expect.equal(if (offered) |limit| @min(limit - 1, 1 << 14) else 1 << 14, try pair.conn.send(&big));
     }
     // Nothing above the maximum is answered: a server of the default names TLS 1.3's 2^14 + 1.
     const pair = try ServerPair(.aes_128_gcm_sha256).init(gpa, .{ .record_size_limit = 1000 }, .{});
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectEqual(@as(?u16, (1 << 14) + 1), pair.client.record_size_answer);
+    try expect.equal(@as(?u16, (1 << 14) + 1), pair.client.record_size_answer);
 }
 
 test "C7 a client's record_size_limit under 64 is illegal_parameter" {
@@ -198,8 +199,8 @@ test "C7 a client's record_size_limit under 64 is illegal_parameter" {
     // The run ends at the server's refusal; its diagnostics say why.
     // the run is to end in the server's refusal, and any error is it; its diagnostics say why
     if (pair.run()) |_| return error.TestUnexpectedResult else |_| {}
-    try std.testing.expectEqual(error.IllegalParameter, pair.conn.diagnostics().reason.?);
-    try std.testing.expectEqual(@import("wire/Alert.zig").Alert.illegal_parameter, pair.conn.diagnostics().alert_sent.?);
+    try expect.equal(error.IllegalParameter, pair.conn.diagnostics().reason.?);
+    try expect.equal(@import("wire/Alert.zig").Alert.illegal_parameter, pair.conn.diagnostics().alert_sent.?);
 }
 
 test "C7 a server refuses a record past the limit it answered with record_overflow" {
@@ -212,10 +213,10 @@ test "C7 a server refuses a record past the limit it answered with record_overfl
         var out: [256]u8 = undefined;
         // The inner plaintext is the content and its type: 200 bytes take 199 of content.
         if (len < 200) {
-            try std.testing.expectEqual(len, try pair.read(&out));
+            try expect.equal(len, try pair.read(&out));
         } else {
-            try std.testing.expectError(error.RecordOverflow, pair.read(&out));
-            try std.testing.expectEqual(@import("wire/Alert.zig").Alert.record_overflow, pair.conn.diagnostics().alert_sent.?);
+            try expect.failure(error.RecordOverflow, pair.read(&out));
+            try expect.equal(@import("wire/Alert.zig").Alert.record_overflow, pair.conn.diagnostics().alert_sent.?);
         }
     }
 }
@@ -225,14 +226,14 @@ test "C7 both ends keep the limits they agreed, and a client refuses a record pa
         const duo = try Duo.init(gpa, .{ .client_max = version, .client_record_size_limit = 100, .server_record_size_limit = 3000 });
         defer duo.deinit();
         try duo.handshake();
-        try std.testing.expectEqual(RecordLimits{ .send = 3000, .receive = 100 }, duo.client.record_limits);
-        try std.testing.expectEqual(RecordLimits{ .send = 100, .receive = 3000 }, duo.server.record_limits);
+        try expect.equal(RecordLimits{ .send = 3000, .receive = 100 }, duo.client.record_limits);
+        try expect.equal(RecordLimits{ .send = 100, .receive = 3000 }, duo.server.record_limits);
         // A server that ignored the client's limit: its record is refused before it is opened.
         duo.server.record_limits.send = RecordLimits.max13;
         var bytes: [200]u8 = @splat('w');
-        try std.testing.expectEqual(@as(usize, 200), try duo.server.send(&bytes));
-        try std.testing.expectError(error.RecordOverflow, duo.deliverServer());
-        try std.testing.expectEqual(@import("wire/Alert.zig").Alert.record_overflow, duo.client.diagnostics().alert_sent.?);
+        try expect.equal(@as(usize, 200), try duo.server.send(&bytes));
+        try expect.failure(error.RecordOverflow, duo.deliverServer());
+        try expect.equal(@import("wire/Alert.zig").Alert.record_overflow, duo.client.diagnostics().alert_sent.?);
     }
 }
 
@@ -241,7 +242,7 @@ test "C7 a TLS 1.2 limit past 2^14 is taken as 2^14" {
     defer duo.deinit();
     try duo.handshake();
     // The client offered TLS 1.3's 2^14 + 1; in TLS 1.2 it means 2^14.
-    try std.testing.expectEqual(RecordLimits{ .send = 1 << 14, .receive = 1 << 14 }, duo.server.record_limits);
+    try expect.equal(RecordLimits{ .send = 1 << 14, .receive = 1 << 14 }, duo.server.record_limits);
 }
 
 test "C7 datagrams: each end seals within the peer's limit, writes past it are refused, DTLS 1.3 and 1.2" {
@@ -255,18 +256,18 @@ test "C7 datagrams: each end seals within the peer's limit, writes past it are r
         try pair.run();
         const tls13 = list.len != 1;
         const inner: usize = @intFromBool(tls13 or cid != null);
-        try std.testing.expectEqual(@as(usize, 128) - inner, pair.client.dtls.writeLimit());
-        try std.testing.expectEqual(@as(usize, 64) - inner, pair.server.dtls.writeLimit());
+        try expect.equal(@as(usize, 128) - inner, pair.client.dtls.writeLimit());
+        try expect.equal(@as(usize, 64) - inner, pair.server.dtls.writeLimit());
         var out: [512]u8 = undefined;
         var bytes: [128]u8 = @splat('z');
-        try std.testing.expectError(error.InvalidLength, pair.server.dtls.write(bytes[0 .. 65 - inner], &out));
+        try expect.failure(error.InvalidLength, pair.server.dtls.write(bytes[0 .. 65 - inner], &out));
         try pair.exchange(&pair.server, bytes[0 .. 64 - inner]);
         try pair.exchange(&pair.client, bytes[0 .. 128 - inner]);
         // A record past the client's own limit, from a server that ignored it, is dropped.
         const before = pair.client.received.items.len;
         pair.server.dtls.record_limits.send = RecordLimits.max13;
         try pair.exchange(&pair.server, bytes[0..100]);
-        try std.testing.expectEqual(before, pair.client.received.items.len);
+        try expect.equal(before, pair.client.received.items.len);
         try std.testing.expect(pair.client.dtls.failure() == null);
     };
 }
@@ -293,11 +294,11 @@ test "C7 max_fragment: each end seals no record past its own bound, handshake re
             const bound = @min(own orelse (1 << 14), if (peer) |p| p - inner else 1 << 14);
             // Within the bound, and filled to it when it is below the 5000 bytes sent.
             try std.testing.expect(got <= expansion + bound);
-            if (bound < 4000) try std.testing.expectEqual(expansion + bound, got);
+            if (bound < 4000) try expect.equal(expansion + bound, got);
         }
     }
     for ([_]u16{ 0, 63, (1 << 14) + 1 }) |bad| {
-        try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_max_fragment = bad }));
-        try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_max_fragment = bad }));
+        try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_max_fragment = bad }));
+        try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_max_fragment = bad }));
     }
 }

@@ -3,6 +3,7 @@
 //! Ed25519 is deterministic); X25519 shared secrets; RSA PKCS#1 v1.5 and PSS verification. Each campaign runs every vector of a curve, hash and form cloak has and counts
 //! the rest as skipped; a campaign that checks nothing fails.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const C = @import("../certificate.zig");
 const S = @import("signature.zig");
 const PrivateKey = @import("../PrivateKey.zig");
@@ -82,7 +83,7 @@ fn expected(vector: Value) bool {
 
 fn finish(comptime what: []const u8, tally: Tally) !void {
     std.debug.print("ACVP " ++ what ++ ": {d} checked, {d} skipped, {d} keys refused by policy, {d} mismatched\n", .{ tally.checked, tally.skipped, tally.refused_keys, tally.mismatch });
-    try std.testing.expectEqual(@as(usize, 0), tally.mismatch);
+    try expect.equal(@as(usize, 0), tally.mismatch);
     try std.testing.expect(tally.checked != 0);
 }
 
@@ -252,7 +253,7 @@ test "ACVP RSA SigVer (FIPS 186-5): PKCS#1 v1.5 and PSS with MGF1" {
         // FIPS 186-5 allows exponents to 2^256; cloak's key policy stops at 2^32 - 1
         // (`Algorithm.checkRsa`), so such a key is refused before any signature is read.
         if (exponent.len > 4) {
-            try std.testing.expectError(error.InvalidPublicKey, key);
+            try expect.failure(error.InvalidPublicKey, key);
             tally.refused_keys += tests.len;
             continue;
         }

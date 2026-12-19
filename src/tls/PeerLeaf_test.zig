@@ -2,6 +2,7 @@
 //! post-handshake answer, proved it, both roles and both versions, a cloak client against a
 //! cloak server. What RFC 8705 binds a token to.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const types = @import("../certificates.zig").types;
 const Duo = @import("../testing/Duo.zig");
 const SessionCache = @import("resumption/SessionCache.zig");
@@ -23,9 +24,9 @@ test "C3 peerLeaf: a client certificate proved in a TLS 1.3 or 1.2 handshake is 
         for ([_]bool{ false, true }) |ed25519| {
             const duo = try connect(.{ .client_max = version, .client_suites = if (version == .tls12) &.{.ecdhe_ecdsa_aes_128_gcm_sha256} else @import("crypto/Suite.zig").Suite.default, .client_auth = .required, .client_cert = true, .client_ed25519 = ed25519, .keep_peer_leaf = true });
             defer duo.deinit();
-            try std.testing.expectEqual(version, duo.server.info().?.version);
-            try std.testing.expectEqualSlices(u8, if (ed25519) pki.client_ed25519 else pki.client, duo.server.peerLeaf().?);
-            try std.testing.expectEqualSlices(u8, pki.p256, duo.client.peerLeaf().?);
+            try expect.equal(version, duo.server.info().?.version);
+            try expect.equalSlices(u8, if (ed25519) pki.client_ed25519 else pki.client, duo.server.peerLeaf().?);
+            try expect.equalSlices(u8, pki.p256, duo.client.peerLeaf().?);
         }
     }
 }
@@ -39,7 +40,7 @@ test "C3 peerLeaf: none for a client that presents no certificate, nor before th
             try std.testing.expect(duo.client.peerLeaf() == null);
             try duo.handshake();
             try std.testing.expect(duo.server.peerLeaf() == null);
-            try std.testing.expectEqualSlices(u8, pki.p256, duo.client.peerLeaf().?);
+            try expect.equalSlices(u8, pki.p256, duo.client.peerLeaf().?);
         }
     }
 }
@@ -52,7 +53,7 @@ test "C5 peerLeaf: a resumed session has none, its ticket carrying no certificat
     try keys.rotate(&@as([32]u8, @splat(0x11)), types.instant(pki.time));
     var options: Duo.Options = .{ .seed = 1, .cache = &cache, .tickets = &keys, .client_auth = .required, .client_cert = true, .keep_peer_leaf = true };
     const first = try connect(options);
-    try std.testing.expectEqualSlices(u8, pki.client, first.server.peerLeaf().?);
+    try expect.equalSlices(u8, pki.client, first.server.peerLeaf().?);
     first.deinit();
     options.seed = 2;
     const second = try connect(options);
@@ -78,21 +79,21 @@ test "C10 peerLeaf: a post-handshake answer that proves a certificate sets it; a
         try std.testing.expect(duo.server.peerLeaf() == null);
         _ = try duo.server.requestCertificate();
         try duo.pump();
-        try std.testing.expectEqual(@as(u64, 1), duo.server.postAuthentication().?.generation);
-        try std.testing.expectEqualSlices(u8, pki.client, duo.server.peerLeaf().?);
+        try expect.equal(@as(u64, 1), duo.server.postAuthentication().?.generation);
+        try expect.equalSlices(u8, pki.client, duo.server.peerLeaf().?);
         // A second answer replaces it with its own.
         _ = try duo.server.requestCertificate();
         try duo.pump();
-        try std.testing.expectEqualSlices(u8, pki.client, duo.server.peerLeaf().?);
+        try expect.equalSlices(u8, pki.client, duo.server.peerLeaf().?);
         // The client's view of the server is the handshake's.
-        try std.testing.expectEqualSlices(u8, pki.p256, duo.client.peerLeaf().?);
+        try expect.equalSlices(u8, pki.p256, duo.client.peerLeaf().?);
     }
     {
         const duo = try connect(.{ .client_post_auth = true, .server_post_auth = true, .keep_peer_leaf = true });
         defer duo.deinit();
         _ = try duo.server.requestCertificate();
         try duo.pump();
-        try std.testing.expectEqual(@as(u64, 1), duo.server.postAuthentication().?.generation);
+        try expect.equal(@as(u64, 1), duo.server.postAuthentication().?.generation);
         try std.testing.expect(duo.server.peerLeaf() == null);
     }
 }

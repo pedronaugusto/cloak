@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const inputs = @import("../../testing/inputs.zig");
 const Handshake = @import("Handshake.zig");
@@ -21,22 +22,22 @@ test "C2 quic handshake completes for every suite and group and hands off matchi
             try pair.run();
             try std.testing.expect(pair.authenticated);
             // Four traffic secrets, each once, matching the peer's independent derivation.
-            try std.testing.expectEqual(@as(usize, 4), pair.secrets.items.len);
+            try expect.equal(@as(usize, 4), pair.secrets.items.len);
             const s = pair.secrets.items;
-            try std.testing.expectEqual(Handshake.Level.handshake, s[0].level);
-            try std.testing.expectEqual(Handshake.Direction.read, s[0].direction);
-            try std.testing.expectEqualSlices(u8, &pair.peer.server_hs, s[0].bytes[0..s[0].len]);
-            try std.testing.expectEqual(Handshake.Direction.write, s[1].direction);
-            try std.testing.expectEqualSlices(u8, &pair.peer.client_hs, s[1].bytes[0..s[1].len]);
-            try std.testing.expectEqual(Handshake.Level.application, s[2].level);
-            try std.testing.expectEqualSlices(u8, &pair.peer.server_app, s[2].bytes[0..s[2].len]);
-            try std.testing.expectEqualSlices(u8, &pair.peer.client_app, s[3].bytes[0..s[3].len]);
+            try expect.equal(Handshake.Level.handshake, s[0].level);
+            try expect.equal(Handshake.Direction.read, s[0].direction);
+            try expect.equalSlices(u8, &pair.peer.server_hs, s[0].bytes[0..s[0].len]);
+            try expect.equal(Handshake.Direction.write, s[1].direction);
+            try expect.equalSlices(u8, &pair.peer.client_hs, s[1].bytes[0..s[1].len]);
+            try expect.equal(Handshake.Level.application, s[2].level);
+            try expect.equalSlices(u8, &pair.peer.server_app, s[2].bytes[0..s[2].len]);
+            try expect.equalSlices(u8, &pair.peer.client_app, s[3].bytes[0..s[3].len]);
             // The server's transport parameters arrived before authentication completed.
-            try std.testing.expectEqualSlices(u8, "server-params", pair.peer_parameters.items);
-            try std.testing.expectEqualSlices(u8, "server-params", pair.hs.info().?.peer_parameters);
+            try expect.equalSlices(u8, "server-params", pair.peer_parameters.items);
+            try expect.equalSlices(u8, "server-params", pair.hs.info().?.peer_parameters);
             // The first flight carries our parameters and no legacy session id or CCS.
-            try std.testing.expectEqualSlices(u8, "client-params", pair.peer.seen.quic_parameters[0..pair.peer.seen.quic_parameters_len]);
-            try std.testing.expectEqual(@as(usize, 0), pair.peer.seen.session_id_len);
+            try expect.equalSlices(u8, "client-params", pair.peer.seen.quic_parameters[0..pair.peer.seen.quic_parameters_len]);
+            try expect.equal(@as(usize, 0), pair.peer.seen.session_id_len);
             try std.testing.expect(pair.peer.seen.versions_only_13);
             try std.testing.expect(pair.peer.seen.offeredAlpn("h3"));
             // The exporter matches the peer's.
@@ -44,7 +45,7 @@ test "C2 quic handshake completes for every suite and group and hands off matchi
             var theirs: [16]u8 = undefined;
             try pair.hs.exportKeyingMaterial(&ours, "EXPERIMENTAL quic", "");
             try pair.peer.exportKey(&theirs, "EXPERIMENTAL quic", "");
-            try std.testing.expectEqualSlices(u8, &theirs, &ours);
+            try expect.equalSlices(u8, &theirs, &ours);
         }
     }
 }
@@ -54,7 +55,7 @@ test "C2 quic event order installs a level before data is sent at it" {
     defer pair.deinit();
     try pair.run();
     // d: ClientHello; r,w: handshake secrets; p: parameters; r: app read; d: Finished; w: app write; a.
-    try std.testing.expectEqualSlices(u8, "drwprdwa", pair.events.items);
+    try expect.equalSlices(u8, "drwprdwa", pair.events.items);
 }
 
 test "F44 catalogue_quic_levels_hrr_parameters_and_secret_authority" {
@@ -63,12 +64,12 @@ test "F44 catalogue_quic_levels_hrr_parameters_and_secret_authority" {
     {
         const pair = try P.init(std.testing.allocator, .{ .alpn = "h3" }, .{ .reject_parameters = true });
         defer pair.deinit();
-        try std.testing.expectError(error.Closed, pair.run());
+        try expect.failure(error.Closed, pair.run());
         try std.testing.expect(!pair.authenticated);
-        try std.testing.expectEqual(@as(?Alert, .illegal_parameter), pair.alert);
+        try expect.equal(@as(?Alert, .illegal_parameter), pair.alert);
         try std.testing.expect(pair.hs.info() == null);
         // Only the handshake secrets were ever handed out: no application secret.
-        for (pair.secrets.items) |secret| try std.testing.expectEqual(Handshake.Level.handshake, secret.level);
+        for (pair.secrets.items) |secret| try expect.equal(Handshake.Level.handshake, secret.level);
     }
     // Missing, duplicated or unneeded extensions.
     for ([_]struct { config: peer_module.Config, err: anyerror }{
@@ -82,7 +83,7 @@ test "F44 catalogue_quic_levels_hrr_parameters_and_secret_authority" {
     }) |case| {
         const pair = try P.init(std.testing.allocator, case.config, .{});
         defer pair.deinit();
-        try std.testing.expectError(case.err, pair.run());
+        try expect.failure(case.err, pair.run());
         try std.testing.expect(!pair.authenticated);
         try std.testing.expect(pair.hs.info() == null);
         try std.testing.expect(pair.alert != null or pair.hs.failure() != null);
@@ -102,8 +103,8 @@ test "C2 quic data at the wrong level is refused" {
         const flight = try std.testing.allocator.dupe(u8, pair.peer.level(.handshake));
         defer std.testing.allocator.free(flight);
         // Hold the ServerHello back and offer the flight at the wrong level.
-        try std.testing.expectError(error.UnexpectedMessage, pair.hs.receive(.initial, flight));
-        try std.testing.expectError(error.Closed, pair.hs.receive(.initial, hello));
+        try expect.failure(error.UnexpectedMessage, pair.hs.receive(.initial, flight));
+        try expect.failure(error.Closed, pair.hs.receive(.initial, hello));
     }
     // A ServerHello offered at the Handshake level.
     {
@@ -112,7 +113,7 @@ test "C2 quic data at the wrong level is refused" {
         try pair.start();
         const hello = try std.testing.allocator.dupe(u8, pair.peer.level(.initial));
         defer std.testing.allocator.free(hello);
-        try std.testing.expectError(error.WrongEpoch, pair.hs.receive(.handshake, hello));
+        try expect.failure(error.WrongEpoch, pair.hs.receive(.handshake, hello));
     }
 }
 
@@ -128,7 +129,7 @@ test "C2 quic key-changing messages end their level" {
         defer std.testing.allocator.free(longer);
         @memcpy(longer[0..hello.len], hello);
         @memcpy(longer[hello.len..], &[_]u8{ 8, 0, 0, 0 });
-        try std.testing.expectError(error.RecordAlignment, pair.hs.receive(.initial, longer));
+        try expect.failure(error.RecordAlignment, pair.hs.receive(.initial, longer));
     }
     // More bytes at the Initial level after the ServerHello was complete.
     {
@@ -137,8 +138,8 @@ test "C2 quic key-changing messages end their level" {
         try pair.start();
         const hello = try std.testing.allocator.dupe(u8, pair.peer.level(.initial));
         defer std.testing.allocator.free(hello);
-        try std.testing.expectEqual(hello.len, try pair.hs.receive(.initial, hello));
-        try std.testing.expectError(error.LevelClosed, pair.hs.receive(.initial, &[_]u8{1}));
+        try expect.equal(hello.len, try pair.hs.receive(.initial, hello));
+        try expect.failure(error.LevelClosed, pair.hs.receive(.initial, &[_]u8{1}));
     }
 }
 
@@ -148,7 +149,7 @@ test "C2 quic handshake survives one-byte delivery and one-byte acknowledgement"
         defer pair.deinit();
         try pair.run();
         try std.testing.expect(pair.authenticated);
-        try std.testing.expectEqualSlices(u8, &pair.peer.client_app, pair.secrets.items[pair.secrets.items.len - 1].bytes[0..32]);
+        try expect.equalSlices(u8, &pair.peer.client_app, pair.secrets.items[pair.secrets.items.len - 1].bytes[0..32]);
     }
 }
 
@@ -159,16 +160,16 @@ test "C2 quic post-handshake messages: tickets accepted, key updates and request
         defer pair.deinit();
         try pair.run();
         const ticket = "\x04\x00\x00\x12\x00\x00\x1c\x20\x12\x34\x56\x78\x01\x07\x00\x04tkt!\x00\x00";
-        try std.testing.expectEqual(ticket.len, try pair.hs.receive(.application, ticket));
+        try expect.equal(ticket.len, try pair.hs.receive(.application, ticket));
         try std.testing.expect(pair.hs.next() == null);
         // KeyUpdate and CertificateRequest do not exist in QUIC.
-        try std.testing.expectError(error.UnexpectedMessage, pair.hs.receive(.application, "\x18\x00\x00\x01\x00"));
+        try expect.failure(error.UnexpectedMessage, pair.hs.receive(.application, "\x18\x00\x00\x01\x00"));
     }
     {
         const pair = try P.init(std.testing.allocator, .{ .alpn = "h3" }, .{});
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectError(error.UnexpectedMessage, pair.hs.receive(.application, "\x0d\x00\x00\x0b\x00\x00\x08\x00\x0d\x00\x04\x00\x02\x04\x03"));
+        try expect.failure(error.UnexpectedMessage, pair.hs.receive(.application, "\x0d\x00\x00\x0b\x00\x00\x08\x00\x0d\x00\x04\x00\x02\x04\x03"));
     }
 }
 
@@ -182,13 +183,13 @@ test "C2 quic client certificate response goes out at the handshake level" {
     const pair = try QuicPair(.aes_128_gcm_sha256).init(gpa, .{ .alpn = "h3", .request_client_cert = true }, .{ .client_auth = auth });
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectEqual(@as(usize, 1), pair.peer.client_certificates);
+    try expect.equal(@as(usize, 1), pair.peer.client_certificates);
     try std.testing.expect(pair.peer.client_signature_ok);
     try std.testing.expect(pair.peer.client_finished_ok);
 }
 
 test "C2 quic options require application protocols" {
-    try std.testing.expectError(error.InvalidOptions, Handshake.client(std.testing.allocator, .{ .identity = .{ .dns = "example.com" }, .verify = .none, .parameters = "", .alpn = &.{} }));
+    try expect.failure(error.InvalidOptions, Handshake.client(std.testing.allocator, .{ .identity = .{ .dns = "example.com" }, .verify = .none, .parameters = "", .alpn = &.{} }));
 }
 
 test "C2 fuzz quic handshake input at every level never authenticates" {

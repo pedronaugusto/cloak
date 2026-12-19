@@ -23,6 +23,7 @@
 //! 4. Fault check on the exact bytes to be released: they must encode a value below n whose
 //!    e-th power mod n is m. A result that fails it is never written out.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const builtin = @import("builtin");
 const ct = @import("field.zig").Montgomery;
@@ -561,18 +562,18 @@ test "F05 catalogue_kernel_carries_lengths_and_dispatch (RSA: s2n-bignum's Montg
                 var theirs: Limbs = undefined;
                 modulus.mul(ours[0..len], x[0..len], y[0..len]);
                 modulus.mulPortable(theirs[0..len], x[0..len], y[0..len]);
-                try std.testing.expectEqualSlices(u64, theirs[0..len], ours[0..len]);
+                try expect.equalSlices(u64, theirs[0..len], ours[0..len]);
             };
             for (&operands) |*x| {
                 var ours: Limbs = undefined;
                 var theirs: Limbs = undefined;
                 modulus.sqr(ours[0..len], x[0..len]);
                 modulus.mulPortable(theirs[0..len], x[0..len], x[0..len]);
-                try std.testing.expectEqualSlices(u64, theirs[0..len], ours[0..len]);
+                try expect.equalSlices(u64, theirs[0..len], ours[0..len]);
                 // In place, as the walk squares.
                 ours = x.*;
                 modulus.sqr(ours[0..len], ours[0..len]);
-                try std.testing.expectEqualSlices(u64, theirs[0..len], ours[0..len]);
+                try expect.equalSlices(u64, theirs[0..len], ours[0..len]);
             }
         }
     }

@@ -2,6 +2,7 @@
 //! same signatures byte for byte, each verifying the other's) and against Wycheproof's vectors,
 //! which include malformed hints, norm violations, wrong lengths and out-of-range private keys.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const mldsa = @import("mldsa.zig");
 const testdata = @import("testdata");
 
@@ -30,11 +31,11 @@ fn differential(comptime level: mldsa.Level) !void {
         var sk: [M.secret_key_length]u8 = undefined;
         M.keyFromSeed(&seed, &pk, &sk);
         pair.* = try S.KeyPair.generateDeterministic(seed);
-        try std.testing.expectEqualSlices(u8, &pair.public_key.toBytes(), &pk);
-        try std.testing.expectEqualSlices(u8, &pair.secret_key.toBytes(), &sk);
+        try expect.equalSlices(u8, &pair.public_key.toBytes(), &pk);
+        try expect.equalSlices(u8, &pair.secret_key.toBytes(), &sk);
         var derived: [M.public_key_length]u8 = undefined;
         try M.publicKey(&sk, &derived);
-        try std.testing.expectEqualSlices(u8, &pk, &derived);
+        try expect.equalSlices(u8, &pk, &derived);
         var message: [100]u8 = undefined;
         random.bytes(&message);
         const msg = message[0 .. round * 30];
@@ -46,19 +47,19 @@ fn differential(comptime level: mldsa.Level) !void {
         var signer = try pair.signerWithContext(if (round >= 2) noise else null, context);
         signer.update(msg);
         const theirs = signer.finalize();
-        try std.testing.expectEqualSlices(u8, &theirs.toBytes(), &ours);
+        try expect.equalSlices(u8, &theirs.toBytes(), &ours);
         try M.verify(&pk, msg, context, &ours);
         // Any change to the message, context, signature or key fails.
-        try std.testing.expectError(error.InvalidSignature, M.verify(&pk, message[0 .. msg.len + 1], context, &ours));
-        try std.testing.expectError(error.InvalidSignature, M.verify(&pk, msg, "other", &ours));
+        try expect.failure(error.InvalidSignature, M.verify(&pk, message[0 .. msg.len + 1], context, &ours));
+        try expect.failure(error.InvalidSignature, M.verify(&pk, msg, "other", &ours));
         for ([_]usize{ 0, M.signature_length / 2, M.signature_length - 1 }) |at| {
             var bad = ours;
             bad[at] ^= 1;
-            try std.testing.expectError(error.InvalidSignature, M.verify(&pk, msg, context, &bad));
+            try expect.failure(error.InvalidSignature, M.verify(&pk, msg, context, &bad));
         }
         var other_pk = pk;
         other_pk[40] ^= 1;
-        try std.testing.expectError(error.InvalidSignature, M.verify(&other_pk, msg, context, &ours));
+        try expect.failure(error.InvalidSignature, M.verify(&other_pk, msg, context, &ours));
     }
 }
 
@@ -92,10 +93,10 @@ test "C10 ML-DSA expanded private keys are checked against themselves" {
     for (flips) |flip| {
         var bad = sk;
         bad[flip.at] ^= flip.xor;
-        try std.testing.expectError(error.InvalidKey, M.publicKey(&bad, &out));
+        try expect.failure(error.InvalidKey, M.publicKey(&bad, &out));
     }
     try M.publicKey(&sk, &out);
-    try std.testing.expectEqualSlices(u8, &pk, &out);
+    try expect.equalSlices(u8, &pk, &out);
 }
 
 fn hex(arena: std.mem.Allocator, value: []const u8) ![]u8 {
@@ -129,8 +130,8 @@ fn verifyCampaign(comptime level: mldsa.Level, comptime file: []const u8) !void 
             }
         }
     }
-    try std.testing.expectEqual(parsed.numberOfTests, count);
-    try std.testing.expectEqual(@as(usize, 0), mismatch);
+    try expect.equal(parsed.numberOfTests, count);
+    try expect.equal(@as(usize, 0), mismatch);
 }
 
 const SignTest = struct { tcId: usize, flags: []const []const u8, msg: ?[]const u8 = null, ctx: ?[]const u8 = null, rnd: ?[]const u8 = null, sig: []const u8, result: []const u8 };
@@ -162,7 +163,7 @@ fn signCampaign(comptime level: mldsa.Level, comptime file: []const u8, comptime
             M.publicKey(&sk, &pk) catch break :blk false;
             break :blk true;
         };
-        if (key_ok) if (group.publicKey) |text| try std.testing.expectEqualSlices(u8, try hex(arena, text), &pk);
+        if (key_ok) if (group.publicKey) |text| try expect.equalSlices(u8, try hex(arena, text), &pk);
         for (group.tests) |vector| {
             count += 1;
             const valid = std.mem.eql(u8, vector.result, "valid");
@@ -184,8 +185,8 @@ fn signCampaign(comptime level: mldsa.Level, comptime file: []const u8, comptime
             }
         }
     }
-    try std.testing.expectEqual(parsed.numberOfTests, count);
-    try std.testing.expectEqual(@as(usize, 0), mismatch);
+    try expect.equal(parsed.numberOfTests, count);
+    try expect.equal(@as(usize, 0), mismatch);
 }
 
 test "C10 Wycheproof ML-DSA-44 verification" {

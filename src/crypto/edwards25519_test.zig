@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const edwards25519 = @import("edwards25519.zig");
 const s2n = @import("field.zig").s2n;
@@ -54,13 +55,13 @@ fn edgeEncodings() [12][32]u8 {
 test "edwards25519: the base point, B's multiples and the identity" {
     var out: [32]u8 = undefined;
     edwards25519.base(&out, &int(1));
-    try std.testing.expectEqualSlices(u8, &Std.basePoint.toBytes(), &out);
+    try expect.equalSlices(u8, &Std.basePoint.toBytes(), &out);
     edwards25519.base(&out, &int(0));
-    try std.testing.expectEqualSlices(u8, &Affine.identity_encoding, &out);
+    try expect.equalSlices(u8, &Affine.identity_encoding, &out);
     edwards25519.base(&out, &int(order));
-    try std.testing.expectEqualSlices(u8, &Affine.identity_encoding, &out);
+    try expect.equalSlices(u8, &Affine.identity_encoding, &out);
     Fiat.base(&out, &int(order));
-    try std.testing.expectEqualSlices(u8, &Affine.identity_encoding, &out);
+    try expect.equalSlices(u8, &Affine.identity_encoding, &out);
 }
 
 test "edwards25519: base multiplication equals std's, both backends" {
@@ -71,9 +72,9 @@ test "edwards25519: base multiplication equals std's, both backends" {
         const expected = (Std.basePoint.mulPublic(scalar) catch continue).toBytes();
         var out: [32]u8 = undefined;
         edwards25519.base(&out, &scalar);
-        try std.testing.expectEqualSlices(u8, &expected, &out);
+        try expect.equalSlices(u8, &expected, &out);
         Fiat.base(&out, &scalar);
-        try std.testing.expectEqualSlices(u8, &expected, &out);
+        try expect.equalSlices(u8, &expected, &out);
     }
 }
 
@@ -86,18 +87,18 @@ test "edwards25519: decoding's verdicts and points equal std's (canonical, x = 0
     encodings[2012 + small_order.len ..][0..refused.len].* = refused;
     for (&encodings) |*encoding| {
         const ours = edwards25519.decode(encoding);
-        try std.testing.expectEqual(ours == null, Fiat.decode(encoding) == null);
+        try expect.equal(ours == null, Fiat.decode(encoding) == null);
         const theirs: ?Std = blk: {
             Std.rejectNonCanonical(encoding.*) catch break :blk null;
             const point = Std.fromBytes(encoding.*) catch break :blk null;
             if (point.x.isZero() and encoding[31] >> 7 == 1) break :blk null;
             break :blk point;
         };
-        try std.testing.expectEqual(theirs == null, ours == null);
+        try expect.equal(theirs == null, ours == null);
         if (ours) |a| {
-            try std.testing.expectEqualSlices(u8, encoding, &a.encode());
-            try std.testing.expectEqualSlices(u8, std.mem.asBytes(&a.words), std.mem.asBytes(&Fiat.decode(encoding).?.words));
-            try std.testing.expectEqual(theirs.?.x.isZero(), a.xIsZero());
+            try expect.equalSlices(u8, encoding, &a.encode());
+            try expect.equalSlices(u8, std.mem.asBytes(&a.words), std.mem.asBytes(&Fiat.decode(encoding).?.words));
+            try expect.equal(theirs.?.x.isZero(), a.xIsZero());
         }
     }
 }
@@ -145,10 +146,10 @@ fn decodesAsRfc8032(_: void, case: *shakedown.Case) !void {
     };
     const backends = [_]?Affine{ edwards25519.decode(&encoding), Fiat.decode(&encoding) };
     for (backends) |ours| {
-        try std.testing.expectEqual(theirs == null, ours == null);
+        try expect.equal(theirs == null, ours == null);
         if (ours) |a| {
-            try std.testing.expectEqualSlices(u8, &encoding, &a.encode());
-            try std.testing.expectEqual(theirs.?.x.isZero(), a.xIsZero());
+            try expect.equalSlices(u8, &encoding, &a.encode());
+            try expect.equal(theirs.?.x.isZero(), a.xIsZero());
         }
     }
 }
@@ -171,10 +172,10 @@ test "edwards25519: the double base equals std's on the whole curve, torsion inc
         edwards25519.mulDoubleBasePublic(&out, &h, &a, &s);
         const expected = point.mulPublic(h) catch Std.identityElement;
         const sum = expected.add(Std.basePoint.mulPublic(s) catch Std.identityElement);
-        try std.testing.expectEqualSlices(u8, &sum.toBytes(), &out);
+        try expect.equalSlices(u8, &sum.toBytes(), &out);
         var fiat: [32]u8 = undefined;
         Fiat.mulDoubleBasePublic(&fiat, &h, &a, &s);
-        try std.testing.expectEqualSlices(u8, &out, &fiat);
+        try expect.equalSlices(u8, &out, &fiat);
         done += 1;
     }
 }
@@ -183,7 +184,7 @@ test "edwards25519: the subgroup check and negation" {
     var random = std.Random.DefaultPrng.init(0x5b9);
     for (small_order) |encoding| {
         const t = edwards25519.decode(&encoding).?;
-        try std.testing.expectEqual(std.mem.eql(u8, &encoding, &Affine.identity_encoding), edwards25519.inPrimeOrderSubgroup(&t));
+        try expect.equal(std.mem.eql(u8, &encoding, &Affine.identity_encoding), edwards25519.inPrimeOrderSubgroup(&t));
     }
     for (refused) |encoding| try std.testing.expect(edwards25519.decode(&encoding) == null);
     for (0..40) |i| {
@@ -202,7 +203,7 @@ test "edwards25519: the subgroup check and negation" {
         // A + (-A) is the identity.
         var zero: [32]u8 = undefined;
         edwards25519.mulDoubleBasePublic(&zero, &int(1), &a.neg(), &edwards25519.reduce64(&(scalar ++ @as([32]u8, @splat(0)))));
-        try std.testing.expectEqualSlices(u8, &Affine.identity_encoding, &zero);
+        try expect.equalSlices(u8, &Affine.identity_encoding, &zero);
     }
 }
 
@@ -223,7 +224,7 @@ fn agree(comptime X: type) !void {
         var theirs: [32]u8 = undefined;
         X.base(&ours, scalar);
         Fiat.base(&theirs, scalar);
-        try std.testing.expectEqualSlices(u8, &theirs, &ours);
+        try expect.equalSlices(u8, &theirs, &ours);
     }
     var encodings: [2000 + 12 + small_order.len + refused.len][32]u8 = undefined;
     for (encodings[0..2000]) |*e| random.fill(e);
@@ -233,9 +234,9 @@ fn agree(comptime X: type) !void {
     for (&encodings, 0..) |*encoding, i| {
         const ours = X.decode(encoding);
         const theirs = Fiat.decode(encoding);
-        try std.testing.expectEqual(theirs == null, ours == null);
+        try expect.equal(theirs == null, ours == null);
         const a = ours orelse continue;
-        try std.testing.expectEqualSlices(u64, &theirs.?.words, &a.words);
+        try expect.equalSlices(u64, &theirs.?.words, &a.words);
         // Every point that decodes, its small-order component kept, against public scalars
         // below 2^255, the edges among them.
         const h = if (i < edge_scalars.len and edge_scalars[i][31] < 128) edge_scalars[i] else scalars[i % 2000];
@@ -247,7 +248,7 @@ fn agree(comptime X: type) !void {
         var y: [32]u8 = undefined;
         X.mulDoubleBasePublic(&x, &hs, &a, &ss);
         Fiat.mulDoubleBasePublic(&y, &hs, &a, &ss);
-        try std.testing.expectEqualSlices(u8, &y, &x);
+        try expect.equalSlices(u8, &y, &x);
     }
 }
 
@@ -257,7 +258,7 @@ test "edwards25519 scalars: reduce64, mulAdd and the canonical check equal std's
         var wide: [64]u8 = undefined;
         random.fill(&wide);
         if (i < 4) wide = if (i % 2 == 0) @splat(0xff) else @splat(0);
-        try std.testing.expectEqualSlices(u8, &Std.scalar.reduce64(wide), &edwards25519.reduce64(&wide));
+        try expect.equalSlices(u8, &Std.scalar.reduce64(wide), &edwards25519.reduce64(&wide));
         var a: [32]u8 = undefined;
         var b: [32]u8 = undefined;
         var c: [32]u8 = undefined;
@@ -268,9 +269,9 @@ test "edwards25519 scalars: reduce64, mulAdd and the canonical check equal std's
         c = Std.scalar.reduce(c);
         b[0] &= 248;
         b[31] = (b[31] & 127) | 64; // a clamped secret scalar, as signing passes it
-        try std.testing.expectEqualSlices(u8, &Std.scalar.mulAdd(a, b, c), &edwards25519.mulAdd(&a, &b, &c));
+        try expect.equalSlices(u8, &Std.scalar.mulAdd(a, b, c), &edwards25519.mulAdd(&a, &b, &c));
         const s = if (i < edge_scalars.len) edge_scalars[i] else wide[0..32].*;
         const canonical = if (Std.scalar.rejectNonCanonical(s)) |_| true else |_| false;
-        try std.testing.expectEqual(canonical, edwards25519.isCanonical(&s));
+        try expect.equal(canonical, edwards25519.isCanonical(&s));
     }
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Rsa = @import("Rsa.zig");
 const Pem = @import("Pem.zig");
 const testdata = @import("testdata");
@@ -12,7 +13,7 @@ test "credential complete RSA CRT fields reject tampering" {
     defer std.crypto.secureZero(u8, std.mem.asBytes(&key));
     block.der[block.der.len - 1] ^= 2;
     var tampered: Rsa.Key = undefined;
-    try std.testing.expectError(error.InvalidKey, Rsa.parse(block.der, &tampered));
+    try expect.failure(error.InvalidKey, Rsa.parse(block.der, &tampered));
 }
 
 test "credential RSA mathematical congruence does not permit out of range secret integers" {
@@ -20,6 +21,6 @@ test "credential RSA mathematical congruence does not permit out of range secret
     for ([_][]const u8{ testdata.file("credentials/testdata/rsa.invalid-qinv-range.der"), testdata.file("credentials/testdata/rsa.invalid-d-range.der") }) |encoded| {
         var key: Rsa.Key = undefined;
         defer std.crypto.secureZero(u8, std.mem.asBytes(&key));
-        try std.testing.expectError(error.InvalidKey, Rsa.parse(encoded, &key));
+        try expect.failure(error.InvalidKey, Rsa.parse(encoded, &key));
     }
 }

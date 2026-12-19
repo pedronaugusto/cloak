@@ -1,5 +1,6 @@
 //! A cloak DTLS client against a cloak DTLS server over a simulated network.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Pair = @import("../../testing/DatagramPair.zig");
 const suites = @import("../crypto/Suite.zig");
 const Record = @import("Record.zig");
@@ -11,14 +12,14 @@ fn exportersAgree(pair: *Pair) !void {
     var b: [32]u8 = undefined;
     try pair.client.dtls.exportKeyingMaterial(&a, "EXTRACTOR-dtls_srtp", "");
     try pair.server.dtls.exportKeyingMaterial(&b, "EXTRACTOR-dtls_srtp", "");
-    try std.testing.expectEqualSlices(u8, &a, &b);
+    try expect.equalSlices(u8, &a, &b);
 }
 
 fn carriesData(pair: *Pair) !void {
     try pair.exchange(&pair.client, "ping");
-    try std.testing.expectEqualSlices(u8, "ping", pair.server.received.items[pair.server.received.items.len - 1]);
+    try expect.equalSlices(u8, "ping", pair.server.received.items[pair.server.received.items.len - 1]);
     try pair.exchange(&pair.server, "pong");
-    try std.testing.expectEqualSlices(u8, "pong", pair.client.received.items[pair.client.received.items.len - 1]);
+    try expect.equalSlices(u8, "pong", pair.client.received.items[pair.client.received.items.len - 1]);
 }
 
 test "C8 DTLS 1.3 completes between cloak ends for every suite and carries data" {
@@ -27,8 +28,8 @@ test "C8 DTLS 1.3 completes between cloak ends for every suite and carries data"
         defer pair.deinit();
         try pair.run();
         const info = pair.client.dtls.info().?;
-        try std.testing.expectEqual(suites.Version.tls13, info.version);
-        try std.testing.expectEqual(suite, info.suite);
+        try expect.equal(suites.Version.tls13, info.version);
+        try expect.equal(suite, info.suite);
         try std.testing.expect(info.peer_authenticated);
         try exportersAgree(pair);
         try carriesData(pair);
@@ -41,8 +42,8 @@ test "C8 DTLS 1.2 completes between cloak ends for every ECDSA suite and carries
         defer pair.deinit();
         try pair.run();
         const info = pair.server.dtls.info().?;
-        try std.testing.expectEqual(suites.Version.tls12, info.version);
-        try std.testing.expectEqual(suite, info.suite);
+        try expect.equal(suites.Version.tls12, info.version);
+        try expect.equal(suite, info.suite);
         try exportersAgree(pair);
         try carriesData(pair);
     }
@@ -59,13 +60,13 @@ test "C10 raw public keys over DTLS, both versions, and CoAP's raw-key profile: 
         defer pair.deinit();
         try pair.run();
         const client = pair.client.dtls.info().?;
-        try std.testing.expectEqual(case.version, client.version);
-        try std.testing.expectEqual(case.suite, client.suite);
+        try expect.equal(case.version, client.version);
+        try expect.equal(case.suite, client.suite);
         try std.testing.expect(client.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 0), client.pin);
+        try expect.equal(@as(?u16, 0), client.pin);
         const server = pair.server.dtls.info().?;
-        try std.testing.expectEqual(mutual, server.peer_authenticated);
-        try std.testing.expectEqual(if (mutual) @as(?u16, 0) else null, server.pin);
+        try expect.equal(mutual, server.peer_authenticated);
+        try expect.equal(if (mutual) @as(?u16, 0) else null, server.pin);
         try exportersAgree(pair);
         try carriesData(pair);
     };
@@ -75,7 +76,7 @@ test "C8 a client offering both DTLS versions meets a DTLS 1.2 server" {
     const pair = try Pair.init(gpa, .{ .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectEqual(suites.Version.tls12, pair.client.dtls.info().?.version);
+    try expect.equal(suites.Version.tls12, pair.client.dtls.info().?.version);
     try carriesData(pair);
 }
 
@@ -119,7 +120,7 @@ test "C8 a stateless cookie exchange comes first, both versions, and the handsha
         const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(@as(usize, 1), pair.cookie_answers);
+        try expect.equal(@as(usize, 1), pair.cookie_answers);
         try exportersAgree(pair);
         try carriesData(pair);
     }
@@ -131,8 +132,8 @@ test "C8 the cookie's retry request asks for the server's preferred group when t
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .groups = &.{ .x25519, .p256 }, .server_groups = &.{.p256} });
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectEqual(@as(usize, 1), pair.cookie_answers);
-    try std.testing.expectEqual(@import("../crypto/Group.zig").Group.p256, pair.client.dtls.info().?.group);
+    try expect.equal(@as(usize, 1), pair.cookie_answers);
+    try expect.equal(@import("../crypto/Group.zig").Group.p256, pair.client.dtls.info().?.group);
     try carriesData(pair);
 }
 
@@ -142,7 +143,7 @@ test "C8 a server on a validated path and one held to three times what it receiv
             const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .admission = admission });
             defer pair.deinit();
             try pair.run();
-            try std.testing.expectEqual(@as(usize, 0), pair.cookie_answers);
+            try expect.equal(@as(usize, 0), pair.cookie_answers);
             try carriesData(pair);
         }
     }
@@ -159,23 +160,23 @@ test "C8 DTLS 1.3 key updates, either side and both, move both ends to the next 
     try pair.run();
     try carriesData(pair);
     var out: [256]u8 = undefined;
-    try std.testing.expectEqual(@as(u8, 0), (try pair.client.dtls.write("x", &out))[0] & 3);
-    try std.testing.expectEqual(@as(u8, 0), (try pair.server.dtls.write("x", &out))[0] & 3);
+    try expect.equal(@as(u8, 0), (try pair.client.dtls.write("x", &out))[0] & 3);
+    try expect.equal(@as(u8, 0), (try pair.server.dtls.write("x", &out))[0] & 3);
     // Five more from the server alone: its epoch reaches 9, the client's stays at 4.
     for (0..5) |_| {
         try pair.server.dtls.keyUpdate(false);
         try pair.run();
         try carriesData(pair);
     }
-    try std.testing.expectEqual(@as(u8, 1), (try pair.server.dtls.write("x", &out))[0] & 3);
-    try std.testing.expectEqual(@as(u8, 0), (try pair.client.dtls.write("x", &out))[0] & 3);
+    try expect.equal(@as(u8, 1), (try pair.server.dtls.write("x", &out))[0] & 3);
+    try expect.equal(@as(u8, 0), (try pair.client.dtls.write("x", &out))[0] & 3);
 }
 
 test "C8 DTLS 1.2 has no key update" {
     const pair = try Pair.init(gpa, .{ .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectError(error.UnexpectedMessage, pair.client.dtls.keyUpdate(false));
+    try expect.failure(error.UnexpectedMessage, pair.client.dtls.keyUpdate(false));
 }
 
 test "C8 a DTLS 1.3 session resumes from its ticket, and a TLS ticket never resumes over DTLS" {
@@ -208,7 +209,7 @@ test "C8 a server without a cookie check asks for its group with a retry request
         const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .groups = &.{ .x25519, .p384 }, .server_groups = &.{.p384}, .admission = admission });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(@import("../crypto/Group.zig").Group.p384, pair.server.dtls.info().?.group);
+        try expect.equal(@import("../crypto/Group.zig").Group.p384, pair.server.dtls.info().?.group);
         try carriesData(pair);
     }
 }
@@ -220,11 +221,11 @@ test "C8 close_notify ends both ends and erases their keys" {
         try pair.run();
         pair.client.dtls.close();
         _ = try pair.step();
-        try std.testing.expectEqual(@import("Datagram.zig").Phase.closed, pair.client.dtls.phase());
-        try std.testing.expectEqual(@import("Datagram.zig").Phase.closed, pair.server.dtls.phase());
+        try expect.equal(@import("Datagram.zig").Phase.closed, pair.client.dtls.phase());
+        try expect.equal(@import("Datagram.zig").Phase.closed, pair.server.dtls.phase());
         for (pair.client.dtls.writers ++ pair.client.dtls.readers ++ pair.server.dtls.writers ++ pair.server.dtls.readers) |slot| try std.testing.expect(slot == null);
         var out: [64]u8 = undefined;
-        try std.testing.expectError(error.Closed, pair.client.dtls.write("late", &out));
+        try expect.failure(error.Closed, pair.client.dtls.write("late", &out));
     }
 }
 
@@ -243,15 +244,15 @@ test "C8 connection IDs, both versions: each end's protected records carry the o
         defer pair.deinit();
         try pair.run();
         const client_ids = pair.client.dtls.connectionIds().?;
-        try std.testing.expectEqualSlices(u8, "c1", client_ids.receive);
-        try std.testing.expectEqualSlices(u8, "server-cid-8", client_ids.send);
+        try expect.equalSlices(u8, "c1", client_ids.receive);
+        try expect.equalSlices(u8, "server-cid-8", client_ids.send);
         const server_ids = pair.server.dtls.connectionIds().?;
-        try std.testing.expectEqualSlices(u8, "server-cid-8", server_ids.receive);
-        try std.testing.expectEqualSlices(u8, "c1", server_ids.send);
+        try expect.equalSlices(u8, "server-cid-8", server_ids.receive);
+        try expect.equalSlices(u8, "c1", server_ids.send);
         var out: [256]u8 = undefined;
         const from_client = try pair.client.dtls.write("x", &out);
         try std.testing.expect(carriesCid(from_client, dtls13, "server-cid-8"));
-        try std.testing.expectEqualSlices(u8, "server-cid-8", Datagram.connectionIdOf(from_client, 12).?);
+        try expect.equalSlices(u8, "server-cid-8", Datagram.connectionIdOf(from_client, 12).?);
         const from_server = try pair.server.dtls.write("y", &out);
         try std.testing.expect(carriesCid(from_server, dtls13, "c1"));
         try exportersAgree(pair);
@@ -271,7 +272,7 @@ test "C8 connection IDs: an empty one takes none, and a server that does not ans
             const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .client_cid = "", .server_cid = "srv" });
             defer pair.deinit();
             try pair.run();
-            try std.testing.expectEqualSlices(u8, "", pair.client.dtls.connectionIds().?.receive);
+            try expect.equalSlices(u8, "", pair.client.dtls.connectionIds().?.receive);
             var out: [256]u8 = undefined;
             try std.testing.expect(carriesCid(try pair.client.dtls.write("x", &out), dtls13, "srv"));
             const from_server = try pair.server.dtls.write("y", &out);
@@ -301,8 +302,8 @@ test "C8 a protected record without the agreed connection ID is dropped, and one
             pair.client.dtls.cids_agreed = false;
             const before = pair.server.received.items.len;
             try pair.exchange(&pair.client, "no id");
-            try std.testing.expectEqual(before, pair.server.received.items.len);
-            try std.testing.expectEqual(Datagram.Phase.connected, pair.server.dtls.phase());
+            try expect.equal(before, pair.server.received.items.len);
+            try expect.equal(Datagram.Phase.connected, pair.server.dtls.phase());
             pair.client.dtls.cids_agreed = true;
             try carriesData(pair);
         }
@@ -316,7 +317,7 @@ test "C8 a protected record without the agreed connection ID is dropped, and one
             pair.client.dtls.peer_cid[0..2].* = .{ 1, 2 };
             const before = pair.server.received.items.len;
             try pair.exchange(&pair.client, "an id");
-            try std.testing.expectEqual(before, pair.server.received.items.len);
+            try expect.equal(before, pair.server.received.items.len);
             pair.client.dtls.cids_agreed = false;
             try carriesData(pair);
         }
@@ -338,7 +339,7 @@ test "C8 receivedNewest: only a record newer than every one before it" {
     // Older, though fresh to the replay window: delivered, but not newest.
     @memcpy(copy[0..a.len], a);
     try pair.server.dtls.receive(copy[0..a.len], pair.now);
-    try std.testing.expectEqualSlices(u8, "a", pair.server.dtls.read().?);
+    try expect.equalSlices(u8, "a", pair.server.dtls.read().?);
     try std.testing.expect(!pair.server.dtls.receivedNewest());
     // A forged one: dropped, not newest.
     @memcpy(copy[0..b.len], b);
@@ -352,17 +353,17 @@ test "C8 use_srtp: the server's first profile the client offered, keyed alike at
         const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .client_srtp = &.{ .aead_aes_128_gcm, .aes128_cm_hmac_sha1_80 }, .server_srtp = &.{ .aes128_cm_hmac_sha1_32, .aes128_cm_hmac_sha1_80, .aead_aes_128_gcm } });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(Datagram.Srtp.aes128_cm_hmac_sha1_80, pair.client.dtls.info().?.srtp.?);
-        try std.testing.expectEqual(Datagram.Srtp.aes128_cm_hmac_sha1_80, pair.server.dtls.info().?.srtp.?);
+        try expect.equal(Datagram.Srtp.aes128_cm_hmac_sha1_80, pair.client.dtls.info().?.srtp.?);
+        try expect.equal(Datagram.Srtp.aes128_cm_hmac_sha1_80, pair.server.dtls.info().?.srtp.?);
         var client_keys = try pair.client.dtls.srtpKeys();
         defer client_keys.deinit();
         var server_keys = try pair.server.dtls.srtpKeys();
         defer server_keys.deinit();
-        try std.testing.expectEqual(@as(usize, 16), client_keys.localKey().len);
-        try std.testing.expectEqual(@as(usize, 14), client_keys.localSalt().len);
-        try std.testing.expectEqualSlices(u8, client_keys.localKey(), server_keys.remoteKey());
-        try std.testing.expectEqualSlices(u8, client_keys.localSalt(), server_keys.remoteSalt());
-        try std.testing.expectEqualSlices(u8, server_keys.localKey(), client_keys.remoteKey());
+        try expect.equal(@as(usize, 16), client_keys.localKey().len);
+        try expect.equal(@as(usize, 14), client_keys.localSalt().len);
+        try expect.equalSlices(u8, client_keys.localKey(), server_keys.remoteKey());
+        try expect.equalSlices(u8, client_keys.localSalt(), server_keys.remoteSalt());
+        try expect.equalSlices(u8, server_keys.localKey(), client_keys.remoteKey());
         try std.testing.expect(!std.mem.eql(u8, client_keys.localKey(), client_keys.remoteKey()));
         // RFC 5764 section 4.2's layout of the exporter's output, which takes no context: in DTLS
         // 1.2 that is not an empty one (RFC 5705 section 4).
@@ -376,12 +377,12 @@ test "C8 use_srtp: the server's first profile the client offered, keyed alike at
             const secrets = pair.client.dtls.hs.state.client.tls12.?;
             var expected: [60]u8 = undefined;
             @import("../crypto/Prf.zig").prf(std.crypto.hash.sha2.Sha256, &expected, secrets.master.expose(), "EXTRACTOR-dtls_srtp", &.{ secrets.clientRandom(), secrets.serverRandom() });
-            try std.testing.expectEqualSlices(u8, &expected, &material);
+            try expect.equalSlices(u8, &expected, &material);
         }
-        try std.testing.expectEqualSlices(u8, material[0..16], client_keys.localKey());
-        try std.testing.expectEqualSlices(u8, material[16..32], server_keys.localKey());
-        try std.testing.expectEqualSlices(u8, material[32..46], client_keys.localSalt());
-        try std.testing.expectEqualSlices(u8, material[46..60], server_keys.localSalt());
+        try expect.equalSlices(u8, material[0..16], client_keys.localKey());
+        try expect.equalSlices(u8, material[16..32], server_keys.localKey());
+        try expect.equalSlices(u8, material[32..46], client_keys.localSalt());
+        try expect.equalSlices(u8, material[46..60], server_keys.localSalt());
     }
 }
 
@@ -397,7 +398,7 @@ test "C8 use_srtp: none agreed when none is shared, offered or accepted" {
         try pair.run();
         try std.testing.expect(pair.client.dtls.info().?.srtp == null);
         try std.testing.expect(pair.server.dtls.info().?.srtp == null);
-        try std.testing.expectError(error.NoSrtp, pair.client.dtls.srtpKeys());
+        try expect.failure(error.NoSrtp, pair.client.dtls.srtpKeys());
     };
 }
 
@@ -423,16 +424,16 @@ test "C8 a peer's key update request does not stop a NewSessionTicket waiting fo
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .cache = &t.cache, .tickets = &t.keys, .drop_server = &.{2} });
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectEqual(@as(usize, 0), t.cache.count());
+    try expect.equal(@as(usize, 0), t.cache.count());
     // While the tickets wait, the client updates and asks the server to: the server's KeyUpdate
     // is a flight of its own, and the tickets still go again (RFC 9147 section 5.8.4).
     try pair.client.dtls.keyUpdate(true);
     pair.settle = true;
     try pair.run();
-    try std.testing.expectEqual(@as(usize, 2), t.cache.count());
+    try expect.equal(@as(usize, 2), t.cache.count());
     var out: [256]u8 = undefined;
-    try std.testing.expectEqual(@as(u8, 0), (try pair.client.dtls.write("x", &out))[0] & 3);
-    try std.testing.expectEqual(@as(u8, 0), (try pair.server.dtls.write("x", &out))[0] & 3);
+    try expect.equal(@as(u8, 0), (try pair.client.dtls.write("x", &out))[0] & 3);
+    try expect.equal(@as(u8, 0), (try pair.server.dtls.write("x", &out))[0] & 3);
     for (pair.server.dtls.flights) |slot| try std.testing.expect(slot == null);
     try carriesData(pair);
 }
@@ -445,12 +446,12 @@ test "C8 a NewConnectionId and a key update in flight together both arrive" {
     try pair.server.dtls.newConnectionIds(&.{ "s1", "s2" }, .spare);
     var out: [2048]u8 = undefined;
     _ = (try pair.server.dtls.send(&out, pair.now)).?;
-    try std.testing.expectError(error.ConnectionIdPending, pair.server.dtls.newConnectionIds(&.{"s3"}, .spare));
+    try expect.failure(error.ConnectionIdPending, pair.server.dtls.newConnectionIds(&.{"s3"}, .spare));
     try pair.client.dtls.keyUpdate(true);
     pair.settle = true;
     try pair.run();
-    try std.testing.expectEqual(@as(usize, 2), pair.client.dtls.spareConnectionIds());
-    try std.testing.expectEqual(@as(u8, 0), (try pair.server.dtls.write("x", &out))[0] & 3);
+    try expect.equal(@as(usize, 2), pair.client.dtls.spareConnectionIds());
+    try expect.equal(@as(u8, 0), (try pair.server.dtls.write("x", &out))[0] & 3);
     try carriesData(pair);
 }
 
@@ -459,18 +460,18 @@ test "C8 a server's application data does not stand for the ACK of the client's 
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .drop_client = &.{3} });
     defer pair.deinit();
     try pair.flush();
-    try std.testing.expectEqual(Datagram.Phase.connected, pair.client.dtls.phase());
-    try std.testing.expectEqual(Datagram.Phase.handshaking, pair.server.dtls.phase());
+    try expect.equal(Datagram.Phase.connected, pair.client.dtls.phase());
+    try expect.equal(Datagram.Phase.handshaking, pair.server.dtls.phase());
     // The server writes under its application keys before the client's Finished arrived, as RFC
     // 9147 section 5.8.1 allows a peer to.
     var out: [256]u8 = undefined;
     const early = try writeEpoch(&pair.server.dtls, 3).seal13(.application, "half", "", &out);
     try pair.client.dtls.receive(early, pair.now);
-    try std.testing.expectEqualSlices(u8, "half", pair.client.dtls.read().?);
+    try expect.equalSlices(u8, "half", pair.client.dtls.read().?);
     // The client still sends its final flight again until the server ACKs it.
     pair.settle = true;
     try pair.run();
-    try std.testing.expectEqual(Datagram.Phase.connected, pair.server.dtls.phase());
+    try expect.equal(Datagram.Phase.connected, pair.server.dtls.phase());
     try carriesData(pair);
 }
 
@@ -481,12 +482,12 @@ test "F144 catalogue_dtls13_application_data_under_handshake_keys (application d
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .drop_client = &.{3} });
     defer pair.deinit();
     try pair.flush();
-    try std.testing.expectEqual(Datagram.Phase.connected, pair.client.dtls.phase());
+    try expect.equal(Datagram.Phase.connected, pair.client.dtls.phase());
     var out: [256]u8 = undefined;
     const wrong = try writeEpoch(&pair.server.dtls, 2).seal13(.application, "early", "", &out);
-    try std.testing.expectError(error.UnexpectedRecord, pair.client.dtls.receive(wrong, pair.now));
-    try std.testing.expectEqual(Datagram.Phase.failed, pair.client.dtls.phase());
-    try std.testing.expectEqual(null, pair.client.dtls.read());
+    try expect.failure(error.UnexpectedRecord, pair.client.dtls.receive(wrong, pair.now));
+    try expect.equal(Datagram.Phase.failed, pair.client.dtls.phase());
+    try expect.equal(null, pair.client.dtls.read());
 }
 
 test "F146 catalogue_dtls_record_without_content_type (an authenticated record whose inner plaintext names no content type ends the association)" {
@@ -499,10 +500,10 @@ test "F146 catalogue_dtls_record_without_content_type (an authenticated record w
     const forged = try writeEpoch(&pair.server.dtls, 3).seal13(.application, "forged", "", &out);
     forged[forged.len - 1] ^= 1;
     try pair.client.dtls.receive(forged, pair.now);
-    try std.testing.expectEqual(Datagram.Phase.connected, pair.client.dtls.phase());
+    try expect.equal(Datagram.Phase.connected, pair.client.dtls.phase());
     const padding = try writeEpoch(&pair.server.dtls, 3).seal13(@fromBackingInt(@intCast(0)), &@as([10]u8, @splat(0)), "", &out);
-    try std.testing.expectError(error.UnexpectedRecord, pair.client.dtls.receive(padding, pair.now));
-    try std.testing.expectEqual(Datagram.Phase.failed, pair.client.dtls.phase());
+    try expect.failure(error.UnexpectedRecord, pair.client.dtls.receive(padding, pair.now));
+    try expect.equal(Datagram.Phase.failed, pair.client.dtls.phase());
 }
 
 test "F148 catalogue_dtls_plaintext_held_past_the_keys (a forged plaintext message buffered ahead of its turn is dropped once keys are due, and the handshake completes)" {
@@ -563,23 +564,23 @@ test "F149 catalogue_dtls13_handshake_alert_epoch (a DTLS 1.3 handshake that fai
     const record = try writeEpoch(&pair.server.dtls, 2).seal13(.handshake, &extra, "", buffer[last.len..]);
     try pair.client.dtls.receive(buffer[0 .. last.len + record.len], pair.now);
     // The Finished messages wait for the chain's verification.
-    try std.testing.expectError(error.UnexpectedMessage, pair.serveClient());
+    try expect.failure(error.UnexpectedMessage, pair.serveClient());
     var out: [1500]u8 = undefined;
     const alert = (try pair.client.dtls.send(&out, pair.now)).?;
-    try std.testing.expectEqual(@as(u8, 2), alert[0] & 3);
-    try std.testing.expectError(error.PeerAlert, pair.server.dtls.receive(alert, pair.now));
-    try std.testing.expectEqual(Datagram.Phase.failed, pair.server.dtls.phase());
-    try std.testing.expectEqual(@as(?@TypeOf(pair.server.dtls.alerts().received.?), .unexpected_message), pair.server.dtls.alerts().received);
+    try expect.equal(@as(u8, 2), alert[0] & 3);
+    try expect.failure(error.PeerAlert, pair.server.dtls.receive(alert, pair.now));
+    try expect.equal(Datagram.Phase.failed, pair.server.dtls.phase());
+    try expect.equal(@as(?@TypeOf(pair.server.dtls.alerts().received.?), .unexpected_message), pair.server.dtls.alerts().received);
 
     // Once the Finished went out, the alert goes under the application keys.
     const done = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only });
     defer done.deinit();
     try done.run();
     const padding = try writeEpoch(&done.server.dtls, 3).seal13(@fromBackingInt(@intCast(0)), &@as([10]u8, @splat(0)), "", &buffer);
-    try std.testing.expectError(error.UnexpectedRecord, done.client.dtls.receive(padding, done.now));
+    try expect.failure(error.UnexpectedRecord, done.client.dtls.receive(padding, done.now));
     const late = (try done.client.dtls.send(&out, done.now)).?;
-    try std.testing.expectEqual(@as(u8, 3), late[0] & 3);
-    try std.testing.expectError(error.PeerAlert, done.server.dtls.receive(late, done.now));
+    try expect.equal(@as(u8, 3), late[0] & 3);
+    try expect.failure(error.PeerAlert, done.server.dtls.receive(late, done.now));
 }
 
 test "C8 records under keys not held yet are answered by an ACK of nothing, and the flight goes again at once" {
@@ -591,7 +592,7 @@ test "C8 records under keys not held yet are answered by an ACK of nothing, and 
     try pair.run();
     try std.testing.expect(pair.client.dtls.phase() == .connected and pair.server.dtls.phase() == .connected);
     // No timer had to fire: the client's empty ACK, in the clear, brought the flight back.
-    try std.testing.expectEqual(start.nanoseconds, pair.now.nanoseconds);
+    try expect.equal(start.nanoseconds, pair.now.nanoseconds);
     try carriesData(pair);
 }
 
@@ -603,7 +604,7 @@ test "C8 a client key held elsewhere signs through SignRequest.signWith, DTLS 1.
         const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .mutual = true, .client_key_elsewhere = true });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(Datagram.Phase.connected, pair.server.dtls.phase());
+        try expect.equal(Datagram.Phase.connected, pair.server.dtls.phase());
         try std.testing.expect(pair.server.dtls.info().?.peer_authenticated);
         try carriesData(pair);
     }
@@ -626,26 +627,26 @@ test "C8 setTiming rescales the running retransmission timer" {
     const t0 = pair.now;
     try pair.serveClient();
     while (try client.send(&out, t0)) |_| {}
-    try std.testing.expectEqual(at(t0, 1000 * ms), client.timeout().?);
+    try expect.equal(at(t0, 1000 * ms), client.timeout().?);
     try client.setTiming(.{ .initial = .fromMilliseconds(500) });
-    try std.testing.expectEqual(at(t0, 500 * ms), client.timeout().?);
+    try expect.equal(at(t0, 500 * ms), client.timeout().?);
     // It fires there, and the next wait doubles from the new first one.
     const t1 = at(t0, 500 * ms);
     try std.testing.expect(try client.send(&out, t1) != null);
     while (try client.send(&out, t1)) |_| {}
-    try std.testing.expectEqual(at(t1, 1000 * ms), client.timeout().?);
+    try expect.equal(at(t1, 1000 * ms), client.timeout().?);
     // Back to a second with one doubling done: two seconds from the retransmission.
     try client.setTiming(.{});
-    try std.testing.expectEqual(at(t1, 2000 * ms), client.timeout().?);
+    try expect.equal(at(t1, 2000 * ms), client.timeout().?);
     // Shortened below what has passed: due at once.
     const t2 = at(t1, 1000 * ms);
     try client.setTiming(.{ .initial = .fromMilliseconds(250) });
-    try std.testing.expectEqual(at(t1, 500 * ms), client.timeout().?);
+    try expect.equal(at(t1, 500 * ms), client.timeout().?);
     try std.testing.expect(try client.send(&out, t2) != null);
     // Values the timer cannot run on are refused, and change nothing.
-    try std.testing.expectError(error.InvalidOptions, client.setTiming(.{ .initial = .fromNanoseconds(0) }));
-    try std.testing.expectError(error.InvalidOptions, client.setTiming(.{ .initial = .fromSeconds(2), .max = .fromSeconds(1) }));
-    try std.testing.expectEqual(std.Io.Duration.fromMilliseconds(250), client.timing.initial);
+    try expect.failure(error.InvalidOptions, client.setTiming(.{ .initial = .fromNanoseconds(0) }));
+    try expect.failure(error.InvalidOptions, client.setTiming(.{ .initial = .fromSeconds(2), .max = .fromSeconds(1) }));
+    try expect.equal(std.Io.Duration.fromMilliseconds(250), client.timing.initial);
 }
 
 test "C8 setTiming rescales a waiting ACK" {
@@ -659,9 +660,9 @@ test "C8 setTiming rescales a waiting ACK" {
     try pair.run();
     // The client's only timer is the tickets' ACK, a quarter second after they came.
     const due = pair.client.dtls.timeout().?;
-    try std.testing.expectEqual(@as(i96, std.time.ns_per_s / 4), due.nanoseconds - pair.now.nanoseconds);
+    try expect.equal(@as(i96, std.time.ns_per_s / 4), due.nanoseconds - pair.now.nanoseconds);
     try pair.client.dtls.setTiming(.{ .initial = .fromMilliseconds(200) });
-    try std.testing.expectEqual(@as(i96, 50 * std.time.ns_per_ms), pair.client.dtls.timeout().?.nanoseconds - pair.now.nanoseconds);
+    try expect.equal(@as(i96, 50 * std.time.ns_per_ms), pair.client.dtls.timeout().?.nanoseconds - pair.now.nanoseconds);
 }
 
 test "C8 an ACK in the clear makes a flight go again at most once a timer period" {
@@ -678,7 +679,7 @@ test "C8 an ACK in the clear makes a flight go again at most once a timer period
         while (try pair.server.dtls.send(&out, pair.now)) |_| count.* += 1;
     }
     try std.testing.expect(datagrams[0] != 0);
-    for (datagrams[1..]) |count| try std.testing.expectEqual(@as(usize, 0), count);
+    for (datagrams[1..]) |count| try expect.equal(@as(usize, 0), count);
 }
 
 test "C8 an ACK in the clear names plaintext records only" {
@@ -692,8 +693,8 @@ test "C8 an ACK in the clear names plaintext records only" {
     var out: [2048]u8 = undefined;
     var plain = [_]u8{ 26, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 10, 0, 18, 0, 16 } ++ @as([16]u8, @splat(0));
     try retry.server.dtls.receive(&plain, retry.now);
-    try std.testing.expectEqual(null, try retry.server.dtls.send(&out, retry.now));
-    try std.testing.expectEqual(null, retry.server.dtls.timeout());
+    try expect.equal(null, try retry.server.dtls.send(&out, retry.now));
+    try expect.equal(null, retry.server.dtls.timeout());
 
     // Before the version is settled an ACK in the clear counts for nothing: the client's hello
     // goes again on its timer.
@@ -703,7 +704,7 @@ test "C8 an ACK in the clear names plaintext records only" {
     var hello_ack = [_]u8{ 26, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 16 } ++ @as([16]u8, @splat(0));
     try early.client.dtls.receive(&hello_ack, early.now);
     const hello = (try early.client.dtls.send(&out, early.client.dtls.timeout().?)).?;
-    try std.testing.expectEqual(@as(u8, 1), hello[13]);
+    try expect.equal(@as(u8, 1), hello[13]);
 
     // The server's main flight is lost: an ACK in the clear naming every record of it, those
     // under the handshake keys too, covers the ServerHello alone, and the rest goes again.
@@ -764,9 +765,9 @@ test "C8 part of the peer's next flight acknowledges ours in DTLS 1.3, and not i
     try settled.flush();
     var out: [2048]u8 = undefined;
     const ack = (try settled.client.dtls.send(&out, settled.client.dtls.timeout().?)).?;
-    try std.testing.expectEqual(@as(u8, 26), ack[0]);
-    try std.testing.expectEqual(@as(usize, 13 + 2 + 16), ack.len);
-    try std.testing.expectEqual(null, settled.client.dtls.timeout());
+    try expect.equal(@as(u8, 26), ack[0]);
+    try expect.equal(@as(usize, 13 + 2 + 16), ack.len);
+    try expect.equal(null, settled.client.dtls.timeout());
 
     // DTLS 1.2: the ServerHello and part of the certificate came; the hello goes again on its
     // timer until the answer is whole (RFC 6347 section 4.2.4).
@@ -776,8 +777,8 @@ test "C8 part of the peer's next flight acknowledges ours in DTLS 1.3, and not i
     try std.testing.expect(open.client.dtls.answered);
     const again = (try open.client.dtls.send(&out, open.client.dtls.timeout().?)).?;
     // A plaintext ClientHello fragment.
-    try std.testing.expectEqual(@as(u8, 22), again[0]);
-    try std.testing.expectEqual(@as(u8, 1), again[13]);
+    try expect.equal(@as(u8, 22), again[0]);
+    try expect.equal(@as(u8, 1), again[13]);
 }
 
 test "F150 catalogue_dtls13_message_after_key_update (a handshake message after the peer's KeyUpdate under the epoch it retired ends the association)" {
@@ -796,8 +797,8 @@ test "F150 catalogue_dtls13_message_after_key_update (a handshake message after 
         const keys = writeEpoch(&pair.server.dtls, 3);
         const first = try keys.seal13(.handshake, if (extra_first) &extra else &update, "", &buffer);
         const second = try keys.seal13(.handshake, if (extra_first) &update else &extra, "", buffer[first.len..]);
-        try std.testing.expectError(error.RecordAlignment, pair.client.dtls.receive(buffer[0 .. first.len + second.len], pair.now));
-        try std.testing.expectEqual(Datagram.Phase.failed, pair.client.dtls.phase());
+        try expect.failure(error.RecordAlignment, pair.client.dtls.receive(buffer[0 .. first.len + second.len], pair.now));
+        try expect.equal(Datagram.Phase.failed, pair.client.dtls.phase());
     }
 }
 
@@ -824,7 +825,7 @@ test "F161 catalogue_dtls13_message_seq_never_wraps (after message 0xffff nothin
     try std.testing.expect(pair.client.dtls.failure() == null);
     try carriesData(pair);
     // The server has no message number left to send another with.
-    try std.testing.expectError(error.MessageSequenceExhausted, pair.server.dtls.keyUpdate(false));
+    try expect.failure(error.MessageSequenceExhausted, pair.server.dtls.keyUpdate(false));
 }
 
 test "C8 after the peer's key update its old epoch is still read for four minutes" {
@@ -842,12 +843,12 @@ test "C8 after the peer's key update its old epoch is still read for four minute
     var copy: [256]u8 = undefined;
     @memcpy(copy[0..old.len], old);
     try pair.client.dtls.receive(copy[0..old.len], pair.now);
-    try std.testing.expectEqualSlices(u8, "late", pair.client.dtls.read().?);
+    try expect.equalSlices(u8, "late", pair.client.dtls.read().?);
     // Four minutes on, the old keys are gone.
     var later: [256]u8 = undefined;
     const gone = try writeEpoch(&pair.server.dtls, 3).seal13(.application, "gone", "", &later);
     try pair.client.dtls.receive(gone, .{ .nanoseconds = pair.now.nanoseconds + 4 * 60 * std.time.ns_per_s });
-    try std.testing.expectEqual(null, pair.client.dtls.read());
+    try expect.equal(null, pair.client.dtls.read());
 }
 
 test "F151 catalogue_dtls13_ack_skips_dropped_fragments (a record with a fragment dropped is not ACKed; the ACK list outlives an ACK)" {
@@ -913,8 +914,8 @@ test "F160 catalogue_dtls_authenticated_fragment_refused (a malformed or oversiz
             try writeEpoch(&pair.server.dtls, 3).seal13(.handshake, body[0..case.body.len], "", &out)
         else
             try writeEpoch(&pair.server.dtls, 1).seal12(.handshake, body[0..case.body.len], "", &out);
-        try std.testing.expectError(case.err, pair.client.dtls.receive(record, pair.now));
-        try std.testing.expectEqual(Datagram.Phase.failed, pair.client.dtls.phase());
+        try expect.failure(case.err, pair.client.dtls.receive(record, pair.now));
+        try expect.equal(Datagram.Phase.failed, pair.client.dtls.phase());
     };
 }
 
@@ -924,16 +925,16 @@ test "C8 DTLS 1.3 connection IDs on request, spare and immediate" {
     try pair.run();
     pair.settle = true;
     try pair.client.dtls.requestConnectionIds(2);
-    try std.testing.expectError(error.ConnectionIdPending, pair.client.dtls.requestConnectionIds(1));
+    try expect.failure(error.ConnectionIdPending, pair.client.dtls.requestConnectionIds(1));
     try pair.run();
-    try std.testing.expectEqual(@as(u8, 2), pair.server.dtls.connectionIdsRequested());
-    try std.testing.expectError(error.ConnectionIdPending, pair.client.dtls.requestConnectionIds(1));
+    try expect.equal(@as(u8, 2), pair.server.dtls.connectionIdsRequested());
+    try expect.failure(error.ConnectionIdPending, pair.client.dtls.requestConnectionIds(1));
     // Those handed out have the length of the server's own.
-    try std.testing.expectError(error.NoConnectionIds, pair.server.dtls.newConnectionIds(&.{"short"}, .spare));
+    try expect.failure(error.NoConnectionIds, pair.server.dtls.newConnectionIds(&.{"short"}, .spare));
     try pair.server.dtls.newConnectionIds(&.{ "spare1", "spare2" }, .spare);
     try pair.run();
-    try std.testing.expectEqual(@as(u8, 0), pair.server.dtls.connectionIdsRequested());
-    try std.testing.expectEqual(@as(usize, 2), pair.client.dtls.spareConnectionIds());
+    try expect.equal(@as(u8, 0), pair.server.dtls.connectionIdsRequested());
+    try expect.equal(@as(usize, 2), pair.client.dtls.spareConnectionIds());
     var out: [256]u8 = undefined;
     try std.testing.expect(carriesCid(try pair.client.dtls.write("x", &out), true, "server"));
     // On a new path, a spare.
@@ -944,7 +945,7 @@ test "C8 DTLS 1.3 connection IDs on request, spare and immediate" {
     try pair.server.dtls.newConnectionIds(&.{"newone"}, .immediate);
     try pair.run();
     try std.testing.expect(carriesCid(try pair.client.dtls.write("x", &out), true, "newone"));
-    try std.testing.expectEqual(@as(usize, 1), pair.client.dtls.spareConnectionIds());
+    try expect.equal(@as(usize, 1), pair.client.dtls.spareConnectionIds());
     try carriesData(pair);
     // The client may ask again now its request was answered.
     try pair.client.dtls.requestConnectionIds(1);
@@ -955,8 +956,8 @@ test "C8 connection ID messages: only after an agreement that allows them, and a
         const pair = try Pair.init(gpa, .{ .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_cid = "c", .server_cid = "s" });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectError(error.UnexpectedMessage, pair.client.dtls.requestConnectionIds(1));
-        try std.testing.expectError(error.UnexpectedMessage, pair.server.dtls.newConnectionIds(&.{"t"}, .spare));
+        try expect.failure(error.UnexpectedMessage, pair.client.dtls.requestConnectionIds(1));
+        try expect.failure(error.UnexpectedMessage, pair.server.dtls.newConnectionIds(&.{"t"}, .spare));
     }
     {
         // The server takes no connection ID: the client sends with an empty one, so it may not ask
@@ -964,13 +965,13 @@ test "C8 connection ID messages: only after an agreement that allows them, and a
         const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "c", .server_cid = "" });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectError(error.NoConnectionIds, pair.client.dtls.requestConnectionIds(1));
-        try std.testing.expectError(error.NoConnectionIds, pair.server.dtls.newConnectionIds(&.{""}, .spare));
+        try expect.failure(error.NoConnectionIds, pair.client.dtls.requestConnectionIds(1));
+        try expect.failure(error.NoConnectionIds, pair.server.dtls.newConnectionIds(&.{""}, .spare));
         // A server that sends one anyway breaks the rule: unexpected_message (RFC 9147 section 9).
         pair.server.dtls.own_cid_len = 1;
         try pair.server.dtls.newConnectionIds(&.{"z"}, .spare);
-        try std.testing.expectError(error.UnexpectedMessage, pair.run());
-        try std.testing.expectEqual(@import("../wire/Alert.zig").Alert.unexpected_message, pair.client.dtls.fatal_due.?);
+        try expect.failure(error.UnexpectedMessage, pair.run());
+        try expect.equal(@import("../wire/Alert.zig").Alert.unexpected_message, pair.client.dtls.fatal_due.?);
     }
     {
         // A second request while the first is unanswered ends the association.
@@ -982,8 +983,8 @@ test "C8 connection ID messages: only after an agreement that allows them, and a
         try pair.run();
         pair.client.dtls.cid_request_open = false;
         try pair.client.dtls.requestConnectionIds(3);
-        try std.testing.expectError(error.TooManyConnectionIdsRequested, pair.run());
-        try std.testing.expectEqual(@import("../wire/Alert.zig").Alert.too_many_cids_requested, pair.server.dtls.fatal_due.?);
+        try expect.failure(error.TooManyConnectionIdsRequested, pair.run());
+        try expect.equal(@import("../wire/Alert.zig").Alert.too_many_cids_requested, pair.server.dtls.fatal_due.?);
     }
 }
 
@@ -1019,7 +1020,7 @@ test "C8 a flight puts each epoch's messages in one record per datagram, and fil
                         } else if (next.record[0] == 22) {
                             // A plaintext record carries one fragment (tinydtls reads no more).
                             const body = next.record[13..];
-                            try std.testing.expectEqual(body.len, 12 + @as(usize, std.mem.readInt(u24, body[9..12], .big)));
+                            try expect.equal(body.len, 12 + @as(usize, std.mem.readInt(u24, body[9..12], .big)));
                         },
                     }
                 }
@@ -1044,7 +1045,7 @@ test "C8 after the handshake the ACK goes first, then the post-handshake flights
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .cache = &t.cache, .tickets = &t.keys });
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectEqual(@as(usize, 2), t.cache.count());
+    try expect.equal(@as(usize, 2), t.cache.count());
     const server = &pair.server.dtls;
     var tickets: usize = 0;
     var record: ?u64 = null;
@@ -1052,14 +1053,14 @@ test "C8 after the handshake the ACK goes first, then the post-handshake flights
     for (server.sent_records[0..server.sent_records_len]) |sent| {
         if (sent.epoch != 3) continue;
         tickets += 1;
-        if (record) |number| try std.testing.expectEqual(number, sent.sequence) else record = sent.sequence;
+        if (record) |number| try expect.equal(number, sent.sequence) else record = sent.sequence;
         if (last_generation) |before| try std.testing.expect(sent.generation > before);
         last_generation = sent.generation;
     }
-    try std.testing.expectEqual(@as(usize, 2), tickets);
+    try expect.equal(@as(usize, 2), tickets);
     // The ACK of the client's Finished went first under the application keys, record 0: a peer
     // waiting on it reads it before the tickets (BoGo's runner refused tickets ahead of it).
-    try std.testing.expectEqual(@as(?u64, 1), record);
+    try expect.equal(@as(?u64, 1), record);
 }
 
 test "C8 post-handshake messages are ACKed a quarter of the first retransmission wait later, together" {
@@ -1072,8 +1073,8 @@ test "C8 post-handshake messages are ACKed a quarter of the first retransmission
     defer pair.deinit();
     try pair.run();
     // Both tickets arrived, and the client's only timer is their ACK's.
-    try std.testing.expectEqual(@as(usize, 2), t.cache.count());
-    try std.testing.expectEqual(@as(i96, std.time.ns_per_s / 4), pair.client.dtls.timeout().?.nanoseconds - pair.now.nanoseconds);
+    try expect.equal(@as(usize, 2), t.cache.count());
+    try expect.equal(@as(i96, std.time.ns_per_s / 4), pair.client.dtls.timeout().?.nanoseconds - pair.now.nanoseconds);
     var out: [2048]u8 = undefined;
     try std.testing.expect(try pair.client.dtls.send(&out, pair.now) == null);
     // Once it passes, one ACK covers both, and the server holds no flight.
@@ -1109,7 +1110,7 @@ test "C8 a repeated flight is answered once, at its last message, however its re
         while (try pair.server.dtls.send(&answer, later)) |_| answers += 1;
     }
     try std.testing.expect(records >= 3);
-    try std.testing.expectEqual(@as(usize, 1), answers);
+    try expect.equal(@as(usize, 1), answers);
 }
 
 // ---------------------------------------------------------------- Encrypted Client Hello
@@ -1133,7 +1134,7 @@ test "C8 ECH over DTLS 1.3 accepted however the server meets its client: a state
         const server = pair.server.dtls.info().?;
         try std.testing.expect(client.ech_accepted and server.ech_accepted and client.peer_authenticated);
         try std.testing.expectEqualStrings("example.com", server.server_name);
-        try std.testing.expectEqual(@as(usize, @intFromBool(admission == .cookies)), pair.cookie_answers);
+        try expect.equal(@as(usize, @intFromBool(admission == .cookies)), pair.cookie_answers);
         try exportersAgree(pair);
         try carriesData(pair);
     }
@@ -1153,7 +1154,7 @@ test "C8 ECH over DTLS 1.3 accepted across a retry request asking for a group, s
         defer pair.deinit();
         try pair.run();
         try std.testing.expect(pair.client.dtls.info().?.ech_accepted and pair.server.dtls.info().?.ech_accepted);
-        try std.testing.expectEqual(Group.p256, pair.client.dtls.info().?.group);
+        try expect.equal(Group.p256, pair.client.dtls.info().?.group);
         try carriesData(pair);
     }
 }
@@ -1168,15 +1169,15 @@ test "C8 ECH over DTLS 1.3 rejected: the client ends with ech_required after its
     for ([_]@FieldType(Pair.Options, "admission"){ .cookies, .validated }) |admission| for ([_]?[]const Group{ null, &.{.p256} }) |server_groups| {
         const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .groups = &.{ .x25519, .p256 }, .server_groups = server_groups, .admission = admission, .client_ech = .{ .config_list = stale.list }, .server_ech = &.{current.key()} });
         defer pair.deinit();
-        try std.testing.expectError(error.EchRejected, pair.run());
-        try std.testing.expectEqualSlices(u8, current.list, pair.client.dtls.echRetryConfigs().?);
+        try expect.failure(error.EchRejected, pair.run());
+        try expect.equalSlices(u8, current.list, pair.client.dtls.echRetryConfigs().?);
         // The client's flight and then its alert go out; the server takes them, and the failed
         // client takes nothing more: `flush` ends when it is handed the server's answer.
         pair.flush() catch |err| switch (err) {
             error.Closed => {},
             else => return err,
         };
-        try std.testing.expectEqual(@as(?@import("../wire/Alert.zig").Alert, .ech_required), pair.client.dtls.alerts().sent);
+        try expect.equal(@as(?@import("../wire/Alert.zig").Alert, .ech_required), pair.client.dtls.alerts().sent);
         while (pair.server.inbox.items.len != 0) {
             const packet = pair.server.inbox.orderedRemove(0);
             defer gpa.free(packet.bytes);
@@ -1186,7 +1187,7 @@ test "C8 ECH over DTLS 1.3 rejected: the client ends with ech_required after its
                 else => return err,
             };
         }
-        try std.testing.expectEqual(@as(?@import("../wire/Alert.zig").Alert, .ech_required), pair.server.dtls.alerts().received);
+        try expect.equal(@as(?@import("../wire/Alert.zig").Alert, .ech_required), pair.server.dtls.alerts().received);
     };
 }
 

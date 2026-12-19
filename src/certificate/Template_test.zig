@@ -1,6 +1,7 @@
 //! What a template writes, read back by cloak's own parsers: every extension it owns, valid as a
 //! verifier reads it, and name constraints a verifier then enforces.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Template = @import("Template.zig");
 const Builder = @import("../wire/Builder.zig");
 const certificate = @import("../certificate.zig");
@@ -46,21 +47,21 @@ test "a full template's extensions are each written once and valid as a verifier
     }, key.publicKeyInfo(&buffer), .{ .key = key });
     defer gpa.free(der);
     const cert = try certificate.parse(der, .{});
-    try std.testing.expectEqualSlices(u8, &.{ 0x01, 0x02, 0x03 }, cert.serial);
+    try expect.equalSlices(u8, &.{ 0x01, 0x02, 0x03 }, cert.serial);
     // Each extension present once and valid as `parse` validated it; the owned ones by type.
     const basic = try Extensions.basic(cert.x509(19).?.value);
     try std.testing.expect(basic.ca);
-    try std.testing.expectEqual(@as(?usize, 1), basic.path_length);
+    try expect.equal(@as(?usize, 1), basic.path_length);
     try std.testing.expect(cert.x509(19).?.critical);
     try std.testing.expect(cert.x509(15).?.critical);
-    try std.testing.expectEqual(@as(u16, (1 << 5) | (1 << 6)), try Extensions.keyUsage(cert.x509(15).?.value));
+    try expect.equal(@as(u16, (1 << 5) | (1 << 6)), try Extensions.keyUsage(cert.x509(15).?.value));
     try Extensions.nameConstraints(cert.x509(30).?.value);
     try std.testing.expect(cert.x509(30).?.critical);
     for ([_]u8{ 14, 17, 31, 32, 37 }) |id| try std.testing.expect(cert.x509(id) != null);
     // The names, in order, as the SAN's GeneralNames.
     var names = try Extensions.sequence(cert.x509(17).?.value);
     try std.testing.expectEqualStrings("ca.example.com", (try names.expect(0x82)).value);
-    try std.testing.expectEqualSlices(u8, &ip4, (try names.expect(0x87)).value);
+    try expect.equalSlices(u8, &ip4, (try names.expect(0x87)).value);
     try std.testing.expectEqualStrings("ca@example.com", (try names.expect(0x81)).value);
     try std.testing.expectEqualStrings("https://ca.example.com/", (try names.expect(0x86)).value);
     try names.finish();
@@ -99,7 +100,7 @@ test "name constraints written by a CA are enforced on the leaves it issues" {
         if (case[1]) {
             var verified = try result;
             verified.deinit();
-        } else try std.testing.expectError(error.NoTrustedPath, result);
+        } else try expect.failure(error.NoTrustedPath, result);
     }
 }
 
@@ -107,25 +108,25 @@ test "a template a verifier would refuse is refused before anything is written" 
     const base: Template.Certificate = .{ .subject = .{ .attributes = &.{.{ .common_name = "x" }} }, .not_before = before, .not_after = after };
     var t = base;
     t.names = &.{.{ .dns = "-bad-.example" }};
-    try std.testing.expectError(error.InvalidName, Template.checkCertificate(&t));
+    try expect.failure(error.InvalidName, Template.checkCertificate(&t));
     t = base;
     t.names = &.{.{ .ip = &.{ 1, 2, 3 } }};
-    try std.testing.expectError(error.InvalidName, Template.checkCertificate(&t));
+    try expect.failure(error.InvalidName, Template.checkCertificate(&t));
     t = base;
     t.key_usage = .{};
-    try std.testing.expectError(error.InvalidTemplate, Template.checkCertificate(&t));
+    try expect.failure(error.InvalidTemplate, Template.checkCertificate(&t));
     t = base;
     t.extensions = &.{.{ .oid = &idCe(17), .value = "\x30\x00" }};
-    try std.testing.expectError(error.InvalidTemplate, Template.checkCertificate(&t));
+    try expect.failure(error.InvalidTemplate, Template.checkCertificate(&t));
     t = base;
     t.extensions = &.{ .{ .oid = "\x2a\x03", .value = "\x05\x00" }, .{ .oid = "\x2a\x03", .value = "\x05\x00" } };
-    try std.testing.expectError(error.InvalidTemplate, Template.checkCertificate(&t));
+    try expect.failure(error.InvalidTemplate, Template.checkCertificate(&t));
     t = base;
     t.subject_key_identifier = .{ .bytes = &.{} };
-    try std.testing.expectError(error.InvalidTemplate, Template.checkCertificate(&t));
+    try expect.failure(error.InvalidTemplate, Template.checkCertificate(&t));
     t = base;
     t.not_before = .fromNanoseconds(-1 * std.time.ns_per_s);
-    try std.testing.expectError(error.InvalidValidity, Template.checkCertificate(&t));
+    try expect.failure(error.InvalidValidity, Template.checkCertificate(&t));
     try Template.checkCertificate(&base);
 }
 
@@ -141,5 +142,5 @@ test "validity past 2049 is GeneralizedTime, before it UTCTime (RFC 5280 4.1.2.5
     try std.testing.expect(std.mem.find(u8, der, "\x17\x0d251231000000Z") != null);
     try std.testing.expect(std.mem.find(u8, der, "\x18\x0f20501231235959Z") != null);
     const cert = try certificate.parse(der, .{});
-    try std.testing.expectEqual(@as(i64, 2_556_143_999), cert.not_after);
+    try expect.equal(@as(i64, 2_556_143_999), cert.not_after);
 }

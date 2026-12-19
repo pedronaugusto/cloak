@@ -4,6 +4,7 @@
 //! encrypted again by `encryption.encrypt` and decrypted back. Keys outside 2048 to 4096 bits
 //! and SHA-224 are counted as not offered.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const C = @import("../certificate.zig");
 const encryption = @import("encryption.zig");
 const PrivateKey = @import("../PrivateKey.zig");
@@ -68,21 +69,21 @@ fn campaign(comptime name: []const u8, only: ?u32) !usize {
             var out: [PrivateKey.max_plaintext]u8 = undefined;
             const opened = key.decrypt(scheme, ct, noise[0..key.noiseLength()], &out);
             if (std.mem.eql(u8, t.result, "invalid")) {
-                std.testing.expectError(error.DecryptionFailed, opened) catch |err| {
+                expect.failure(error.DecryptionFailed, opened) catch |err| {
                     std.debug.print("{s} tcId {d} decrypted\n", .{ name, t.tcId });
                     return err;
                 };
                 continue;
             }
             // "acceptable": an encoding whose integer is small, which decrypts as any other.
-            try std.testing.expectEqualSlices(u8, msg, try opened);
+            try expect.equalSlices(u8, msg, try opened);
             var seed: [64]u8 = @splat(0x53);
             var sealed: [encryption.max_ciphertext]u8 = undefined;
             const again = try encryption.encrypt(public, scheme, msg, seed[0..encryption.seedLength(scheme)], &sealed);
-            try std.testing.expectEqualSlices(u8, msg, try key.decrypt(scheme, again, noise[0..key.noiseLength()], &out));
+            try expect.equalSlices(u8, msg, try key.decrypt(scheme, again, noise[0..key.noiseLength()], &out));
         }
     }
-    try std.testing.expectEqual(@as(usize, file.numberOfTests), ran + not_offered + elsewhere);
+    try expect.equal(@as(usize, file.numberOfTests), ran + not_offered + elsewhere);
     return ran;
 }
 
@@ -140,17 +141,17 @@ test "encryption refuses what is not an RSA encryption key, and messages longer 
     const seed: [32]u8 = @splat(1);
     const longest: [256 - 66]u8 = @splat(7);
     _ = try encryption.encrypt(public, scheme, &longest, &seed, &out);
-    try std.testing.expectError(error.MessageTooLong, encryption.encrypt(public, scheme, longest ++ "x", &seed, &out));
-    try std.testing.expectError(error.InvalidSeed, encryption.encrypt(public, scheme, "m", seed[0..20], &out));
+    try expect.failure(error.MessageTooLong, encryption.encrypt(public, scheme, longest ++ "x", &seed, &out));
+    try expect.failure(error.InvalidSeed, encryption.encrypt(public, scheme, "m", seed[0..20], &out));
     public.rsa.pss_only = true;
-    try std.testing.expectError(error.UnsupportedAlgorithm, encryption.encrypt(public, scheme, "m", &seed, &out));
-    try std.testing.expectError(error.UnsupportedAlgorithm, encryption.encrypt(.{ .ed25519 = &@as([32]u8, @splat(9)) }, scheme, "m", &seed, &out));
+    try expect.failure(error.UnsupportedAlgorithm, encryption.encrypt(public, scheme, "m", &seed, &out));
+    try expect.failure(error.UnsupportedAlgorithm, encryption.encrypt(.{ .ed25519 = &@as([32]u8, @splat(9)) }, scheme, "m", &seed, &out));
     // A ciphertext of the wrong length, or at the modulus, is the same one failure.
     var noise: [PrivateKey.max_noise]u8 = @splat(0x6e);
     var plain: [PrivateKey.max_plaintext]u8 = undefined;
-    try std.testing.expectError(error.DecryptionFailed, key.decrypt(scheme, out[0..255], noise[0..key.noiseLength()], &plain));
-    try std.testing.expectError(error.DecryptionFailed, key.decrypt(scheme, public.rsa.modulus, noise[0..key.noiseLength()], &plain));
+    try expect.failure(error.DecryptionFailed, key.decrypt(scheme, out[0..255], noise[0..key.noiseLength()], &plain));
+    try expect.failure(error.DecryptionFailed, key.decrypt(scheme, public.rsa.modulus, noise[0..key.noiseLength()], &plain));
     const ed = try PrivateKey.parse(gpa, testdata.file("credentials/testdata/ed25519.pkcs8.pem"), .{});
     defer ed.deinit();
-    try std.testing.expectError(error.UnsupportedAlgorithm, ed.decrypt(scheme, out[0..256], "", &plain));
+    try expect.failure(error.UnsupportedAlgorithm, ed.decrypt(scheme, out[0..256], "", &plain));
 }

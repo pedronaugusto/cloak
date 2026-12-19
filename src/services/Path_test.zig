@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Path = @import("Path.zig");
 const types = @import("../types.zig");
 const shakedown = @import("shakedown");
@@ -10,10 +11,10 @@ test "service selected path owns poisoned input and binds every request field" {
     defer path.deinit();
     try path.check(request);
     input[0] = 4;
-    try std.testing.expectEqual(@as(u8, 1), path.chain[0][0]);
-    try std.testing.expectError(error.WrongVerificationRequest, path.check(request));
+    try expect.equal(@as(u8, 1), path.chain[0][0]);
+    try expect.failure(error.WrongVerificationRequest, path.check(request));
     request.token.id = .fromRaw(1);
-    try std.testing.expectError(error.WrongVerificationRequest, path.check(request));
+    try expect.failure(error.WrongVerificationRequest, path.check(request));
 }
 test "service path all allocation failures without resize" {
     @setRuntimeSafety(true);

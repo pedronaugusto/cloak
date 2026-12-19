@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const I = @import("Issuers.zig");
 const C = @import("Certificate.zig");
 const N = @import("Name.zig");
@@ -11,11 +12,11 @@ test "issuer index deduplicates exact DER and preserves normalized subject bucke
     defer index.deinit();
     const cert = try C.parse(root, .{});
     const found = try index.find(cert.subject);
-    try std.testing.expectEqual(@as(usize, 1), found.len);
-    try std.testing.expectEqual(@as(usize, 0), found[0].index);
+    try expect.equal(@as(usize, 1), found.len);
+    try expect.equal(@as(usize, 0), found[0].index);
     const a = "\x30\x0f\x31\x0d\x30\x0b\x06\x03\x55\x04\x03\x0c\x04Test";
     const b = "\x30\x0f\x31\x0d\x30\x0b\x06\x03\x55\x04\x03\x13\x04tEST";
-    try std.testing.expectEqualSlices(u8, &try N.key(a), &try N.key(b));
+    try expect.equalSlices(u8, &try N.key(a), &try N.key(b));
 }
 test "issuer index survives each allocation failure without resize" {
     var allocator = shakedown.alloc.NoResize.init(std.testing.allocator);
@@ -31,6 +32,6 @@ test "issuer index omits unusable unrelated candidates and preserves policy indi
     defer index.deinit();
     const cert = try C.parse(root, .{});
     const found = try index.find(cert.subject);
-    try std.testing.expectEqual(@as(usize, 1), found.len);
-    try std.testing.expectEqual(@as(usize, 1), found[0].index);
+    try expect.equal(@as(usize, 1), found.len);
+    try expect.equal(@as(usize, 1), found[0].index);
 }

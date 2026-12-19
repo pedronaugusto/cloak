@@ -1,5 +1,6 @@
 //! Signing against std's independent implementations and RFC 8032; failure output never prints keys.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const Sign = @import("Sign.zig");
 
@@ -28,7 +29,7 @@ fn ecdsaDifferential(_: void, case: *shakedown.Case) !void {
             const ours = try Ours.sign(&key.secret_key.bytes, message[0..length], hedge, .der, &out);
             var expected_der: [Std.Signature.der_encoded_length_max]u8 = undefined;
             const expected = (try key.sign(message[0..length], if (hedge) |bytes| bytes.* else null)).toDer(&expected_der);
-            try std.testing.expectEqualSlices(u8, expected, ours);
+            try expect.equalSlices(u8, expected, ours);
             const parsed = try Std.Signature.fromDer(ours);
             try parsed.verify(message[0..length], key.public_key);
         }
@@ -51,9 +52,9 @@ test "ecdsa hedged signatures differ with the noise and both verify" {
 test "ecdsa rejects a secret scalar outside the group order" {
     var out: [Sign.max_signature]u8 = undefined;
     const too_big: [32]u8 = @splat(0xff);
-    try std.testing.expectError(error.SigningFailed, Sign.P256.sign(&too_big, "x", null, .der, &out));
+    try expect.failure(error.SigningFailed, Sign.P256.sign(&too_big, "x", null, .der, &out));
     const zero: [48]u8 = @splat(0);
-    try std.testing.expectError(error.SigningFailed, Sign.P384.sign(&zero, "x", null, .der, &out));
+    try expect.failure(error.SigningFailed, Sign.P384.sign(&zero, "x", null, .der, &out));
 }
 
 const Vector = struct { seed: []const u8, message: []const u8, signature: []const u8 };
@@ -87,7 +88,7 @@ test "ed25519 matches the RFC 8032 vectors" {
         _ = try std.fmt.hexToBytes(&expected, vector.signature);
         var out: [64]u8 = undefined;
         try Sign.ed25519.sign(&key, message_bytes, &out);
-        try std.testing.expectEqualSlices(u8, &expected, &out);
+        try expect.equalSlices(u8, &expected, &out);
     }
 }
 
@@ -108,7 +109,7 @@ fn edDifferential(_: void, case: *shakedown.Case) !void {
     var out: [64]u8 = undefined;
     try Sign.ed25519.sign(&pair.secret_key.bytes, message[0..length], &out);
     const expected = try pair.sign(message[0..length], null);
-    try std.testing.expectEqualSlices(u8, &expected.toBytes(), &out);
+    try expect.equalSlices(u8, &expected.toBytes(), &out);
     try Std.Signature.fromBytes(out).verifyStrict(message[0..length], pair.public_key);
 }
 
@@ -156,14 +157,14 @@ test "rsa pss signatures verify under std's and cloak's verifiers for every key 
             const noise = noiseFrom(random);
             var out: [Sign.max_signature]u8 = undefined;
             const made = try Sign.rsa.pss(Hash, &key.crt, &message, &noise, &out);
-            try std.testing.expectEqual(key.size, made.len);
+            try expect.equal(key.size, made.len);
             try signature.verify(.{ .rsa = public }, .{ .pss = .{ .hash = name, .mgf_hash = name, .salt_length = Hash.digest_length } }, &message, made);
             // std's EMSA-PSS-VERIFY asserts that the encoding is as long as the modulus, which a
             // modulus of 8k+1 bits breaks (its encoding is a byte shorter): the 2049-bit key is
             // checked against OpenSSL's known answer instead.
             if (key.size * 8 - @clz(key.n[0]) != 2049) try stdVerify(StdRsa.PSSSignature, Hash, &key, &message, made);
             // A different message does not verify.
-            try std.testing.expectError(error.InvalidSignature, signature.verify(.{ .rsa = public }, .{ .pss = .{ .hash = name, .mgf_hash = name, .salt_length = Hash.digest_length } }, "other", made));
+            try expect.failure(error.InvalidSignature, signature.verify(.{ .rsa = public }, .{ .pss = .{ .hash = name, .mgf_hash = name, .salt_length = Hash.digest_length } }, "other", made));
         }
     }
 }
@@ -189,7 +190,7 @@ test "rsa pss signatures OpenSSL made with moduli of 2049 and 3070 bits verify, 
         const public: @FieldType(certificate.PublicKey, "rsa") = .{ .modulus = key.n[0..key.size], .exponent = key.e[0..key.exponent_size] };
         const scheme: certificate.Algorithm.Signature = .{ .pss = .{ .hash = hash, .mgf_hash = hash, .salt_length = if (hash == .sha256) 32 else 48 } };
         try signature.verify(.{ .rsa = public }, scheme, message, made);
-        try std.testing.expectError(error.InvalidSignature, signature.verify(.{ .rsa = public }, scheme, "cloak rsa known answeR", made));
+        try expect.failure(error.InvalidSignature, signature.verify(.{ .rsa = public }, scheme, "cloak rsa known answeR", made));
     }
 }
 
@@ -207,7 +208,7 @@ test "rsa pkcs1 signatures equal OpenSSL's known answers and std's encoding" {
         defer std.crypto.secureZero(u8, std.mem.asBytes(&key));
         var out: [Sign.max_signature]u8 = undefined;
         const noise = noiseFrom(prng.random());
-        try std.testing.expectEqualSlices(u8, expected, try Sign.rsa.pkcs1(Hash, &key.crt, message, &noise, &out));
+        try expect.equalSlices(u8, expected, try Sign.rsa.pkcs1(Hash, &key.crt, message, &noise, &out));
     }
     // Every size and hash: std re-encodes EMSA-PKCS1-v1_5 and compares it whole, so passing is
     // equality with the one valid signature.
@@ -236,7 +237,7 @@ test "rsa pkcs1 equals the TLS fixture signature made by OpenSSL" {
     defer std.crypto.secureZero(u8, std.mem.asBytes(&key));
     var out: [Sign.max_signature]u8 = undefined;
     const made = try Sign.rsa.pkcs1(sha2.Sha256, &key.crt, "cloak possession test content", &@as([Sign.rsa.noise_length]u8, @splat(3)), &out);
-    try std.testing.expectEqualSlices(u8, testdata.file("testing/pki/rsa-pkcs1-sha256.sig"), made);
+    try expect.equalSlices(u8, testdata.file("testing/pki/rsa-pkcs1-sha256.sig"), made);
 }
 
 test "rsa blinding never changes a signature: the seed is invisible, the salt is not" {
@@ -251,8 +252,8 @@ test "rsa blinding never changes a signature: the seed is invisible, the salt is
     for (1..6) |i| {
         // Another blinding seed, the same salt.
         @memset(noise[0..Sign.rsa.seed_length], @intCast(i));
-        try std.testing.expectEqualSlices(u8, pss, try Sign.rsa.pss(sha2.Sha256, &key.crt, "message", &noise, &again));
-        try std.testing.expectEqualSlices(u8, pkcs, try Sign.rsa.pkcs1(sha2.Sha256, &key.crt, "message", &noise, &again));
+        try expect.equalSlices(u8, pss, try Sign.rsa.pss(sha2.Sha256, &key.crt, "message", &noise, &again));
+        try expect.equalSlices(u8, pkcs, try Sign.rsa.pkcs1(sha2.Sha256, &key.crt, "message", &noise, &again));
     }
     // Another salt: another PSS signature, still valid.
     noise[Sign.rsa.seed_length] ^= 1;
@@ -263,5 +264,5 @@ test "rsa blinding never changes a signature: the seed is invisible, the salt is
 
 test "rsa keys with a factor the private operation cannot hold are refused by type" {
     // A valid key whose larger factor has 2112 bits: more than half of the largest modulus.
-    try std.testing.expectError(error.UnsupportedKey, rsaKey(testdata.file("crypto/testdata/rsa-unbalanced.der")));
+    try expect.failure(error.UnsupportedKey, rsaKey(testdata.file("crypto/testdata/rsa-unbalanced.der")));
 }

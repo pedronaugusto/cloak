@@ -1,6 +1,7 @@
 //! Certificate compression (RFC 8879) end to end, cloak client against cloak server, with a zlib
 //! codec from std standing in for the caller's.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../testing/Duo.zig");
 const Zlib = @import("../testing/Zlib.zig");
 const Compression = @import("handshake/Compression.zig");
@@ -41,10 +42,10 @@ test "C6 a compressed certificate authenticates the server, every TLS 1.3 suite 
         defer duo.deinit();
         try std.testing.expect(duo.client.info().?.peer_authenticated);
         // Each side ran its codec once: the server compressed, the client decompressed.
-        try std.testing.expectEqual(1, counter.compressed);
-        try std.testing.expectEqual(1, counter.decompressed);
+        try expect.equal(1, counter.compressed);
+        try expect.equal(1, counter.decompressed);
         var out: [8]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, "hi", try duo.echo(&duo.client, &duo.server, "hi", &out));
+        try expect.equalSlices(u8, "hi", try duo.echo(&duo.client, &duo.server, "hi", &out));
     };
 }
 
@@ -63,13 +64,13 @@ test "C6 certificate compression is used only when both ends have the codec, and
         defer duo.deinit();
         try std.testing.expect(duo.client.info().?.peer_authenticated);
     }
-    try std.testing.expectEqual(0, counter.compressed + other.compressed);
-    try std.testing.expectEqual(0, counter.decompressed + other.decompressed);
+    try expect.equal(0, counter.compressed + other.compressed);
+    try expect.equal(0, counter.decompressed + other.decompressed);
     // A retry request and a client certificate leave it working.
     const duo = try connect(.{ .server_groups = &.{.p256}, .client_auth = .required, .client_cert = true, .client_codecs = &.{codec}, .server_codecs = &.{codec} });
     defer duo.deinit();
     try std.testing.expect(duo.server.info().?.peer_authenticated and duo.client.info().?.peer_authenticated);
-    try std.testing.expectEqual(1, counter.decompressed);
+    try expect.equal(1, counter.decompressed);
 }
 
 fn failing(_: *Compression.Codec, _: []const u8, _: []u8) Compression.Error!void {
@@ -81,6 +82,6 @@ test "F87 a certificate the client's codec cannot decompress ends the handshake 
     var broken: Compression.Codec = .{ .algorithm = .zlib, .decompress = failing };
     const duo = try Duo.init(gpa, .{ .client_codecs = &.{&broken}, .server_codecs = &.{&counter.codec} });
     defer duo.deinit();
-    try std.testing.expectError(error.InvalidCertificate, duo.handshake());
-    try std.testing.expectEqual(.bad_certificate, duo.client.diagnostics().alert_sent.?);
+    try expect.failure(error.InvalidCertificate, duo.handshake());
+    try expect.equal(.bad_certificate, duo.client.diagnostics().alert_sent.?);
 }

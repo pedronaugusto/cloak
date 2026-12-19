@@ -4,6 +4,7 @@
 //! refuses them, and the record budget kept from the kernel's counts. The server end moves; the
 //! client stays in software and checks every record with the keys it derived itself.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../../testing/Duo.zig");
 const Kernel = @import("../../testing/Kernel.zig");
 const Connection = @import("../Connection.zig");
@@ -57,8 +58,8 @@ const Setup = struct {
     }
 
     /// The client's output, one record at a time, into the server's kernel: application data
-    /// must read `expect`, and control records go to the server.
-    fn clientToKernel(self: *Setup, expect: []const u8) !void {
+    /// must read `expected`, and control records go to the server.
+    fn clientToKernel(self: *Setup, expected: []const u8) !void {
         const bytes = self.client().output();
         var at: usize = 0;
         var data: std.ArrayList(u8) = .empty;
@@ -76,7 +77,7 @@ const Setup = struct {
             }
         }
         self.client().acknowledge(bytes.len);
-        try std.testing.expectEqualSlices(u8, expect, data.items);
+        try expect.equalSlices(u8, expected, data.items);
     }
 
     /// The application writes `message` through the kernel; the client reads it.
@@ -91,7 +92,7 @@ const Setup = struct {
             try got.appendSlice(gpa, view);
             self.client().consume(view.len);
         }
-        try std.testing.expectEqualSlices(u8, message, got.items);
+        try expect.equalSlices(u8, message, got.items);
     }
 
     /// The server's control records, sealed by its kernel, to the client; each key update's
@@ -139,15 +140,15 @@ test "C9 both directions move to a kernel mid-stream, every suite a kernel runs,
         // Records in software first, so the kernel starts at a record number past zero (past
         // the Finished too in TLS 1.2, which its application keys protect).
         var buf: [16]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, "one", try setup.duo.echo(setup.client(), setup.server(), "one", &buf));
-        try std.testing.expectEqualSlices(u8, "two", try setup.duo.echo(setup.server(), setup.client(), "two", &buf));
+        try expect.equalSlices(u8, "one", try setup.duo.echo(setup.client(), setup.server(), "one", &buf));
+        try expect.equalSlices(u8, "two", try setup.duo.echo(setup.server(), setup.client(), "two", &buf));
         const next: u64 = if (suite.version() == .tls12) 2 else 1;
         try setup.server().offload(.read, &setup.kernel.installer);
-        try std.testing.expectEqual(next, setup.kernel.last.?.sequence);
+        try expect.equal(next, setup.kernel.last.?.sequence);
         try setup.server().offload(.write, &setup.kernel.installer);
-        try std.testing.expectEqual(next, setup.kernel.last.?.sequence);
+        try expect.equal(next, setup.kernel.last.?.sequence);
         try std.testing.expect(setup.server().offloaded(.read) and setup.server().offloaded(.write));
-        try std.testing.expectEqual(suite.version(), setup.kernel.last.?.version);
+        try expect.equal(suite.version(), setup.kernel.last.?.version);
         // The handed-over keys are this connection's: the software peer opens what the kernel
         // seals, and the kernel opens what the peer seals.
         try setup.clientSends("three");
@@ -160,9 +161,9 @@ test "C9 both directions move to a kernel mid-stream, every suite a kernel runs,
         try std.testing.expect(setup.server().readClosed());
         try setup.server().finish();
         var types: [4]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, &.{21}, try setup.controlToClient(&types));
+        try expect.equalSlices(u8, &.{21}, try setup.controlToClient(&types));
         try std.testing.expect(setup.client().readClosed());
-        try std.testing.expectEqual(Connection.Phase.closed, setup.server().phase());
+        try expect.equal(Connection.Phase.closed, setup.server().phase());
     }
 }
 
@@ -173,34 +174,34 @@ test "F83 catalogue_ktls_partial_handoff_sequence_owner: a direction moves only 
     try setup.clientSends("partial");
     const bytes = setup.client().output();
     _ = try setup.server().receive(bytes[0..9]);
-    try std.testing.expectError(error.Unclean, setup.server().offload(.read, &setup.kernel.installer));
+    try expect.failure(error.Unclean, setup.server().offload(.read, &setup.kernel.installer));
     _ = try setup.server().receive(bytes[9..]);
     setup.client().acknowledge(bytes.len);
     // Plaintext not yet consumed: still not clean.
-    try std.testing.expectError(error.Unclean, setup.server().offload(.read, &setup.kernel.installer));
-    try std.testing.expectEqualSlices(u8, "partial", setup.server().readable());
+    try expect.failure(error.Unclean, setup.server().offload(.read, &setup.kernel.installer));
+    try expect.equalSlices(u8, "partial", setup.server().readable());
     setup.server().consume(7);
-    try std.testing.expectEqual(@as(usize, 0), setup.kernel.installs);
+    try expect.equal(@as(usize, 0), setup.kernel.installs);
     // Output not yet acknowledged: the write keys stay.
     _ = try setup.server().send("queued");
-    try std.testing.expectError(error.Unclean, setup.server().offload(.write, &setup.kernel.installer));
+    try expect.failure(error.Unclean, setup.server().offload(.write, &setup.kernel.installer));
     var buf: [16]u8 = undefined;
     _ = try setup.duo.echo(setup.server(), setup.client(), "", &buf);
-    try std.testing.expectEqualSlices(u8, "queued", setup.client().readable());
+    try expect.equalSlices(u8, "queued", setup.client().readable());
     setup.client().consume(6);
     // A kernel that refuses the keys leaves the direction in software, as it was.
     setup.kernel.refuse = error.Unsupported;
-    try std.testing.expectError(error.Unsupported, setup.server().offload(.write, &setup.kernel.installer));
+    try expect.failure(error.Unsupported, setup.server().offload(.write, &setup.kernel.installer));
     try std.testing.expect(!setup.server().offloaded(.write));
-    try std.testing.expectEqualSlices(u8, "still", try setup.duo.echo(setup.server(), setup.client(), "still", &buf));
+    try expect.equalSlices(u8, "still", try setup.duo.echo(setup.server(), setup.client(), "still", &buf));
     // Moved: the kernel numbers from where software stopped, and the keys are gone here.
     try setup.server().offload(.write, &setup.kernel.installer);
-    try std.testing.expectEqual(@as(u64, 2), setup.kernel.last.?.sequence);
-    try std.testing.expectError(error.Offloaded, setup.server().offload(.write, &setup.kernel.installer));
+    try expect.equal(@as(u64, 2), setup.kernel.last.?.sequence);
+    try expect.failure(error.Offloaded, setup.server().offload(.write, &setup.kernel.installer));
     try setup.kernelToClient("kernel");
     try setup.server().offload(.read, &setup.kernel.installer);
-    try std.testing.expectEqual(@as(u64, 1), setup.kernel.last.?.sequence);
-    try std.testing.expectError(error.Offloaded, setup.server().offload(.read, &setup.kernel.installer));
+    try expect.equal(@as(u64, 1), setup.kernel.last.?.sequence);
+    try expect.failure(error.Offloaded, setup.server().offload(.read, &setup.kernel.installer));
     try setup.clientSends("kernel too");
     try setup.clientToKernel("kernel too");
 }
@@ -215,12 +216,12 @@ fn staysInSoftware(suite: Suite) !void {
     defer duo.deinit();
     var kernel: Kernel = .{};
     defer kernel.deinit();
-    try std.testing.expectError(error.NotConnected, duo.server.offload(.read, &kernel.installer));
+    try expect.failure(error.NotConnected, duo.server.offload(.read, &kernel.installer));
     try duo.handshake();
-    try std.testing.expectError(error.Unsupported, duo.server.offload(.read, &kernel.installer));
-    try std.testing.expectError(error.Unsupported, duo.server.offload(.write, &kernel.installer));
+    try expect.failure(error.Unsupported, duo.server.offload(.read, &kernel.installer));
+    try expect.failure(error.Unsupported, duo.server.offload(.write, &kernel.installer));
     var buf: [8]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, "ccm256", try duo.echo(&duo.client, &duo.server, "ccm256", &buf));
+    try expect.equalSlices(u8, "ccm256", try duo.echo(&duo.client, &duo.server, "ccm256", &buf));
 }
 
 test "C9 TLS 1.2 GCM keys carry the next record's number as the explicit nonce" {
@@ -231,8 +232,8 @@ test "C9 TLS 1.2 GCM keys carry the next record's number as the explicit nonce" 
     try setup.server().offload(.write, &setup.kernel.installer);
     // The Finished and three records.
     const last = setup.kernel.last.?;
-    try std.testing.expectEqual(@as(u64, 4), last.sequence);
-    try std.testing.expectEqual(@as(u64, 4), std.mem.readInt(u64, last.iv[4..12], .big));
+    try expect.equal(@as(u64, 4), last.sequence);
+    try expect.equal(@as(u64, 4), std.mem.readInt(u64, last.iv[4..12], .big));
 }
 
 test "C9 key updates both ways through a kernel that takes them" {
@@ -247,21 +248,21 @@ test "C9 key updates both ways through a kernel that takes them" {
         try setup.clientToKernel("");
         try std.testing.expect(setup.server().offloadPending(.read));
         try setup.server().offload(.read, &setup.kernel.installer);
-        try std.testing.expectEqual(@as(u64, 0), setup.kernel.last.?.sequence);
+        try expect.equal(@as(u64, 0), setup.kernel.last.?.sequence);
         try std.testing.expect(!setup.server().offloadPending(.read));
         try setup.clientSends("after");
         try setup.clientToKernel("after");
         // The answer goes out under the kernel's old keys, then the kernel takes the next.
         try std.testing.expect(setup.server().owes());
         var types: [4]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, &.{22}, try setup.controlToClient(&types));
-        try std.testing.expectEqual(@as(u64, 0), setup.kernel.records(.write));
+        try expect.equalSlices(u8, &.{22}, try setup.controlToClient(&types));
+        try expect.equal(@as(u64, 0), setup.kernel.records(.write));
         try setup.kernelToClient("answered");
         // An update of its own, with a close behind it: the close waits for the new keys.
         try setup.server().keyUpdate(false);
         try setup.server().finish();
         const first = setup.server().control().?;
-        try std.testing.expectEqual(@as(u8, 22), first.record_type);
+        try expect.equal(@as(u8, 22), first.record_type);
         const wire = try setup.kernel.seal(gpa, first.record_type, first.bytes);
         defer gpa.free(wire);
         try std.testing.expect(!setup.server().offloadPending(.write));
@@ -269,7 +270,7 @@ test "C9 key updates both ways through a kernel that takes them" {
         try std.testing.expect(setup.server().offloadPending(.write));
         try std.testing.expect(setup.server().control() == null);
         try setup.deliver(wire);
-        try std.testing.expectEqualSlices(u8, &.{21}, try setup.controlToClient(&types));
+        try expect.equalSlices(u8, &.{21}, try setup.controlToClient(&types));
         try std.testing.expect(setup.client().readClosed());
     }
 }
@@ -285,17 +286,17 @@ test "F84 catalogue_ktls_rekey_failure_and_sendfile_immutability: a kernel witho
         try setup.server().offload(.write, &setup.kernel.installer);
         try setup.client().keyUpdate(false);
         try setup.clientToKernel("");
-        try std.testing.expectError(error.RekeyUnsupported, setup.server().offload(.read, &setup.kernel.installer));
-        try std.testing.expectEqual(Connection.Phase.failed, setup.server().phase());
-        try std.testing.expectEqual(error.NoKeyUpdate, setup.server().diagnostics().reason.?);
+        try expect.failure(error.RekeyUnsupported, setup.server().offload(.read, &setup.kernel.installer));
+        try expect.equal(Connection.Phase.failed, setup.server().phase());
+        try expect.equal(error.NoKeyUpdate, setup.server().diagnostics().reason.?);
         const alert = setup.server().control().?;
-        try std.testing.expectEqual(@as(u8, 21), alert.record_type);
-        try std.testing.expectEqual(@as(u8, 2), alert.bytes[0]);
+        try expect.equal(@as(u8, 21), alert.record_type);
+        try expect.equal(@as(u8, 2), alert.bytes[0]);
         const wire = try setup.kernel.seal(gpa, alert.record_type, alert.bytes);
         defer gpa.free(wire);
         setup.server().acknowledgeControl();
         try std.testing.expect(setup.server().control() == null);
-        try std.testing.expectError(error.PeerAlert, setup.client().receive(wire));
+        try expect.failure(error.PeerAlert, setup.client().receive(wire));
     }
     // Its own KeyUpdate under a kernel that says it takes the write keys once: refused before
     // anything goes out (the peer would read on under keys the kernel never gets), and the close
@@ -307,13 +308,13 @@ test "F84 catalogue_ktls_rekey_failure_and_sendfile_immutability: a kernel witho
         setup.kernel.rekeys = false;
         try setup.server().offload(.read, &setup.kernel.installer);
         try setup.server().offload(.write, &setup.kernel.installer);
-        try std.testing.expectError(error.NoKeyUpdate, setup.server().keyUpdate(false));
-        try std.testing.expectError(error.NoKeyUpdate, setup.server().keyUpdate(true));
-        try std.testing.expectEqual(Connection.Phase.connected, setup.server().phase());
+        try expect.failure(error.NoKeyUpdate, setup.server().keyUpdate(false));
+        try expect.failure(error.NoKeyUpdate, setup.server().keyUpdate(true));
+        try expect.equal(Connection.Phase.connected, setup.server().phase());
         try std.testing.expect(setup.server().control() == null);
         try setup.server().finish();
         var types: [2]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, &.{21}, try setup.controlToClient(&types));
+        try expect.equalSlices(u8, &.{21}, try setup.controlToClient(&types));
         try std.testing.expect(setup.client().diagnostics().alert_received.? == .close_notify);
     }
     // A peer asking for this end's KeyUpdate under such a write kernel: the write side closes
@@ -330,7 +331,7 @@ test "F84 catalogue_ktls_rekey_failure_and_sendfile_immutability: a kernel witho
         setup.client().acknowledge(update.len);
         try setup.duo.serveServer();
         var types: [2]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, &.{21}, try setup.controlToClient(&types));
+        try expect.equalSlices(u8, &.{21}, try setup.controlToClient(&types));
         try std.testing.expect(setup.client().diagnostics().alert_received.? == .close_notify);
         try std.testing.expect(setup.server().phase() != .failed);
     }
@@ -348,8 +349,8 @@ test "F84 catalogue_ktls_rekey_failure_and_sendfile_immutability: a kernel witho
             var setup = try Setup.init(.aes_128_gcm_sha256, .{});
             defer setup.deinit();
             try setup.server().offload(.read, &setup.kernel.installer);
-            try std.testing.expectError(error.UnexpectedRecord, setup.server().receiveControl(22, record));
-            try std.testing.expectEqual(Connection.Phase.failed, setup.server().phase());
+            try expect.failure(error.UnexpectedRecord, setup.server().receiveControl(22, record));
+            try expect.equal(Connection.Phase.failed, setup.server().phase());
         }
     }
     // At a client: a NewSessionTicket and then a KeyUpdate in one record. Linux would not
@@ -361,9 +362,9 @@ test "F84 catalogue_ktls_rekey_failure_and_sendfile_immutability: a kernel witho
         const ticket = [_]u8{ 4, 0, 0, 15, 0, 0, 0x0e, 0x10, 1, 2, 3, 4, 1, 0, 0, 1, 7, 0, 0 };
         try setup.client().receiveControl(22, &ticket);
         try setup.duo.serveClient();
-        try std.testing.expectEqual(Connection.Phase.connected, setup.client().phase());
-        try std.testing.expectError(error.UnexpectedRecord, setup.client().receiveControl(22, &ticket ++ [_]u8{ 24, 0, 0, 1, 0 }));
-        try std.testing.expectEqual(Connection.Phase.failed, setup.client().phase());
+        try expect.equal(Connection.Phase.connected, setup.client().phase());
+        try expect.failure(error.UnexpectedRecord, setup.client().receiveControl(22, &ticket ++ [_]u8{ 24, 0, 0, 1, 0 }));
+        try expect.equal(Connection.Phase.failed, setup.client().phase());
     }
     // A record the kernel opened under the old keys after the peer's KeyUpdate is out of order.
     {
@@ -372,8 +373,8 @@ test "F84 catalogue_ktls_rekey_failure_and_sendfile_immutability: a kernel witho
         try setup.server().offload(.read, &setup.kernel.installer);
         try setup.client().keyUpdate(false);
         try setup.clientToKernel("");
-        try std.testing.expectError(error.UnexpectedRecord, setup.server().receiveControl(21, &.{ 1, 0 }));
-        try std.testing.expectEqual(Connection.Phase.failed, setup.server().phase());
+        try expect.failure(error.UnexpectedRecord, setup.server().receiveControl(21, &.{ 1, 0 }));
+        try expect.equal(Connection.Phase.failed, setup.server().phase());
     }
 }
 
@@ -385,21 +386,21 @@ test "C9 the record budget follows the kernel's counts" {
         defer setup.deinit();
         try setup.server().offload(.read, &setup.kernel.installer);
         try setup.server().offload(.write, &setup.kernel.installer);
-        try std.testing.expectEqual(@as(u64, 16), setup.server().offloadInterval(.write));
+        try expect.equal(@as(u64, 16), setup.server().offloadInterval(.write));
         try setup.server().offloadRecords(.write, 40);
         try std.testing.expect(setup.server().control() == null);
         try setup.server().offloadRecords(.write, 48);
         const record = setup.server().control().?;
-        try std.testing.expectEqual(@as(u8, 22), record.record_type);
-        try std.testing.expectEqual(@as(u8, 0), record.bytes[4]);
+        try expect.equal(@as(u8, 22), record.record_type);
+        try expect.equal(@as(u8, 0), record.bytes[4]);
         // The kernel took the next keys and counts from zero again.
         var types: [4]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, &.{22}, try setup.controlToClient(&types));
+        try expect.equalSlices(u8, &.{22}, try setup.controlToClient(&types));
         try setup.server().offloadRecords(.write, 10);
         try std.testing.expect(setup.server().control() == null);
         try setup.server().offloadRecords(.read, 48);
         const ask = setup.server().control().?;
-        try std.testing.expectEqual(@as(u8, 1), ask.bytes[4]);
+        try expect.equal(@as(u8, 1), ask.bytes[4]);
     }
     // TLS 1.3 under a kernel that takes its keys once: the write side closes with
     // close_notify where it would have updated, and the read side ends as TLS 1.2's does.
@@ -411,19 +412,19 @@ test "C9 the record budget follows the kernel's counts" {
         try setup.server().offload(.write, &setup.kernel.installer);
         try setup.server().offloadRecords(.write, 48);
         var types: [2]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, &.{21}, try setup.controlToClient(&types));
+        try expect.equalSlices(u8, &.{21}, try setup.controlToClient(&types));
         try std.testing.expect(setup.client().diagnostics().alert_received.? == .close_notify);
-        try std.testing.expectError(error.WriteClosed, setup.server().keyUpdate(false));
-        try std.testing.expectError(error.RecordLimit, setup.server().offloadRecords(.read, 48));
-        try std.testing.expectEqual(Connection.Phase.failed, setup.server().phase());
+        try expect.failure(error.WriteClosed, setup.server().keyUpdate(false));
+        try expect.failure(error.RecordLimit, setup.server().offloadRecords(.read, 48));
+        try expect.equal(Connection.Phase.failed, setup.server().phase());
     }
     // TLS 1.2 has no key update: the connection ends there.
     {
         var setup = try Setup.init(.ecdhe_ecdsa_aes_128_gcm_sha256, .{ .records = 64 });
         defer setup.deinit();
         try setup.server().offload(.write, &setup.kernel.installer);
-        try std.testing.expectError(error.RecordLimit, setup.server().offloadRecords(.write, 48));
-        try std.testing.expectEqual(Connection.Phase.failed, setup.server().phase());
+        try expect.failure(error.RecordLimit, setup.server().offloadRecords(.write, 48));
+        try expect.equal(Connection.Phase.failed, setup.server().phase());
     }
 }
 
@@ -434,17 +435,17 @@ test "C9 a TLS 1.2 client under a kernel refuses a HelloRequest with no_renegoti
     try setup.client().offload(.write, &setup.kernel.installer);
     try setup.client().receiveControl(22, &.{ 0, 0, 0, 0 });
     const refusal = setup.client().control().?;
-    try std.testing.expectEqual(@as(u8, 21), refusal.record_type);
-    try std.testing.expectEqualSlices(u8, &.{ 1, 100 }, refusal.bytes);
+    try expect.equal(@as(u8, 21), refusal.record_type);
+    try expect.equalSlices(u8, &.{ 1, 100 }, refusal.bytes);
     setup.client().acknowledgeControl();
-    try std.testing.expectEqual(Connection.Phase.connected, setup.client().phase());
+    try expect.equal(Connection.Phase.connected, setup.client().phase());
     // Closed for writing: a report of the kernel's count asks for nothing more.
     try setup.client().finish();
     _ = setup.client().control().?;
     setup.client().acknowledgeControl();
     try setup.client().offloadRecords(.write, (1 << 24) - 1);
     try std.testing.expect(setup.client().control() == null);
-    try std.testing.expectEqual(Connection.Phase.connected, setup.client().phase());
+    try expect.equal(Connection.Phase.connected, setup.client().phase());
 }
 
 test "C9 TLS 1.2 control records through a kernel: a warning passes, application data is no control record" {
@@ -453,9 +454,9 @@ test "C9 TLS 1.2 control records through a kernel: a warning passes, application
     try setup.server().offload(.read, &setup.kernel.installer);
     try setup.server().offload(.write, &setup.kernel.installer);
     try setup.server().receiveControl(21, &.{ 1, 90 });
-    try std.testing.expectEqual(Connection.Phase.connected, setup.server().phase());
-    try std.testing.expectError(error.UnexpectedRecord, setup.server().receiveControl(23, "data"));
-    try std.testing.expectEqual(Connection.Phase.failed, setup.server().phase());
+    try expect.equal(Connection.Phase.connected, setup.server().phase());
+    try expect.failure(error.UnexpectedRecord, setup.server().receiveControl(23, "data"));
+    try expect.equal(Connection.Phase.failed, setup.server().phase());
 }
 
 test "C7 record_size_limit under a kernel: the write direction takes the peer's limit, a read direction under a lower own limit stays in software" {
@@ -472,9 +473,9 @@ test "C7 record_size_limit under a kernel: the write direction takes the peer's 
         try duo.server.offload(.write, &kernel.installer);
         // TLS 1.3 counts the content type in the limit; the kernel's payload is the rest.
         const tls13 = suite.tls12() == null;
-        try std.testing.expectEqual(@as(?u16, if (tls13) 499 else 500), kernel.last.?.max_payload);
+        try expect.equal(@as(?u16, if (tls13) 499 else 500), kernel.last.?.max_payload);
         // The kernel opens up to 2^14 bytes whatever this end named: the read keys stay here.
-        try std.testing.expectError(error.Unsupported, duo.server.offload(.read, &kernel.installer));
+        try expect.failure(error.Unsupported, duo.server.offload(.read, &kernel.installer));
         try std.testing.expect(!duo.server.offloaded(.read));
     }
     // Under the version's maximum nothing is limited, and both directions move.
@@ -482,7 +483,7 @@ test "C7 record_size_limit under a kernel: the write direction takes the peer's 
     var plain = try Setup.init(listed[0], .{});
     defer plain.deinit();
     try plain.server().offload(.write, &plain.kernel.installer);
-    try std.testing.expectEqual(@as(?u16, null), plain.kernel.last.?.max_payload);
+    try expect.equal(@as(?u16, null), plain.kernel.last.?.max_payload);
     try plain.server().offload(.read, &plain.kernel.installer);
 }
 
@@ -499,7 +500,7 @@ test "C7 max_fragment under a kernel: the write direction takes the lower of it 
         var kernel: Kernel = .{};
         defer kernel.deinit();
         try duo.server.offload(.write, &kernel.installer);
-        try std.testing.expectEqual(@as(?u16, case.payload), kernel.last.?.max_payload);
+        try expect.equal(@as(?u16, case.payload), kernel.last.?.max_payload);
     }
 }
 
@@ -511,12 +512,12 @@ test "C9.1 a kernel that cannot count its records: the write budget from bytes, 
         defer setup.deinit();
         setup.kernel.rekeys = false;
         try setup.server().offload(.write, &setup.kernel.installer);
-        try std.testing.expectEqual(@as(u64, 47), equivalentRecords(24087));
+        try expect.equal(@as(u64, 47), equivalentRecords(24087));
         try setup.server().offloadRecords(.write, equivalentRecords(24087));
         try std.testing.expect(setup.server().control() == null);
         try setup.server().offloadRecords(.write, equivalentRecords(24600));
         var types: [2]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, &.{21}, try setup.controlToClient(&types));
+        try expect.equalSlices(u8, &.{21}, try setup.controlToClient(&types));
         try std.testing.expect(setup.client().diagnostics().alert_received.? == .close_notify);
         try std.testing.expect(setup.server().phase() != .failed);
     }
@@ -527,6 +528,6 @@ test "C9.1 a kernel that cannot count its records: the write budget from bytes, 
         setup.kernel.rekeys = false;
         try setup.server().offload(.write, &setup.kernel.installer);
         try setup.server().offloadRecords(.write, equivalentRecords(24087));
-        try std.testing.expectError(error.RecordLimit, setup.server().offloadRecords(.write, equivalentRecords(24600)));
+        try expect.failure(error.RecordLimit, setup.server().offloadRecords(.write, equivalentRecords(24600)));
     }
 }

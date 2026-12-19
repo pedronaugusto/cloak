@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Cookies = @import("Cookies.zig");
 const Datagram = @import("Datagram.zig");
 const Record = @import("Record.zig");
@@ -67,8 +68,8 @@ test "F80 catalogue_dtls_client_random_cookie_and_amplification: a cookie is ans
         // At most three times the hello: no more before the address is proven.
         try std.testing.expect(response.len <= 3 * first.len);
         // Epoch 0, the hello's record sequence, the server's first message.
-        try std.testing.expectEqual(@as(u8, 22), response[0]);
-        try std.testing.expectEqual(@as(u8, if (version == .tls13) 2 else 3), response[Record.header12]);
+        try expect.equal(@as(u8, 22), response[0]);
+        try expect.equal(@as(u8, if (version == .tls13) 2 else 3), response[Record.header12]);
         var cookie_buf: [512]u8 = undefined;
         const cookie = cookieOf(response, &cookie_buf);
         var second_buf: [2048]u8 = undefined;
@@ -110,7 +111,7 @@ test "C8 a rotated cookie key keeps the previous one's cookies, not older ones" 
     try cookies.rotate(@splat(0x43));
     @memcpy(copy[0..second.len], second);
     try std.testing.expect(cookies.check(gpa, &options, "a", now, copy[0..second.len], &out) == .drop);
-    try std.testing.expectError(error.InvalidKey, cookies.rotate(@splat(0)));
+    try expect.failure(error.InvalidKey, cookies.rotate(@splat(0)));
 }
 
 test "C8 the cookie check answers only first-epoch hellos and keeps nothing" {
@@ -192,5 +193,5 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist (open code po
     // The retry request's key_share: the selected group.
     const body = response[Record.header12 + 12 ..];
     const share = std.mem.find(u8, body, &.{ 0, 51, 0, 2 }).?;
-    try std.testing.expectEqualSlices(u8, &.{ 0x00, 0x18 }, body[share + 4 ..][0..2]);
+    try expect.equalSlices(u8, &.{ 0x00, 0x18 }, body[share + 4 ..][0..2]);
 }

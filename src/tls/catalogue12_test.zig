@@ -1,6 +1,7 @@
 //! The failure catalogue's TLS 1.2 rows (F47 to F64): each legacy mechanism is refused at the
 //! point a peer could try it, and each modern guard holds.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Hello = @import("handshake/Hello.zig");
 const ClientHello = @import("handshake/ClientHello.zig");
 const Messages12 = @import("handshake/Messages12.zig");
@@ -66,21 +67,21 @@ test "F47 catalogue_freak_export_rsa_and_unoffered_exchange" {
     var buffer: [256]u8 = undefined;
     // A server choosing RSA key exchange, an export suite or anything else not offered.
     for ([_]u16{ 0x009c, 0x0003, 0x002f, 0xc030 }) |suite| {
-        try std.testing.expectError(error.UnofferedSelection, answer(serverHello12(&buffer, suite, 0, good_extensions, &random), client12));
+        try expect.failure(error.UnofferedSelection, answer(serverHello12(&buffer, suite, 0, good_extensions, &random), client12));
     }
     // A client offering only RSA key exchange or export suites finds nothing at a cloak server.
     var hello: [512]u8 = undefined;
-    try std.testing.expectEqual(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0x009c, 0x0003 }, &.{0}, modern)));
+    try expect.equal(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0x009c, 0x0003 }, &.{0}, modern)));
 }
 
 test "F48 catalogue_logjam_export_and_weak_dh" {
     var buffer: [256]u8 = undefined;
     // No finite-field DHE suite is offered or accepted, export or not.
     for ([_]u16{ 0x009e, 0x0011, 0x0033 }) |suite| {
-        try std.testing.expectError(error.UnofferedSelection, answer(serverHello12(&buffer, suite, 0, good_extensions, &random), client12));
+        try expect.failure(error.UnofferedSelection, answer(serverHello12(&buffer, suite, 0, good_extensions, &random), client12));
     }
     var hello: [512]u8 = undefined;
-    try std.testing.expectEqual(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0x009e, 0x0011 }, &.{0}, modern)));
+    try expect.equal(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0x009e, 0x0011 }, &.{0}, modern)));
 }
 
 test "F49 catalogue_raccoon_secret_encoding_and_ephemeral_reuse" {
@@ -99,9 +100,9 @@ test "F49 catalogue_raccoon_secret_encoding_and_ephemeral_reuse" {
         defer ab.deinit();
         var ba = try b.agree(a.wire());
         defer ba.deinit();
-        try std.testing.expectEqualSlices(u8, ab.bytes(), ba.bytes());
+        try expect.equalSlices(u8, ab.bytes(), ba.bytes());
         const expected: usize = if (group == .p384) 48 else 32;
-        try std.testing.expectEqual(expected, ab.len);
+        try expect.equal(expected, ab.len);
     }
 }
 
@@ -111,7 +112,7 @@ test "F50 catalogue_poodle_ssl3_and_cbc_fallback" {
     for ([_]u16{ 0x0300, 0x0301, 0x0302 }) |version| {
         const message = serverHello12(&buffer, 0xc02b, 0, good_extensions, &random);
         std.mem.writeInt(u16, buffer[4..6], version, .big);
-        try std.testing.expectError(error.UnsupportedVersion, answer(message, client12));
+        try expect.failure(error.UnsupportedVersion, answer(message, client12));
     }
     for (std.enums.values(Suite)) |suite| try std.testing.expect(@backingInt(suite) != 0xc009 and @backingInt(suite) != 0xc013);
 }
@@ -122,7 +123,7 @@ test "F51 catalogue_beast_chained_iv_profile_refused" {
         _ = suite.cipher();
     }
     var hello: [512]u8 = undefined;
-    try std.testing.expectEqual(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0xc013, 0xc014, 0x002f, 0x0035 }, &.{0}, modern)));
+    try expect.equal(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0xc013, 0xc014, 0x002f, 0x0035 }, &.{0}, modern)));
 }
 
 test "F52 catalogue_cbc_oracle_absence_and_aead_failure_work" {
@@ -132,28 +133,28 @@ test "F52 catalogue_cbc_oracle_absence_and_aead_failure_work" {
     try duo.handshake();
     var forged: [5 + 8 + 4 + 16]u8 = @splat(0x33);
     forged[0..5].* = .{ 23, 3, 3, 0, 28 };
-    try std.testing.expectError(error.BadRecord, duo.server.receive(&forged));
-    try std.testing.expectEqual(.bad_record_mac, duo.server.diagnostics().alert_sent.?);
-    try std.testing.expectEqual(@as(usize, 0), duo.server.readable().len);
+    try expect.failure(error.BadRecord, duo.server.receive(&forged));
+    try expect.equal(.bad_record_mac, duo.server.diagnostics().alert_sent.?);
+    try expect.equal(@as(usize, 0), duo.server.readable().len);
 }
 
 test "F53 catalogue_robot_rsa_kex_and_rsa_psk_refused" {
     var hello: [512]u8 = undefined;
     // TLS_RSA_* and RSA_PSK suites: nothing to decrypt with an RSA key, so no oracle.
-    try std.testing.expectEqual(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0x009c, 0x009d, 0x00ac, 0x00ad }, &.{0}, modern)));
+    try expect.equal(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0x009c, 0x009d, 0x00ac, 0x00ad }, &.{0}, modern)));
 }
 
 test "F54 catalogue_drown_ssl2_and_shared_service_boundary" {
     // An SSLv2-format hello is not a TLS record at all.
     const duo = try Duo.init(std.testing.allocator, .{});
     defer duo.deinit();
-    try std.testing.expectError(error.UnexpectedRecord, duo.server.receive("\x80\x2e\x01\x00\x02\x00\x15\x00\x00\x00\x10"));
+    try expect.failure(error.UnexpectedRecord, duo.server.receive("\x80\x2e\x01\x00\x02\x00\x15\x00\x00\x00\x10"));
 }
 
 test "F55 catalogue_sweet32_suite_and_usage_limits" {
     // No 64-bit block cipher, and TLS 1.2 records stop at the same per-epoch caps as TLS 1.3.
     var hello: [512]u8 = undefined;
-    try std.testing.expectEqual(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0x000a, 0xc012 }, &.{0}, modern)));
+    try expect.equal(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0x000a, 0xc012 }, &.{0}, modern)));
     const Epoch12 = @import("record/Epoch12.zig").Epoch12(.aes_128_gcm);
     const key: [16]u8 = @splat(1);
     const iv: [4]u8 = @splat(2);
@@ -163,13 +164,13 @@ test "F55 catalogue_sweet32_suite_and_usage_limits" {
     var out: [64]u8 = undefined;
     _ = try epoch.seal(.application, "a", &out);
     _ = try epoch.seal(.application, "b", &out);
-    try std.testing.expectError(error.RecordLimit, epoch.seal(.application, "c", &out));
+    try expect.failure(error.RecordLimit, epoch.seal(.application, "c", &out));
 }
 
 test "F56 catalogue_null_rc4_and_obsolete_hash_policy" {
     var hello: [512]u8 = undefined;
     // NULL, RC4 and SHA-1 MAC suites are unknown to cloak.
-    try std.testing.expectEqual(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0x0000, 0x0001, 0x0005, 0xc011 }, &.{0}, modern)));
+    try expect.equal(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0x0000, 0x0001, 0x0005, 0xc011 }, &.{0}, modern)));
 }
 
 test "F57 catalogue_renegotiation_prefix_and_initial_signal" {
@@ -180,7 +181,7 @@ test "F57 catalogue_renegotiation_prefix_and_initial_signal" {
     // A non-empty renegotiated_connection in an initial hello is handshake_failure (RFC 5746
     // section 3.6).
     const prefixed = no_signal ++ "\xff\x01\x00\x0d\x0c" ++ "verify_data!";
-    try std.testing.expectEqual(error.NoSecureRenegotiation, serverRefuses(clientHello12(&hello, &.{0xc02b}, &.{0}, prefixed)));
+    try expect.equal(error.NoSecureRenegotiation, serverRefuses(clientHello12(&hello, &.{0xc02b}, &.{0}, prefixed)));
     // The SCSV counts as the signal.
     var scsv_hello: [512]u8 = undefined;
     const scsv = clientHello12(&scsv_hello, &.{ 0xc02b, 0x00ff }, &.{0}, no_signal);
@@ -188,17 +189,17 @@ test "F57 catalogue_renegotiation_prefix_and_initial_signal" {
     // A server answer without it, or with a prefix, is refused by the client: only the client can
     // tell a legacy server that might be spliced.
     var buffer: [256]u8 = undefined;
-    try std.testing.expectError(error.NoSecureRenegotiation, answer(serverHello12(&buffer, 0xc02b, 0, "\x00\x17\x00\x00", &random), client12));
-    try std.testing.expectError(error.NoSecureRenegotiation, answer(serverHello12(&buffer, 0xc02b, 0, "\x00\x17\x00\x00\xff\x01\x00\x02\x01\x00", &random), client12));
+    try expect.failure(error.NoSecureRenegotiation, answer(serverHello12(&buffer, 0xc02b, 0, "\x00\x17\x00\x00", &random), client12));
+    try expect.failure(error.NoSecureRenegotiation, answer(serverHello12(&buffer, 0xc02b, 0, "\x00\x17\x00\x00\xff\x01\x00\x02\x01\x00", &random), client12));
 }
 
 test "F58 catalogue_triple_handshake_ems_and_exporter_context" {
     var hello: [512]u8 = undefined;
     // Extended master secret is required both ways.
     const no_ems = "\x00\x0a\x00\x04\x00\x02\x00\x1d" ++ "\x00\x0d\x00\x04\x00\x02\x04\x03" ++ "\xff\x01\x00\x01\x00";
-    try std.testing.expectEqual(error.NoExtendedMasterSecret, serverRefuses(clientHello12(&hello, &.{0xc02b}, &.{0}, no_ems)));
+    try expect.equal(error.NoExtendedMasterSecret, serverRefuses(clientHello12(&hello, &.{0xc02b}, &.{0}, no_ems)));
     var buffer: [256]u8 = undefined;
-    try std.testing.expectError(error.NoExtendedMasterSecret, answer(serverHello12(&buffer, 0xc02b, 0, "\xff\x01\x00\x01\x00", &random), client12));
+    try expect.failure(error.NoExtendedMasterSecret, answer(serverHello12(&buffer, 0xc02b, 0, "\xff\x01\x00\x01\x00", &random), client12));
     // Two connections never share exported keys: the master secret binds each session hash.
     var exported: [2][32]u8 = undefined;
     for (&exported, 0..) |*out, i| {
@@ -215,17 +216,17 @@ test "F59 catalogue_version_rollback_sentinel_and_scsv" {
     // A client that offered TLS 1.3 refuses a TLS 1.2 answer carrying the downgrade sentinel.
     var marked = random;
     marked[24..32].* = Hello.downgrade_tls12.*;
-    try std.testing.expectError(error.Downgrade, answer(serverHello12(&buffer, 0xc02b, 0, good_extensions, &marked), client_both));
+    try expect.failure(error.Downgrade, answer(serverHello12(&buffer, 0xc02b, 0, good_extensions, &marked), client_both));
     // A TLS 1.2-only client has no TLS 1.3 to lose: the sentinel is just a random.
     _ = try answer(serverHello12(&buffer, 0xc02b, 0, good_extensions, &marked), client12);
     // A cloak server that speaks TLS 1.3 refuses a fallback retry, and marks its TLS 1.2 random.
     var hello: [512]u8 = undefined;
-    try std.testing.expectEqual(error.InappropriateFallback, serverRefuses(clientHello12(&hello, &.{ 0xc02b, 0x5600 }, &.{0}, modern)));
+    try expect.equal(error.InappropriateFallback, serverRefuses(clientHello12(&hello, &.{ 0xc02b, 0x5600 }, &.{0}, modern)));
     const duo = try Duo.init(std.testing.allocator, .{ .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
     defer duo.deinit();
     try duo.handshakeUntilServerFlight();
     const server_hello = duo.server.output();
-    try std.testing.expectEqualSlices(u8, Hello.downgrade_tls12, server_hello[5 + 4 + 2 + 24 ..][0..8]);
+    try expect.equalSlices(u8, Hello.downgrade_tls12, server_hello[5 + 4 + 2 + 24 ..][0..8]);
 }
 
 test "F60 catalogue_sloth_signature_hash_and_context_downgrade" {
@@ -241,14 +242,14 @@ test "F60 catalogue_sloth_signature_hash_and_context_downgrade" {
     const ske = try Messages12.buildServerKeyExchange(&buffer, try Messages12.buildParams(&params, .x25519, &key), 0x0201, "sig");
     const parsed = try Messages12.serverKeyExchange(ske);
     const Possession = @import("handshake/Possession.zig");
-    try std.testing.expectError(error.UnofferedScheme, Possession.verifyMessage12(parsed.scheme, &Hello.schemes12, (try @import("../certificates.zig").certificate.parse(@import("../testing/Peer.zig").pki.p256, .{})).public_key, "content", parsed.signature));
+    try expect.failure(error.UnofferedScheme, Possession.verifyMessage12(parsed.scheme, &Hello.schemes12, (try @import("../certificates.zig").certificate.parse(@import("../testing/Peer.zig").pki.p256, .{})).public_key, "content", parsed.signature));
 }
 
 test "F61 catalogue_kci_static_dh_and_role_reflection" {
     var hello: [512]u8 = undefined;
     // Static (fixed) ECDH and DH suites do not exist here; every exchange is ephemeral and
     // signed, so a stolen client key cannot impersonate a server.
-    try std.testing.expectEqual(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0xc004, 0xc00e, 0x0030 }, &.{0}, modern)));
+    try expect.equal(error.NoSharedSuite, serverRefuses(clientHello12(&hello, &.{ 0xc004, 0xc00e, 0x0030 }, &.{0}, modern)));
     // A certificate request asking for fixed-ECDH client certificates gets no certificate.
     var cr: [128]u8 = undefined;
     const request = try Messages12.buildCertificateRequest(&cr, &.{0x0403}, &.{});
@@ -261,12 +262,12 @@ test "F62 catalogue_crime_record_compression_refused" {
     // A server never compresses: a hello without the null method is refused, and a TLS 1.2
     // hello that also lists another gets null, as RFC 8446 section 4.1.2 requires of a TLS 1.3
     // server answering TLS 1.2. A TLS 1.3 hello must list null alone.
-    try std.testing.expectEqual(error.IllegalParameter, serverRefuses(clientHello12(&hello, &.{0xc02b}, &.{1}, modern)));
+    try expect.equal(error.IllegalParameter, serverRefuses(clientHello12(&hello, &.{0xc02b}, &.{1}, modern)));
     const p256_modern = "\x00\x0a\x00\x04\x00\x02\x00\x17" ++ modern[8..];
-    try std.testing.expectEqual(error.NoFailure, serverRefuses(clientHello12(&hello, &.{0xc02b}, &.{ 1, 0 }, p256_modern)));
+    try expect.equal(error.NoFailure, serverRefuses(clientHello12(&hello, &.{0xc02b}, &.{ 1, 0 }, p256_modern)));
     // (A TLS 1.3 hello listing another method: ServerConnection_test's bad_compression row.)
     var buffer: [256]u8 = undefined;
-    try std.testing.expectError(error.InvalidHello, answer(serverHello12(&buffer, 0xc02b, 1, good_extensions, &random), client12));
+    try expect.failure(error.InvalidHello, answer(serverHello12(&buffer, 0xc02b, 1, good_extensions, &random), client12));
 }
 
 test "F63 catalogue_breach_consumer_compression_policy" {
@@ -277,7 +278,7 @@ test "F63 catalogue_breach_consumer_compression_policy" {
     defer duo.deinit();
     try duo.handshake();
     _ = try duo.client.send("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-    try std.testing.expectEqual(@as(usize, 32 + 5 + 8 + 16), duo.client.output().len);
+    try expect.equal(@as(usize, 32 + 5 + 8 + 16), duo.client.output().len);
 }
 
 test "F64 catalogue_starttls_strip_and_plaintext_fallback" {
@@ -286,10 +287,10 @@ test "F64 catalogue_starttls_strip_and_plaintext_fallback" {
     const result = Duo.init(std.testing.allocator, .{ .client_max = .tls12, .server_min = .tls13, .server_suites = Suite.tls13_only });
     const duo = try result;
     defer duo.deinit();
-    try std.testing.expectError(error.UnsupportedVersion, duo.handshake());
+    try expect.failure(error.UnsupportedVersion, duo.handshake());
     try std.testing.expect(duo.client.phase() != .connected);
     if (duo.client.send("plaintext")) |_| return error.TestUnexpectedResult else |err| try std.testing.expect(err == error.NotConnected or err == error.Closed);
-    try std.testing.expectEqual(@as(usize, 0), duo.client.readable().len);
+    try expect.equal(@as(usize, 0), duo.client.readable().len);
 }
 
 /// Like `serverRefuses`, with the server's options.
@@ -311,17 +312,17 @@ test "F113 catalogue_fallback_scsv_before_version (a fallback hello below the se
     var hello: [512]u8 = undefined;
     const tls11 = clientHello12(&hello, &.{ 0xc02b, 0x5600 }, &.{0}, modern);
     hello[4..6].* = .{ 3, 2 };
-    try std.testing.expectEqual(error.InappropriateFallback, serverRefuses(tls11));
-    try std.testing.expectEqual(error.InappropriateFallback, serverRefusesWith(.{ .server_max = .tls12 }, tls11));
+    try expect.equal(error.InappropriateFallback, serverRefuses(tls11));
+    try expect.equal(error.InappropriateFallback, serverRefusesWith(.{ .server_max = .tls12 }, tls11));
     var plain: [512]u8 = undefined;
     const tls11_plain = clientHello12(&plain, &.{0xc02b}, &.{0}, modern);
     plain[4..6].* = .{ 3, 2 };
-    try std.testing.expectEqual(error.UnsupportedVersion, serverRefuses(tls11_plain));
+    try expect.equal(error.UnsupportedVersion, serverRefuses(tls11_plain));
     // A TLS 1.2 fallback hello at a server of TLS 1.2 alone is no fallback: it goes on.
     var at_max: [512]u8 = undefined;
     // (P-256 listed: the server's certificate is on it.)
     const with_p256 = "\x00\x0a\x00\x06\x00\x04\x00\x1d\x00\x17" ++ modern[8..];
-    try std.testing.expectEqual(error.NoFailure, serverRefusesWith(.{ .server_max = .tls12 }, clientHello12(&at_max, &.{ 0xc02b, 0x5600 }, &.{0}, with_p256)));
+    try expect.equal(error.NoFailure, serverRefusesWith(.{ .server_max = .tls12 }, clientHello12(&at_max, &.{ 0xc02b, 0x5600 }, &.{0}, with_p256)));
 }
 
 /// The extension types of the first ServerHello in a server's output records.
@@ -365,9 +366,9 @@ test "F114 catalogue_server_without_renegotiation_indication (a TLS 1.2 server t
         @memcpy(record[5..][0..message.len], message);
         _ = try duo.server.receive(record[0 .. 5 + message.len]);
         try duo.serveServer();
-        try std.testing.expectEqual(@as(?anyerror, null), duo.server.diagnostics().reason);
+        try expect.equal(@as(?anyerror, null), duo.server.diagnostics().reason);
         var types: [16]u16 = undefined;
         const answered = try serverHelloExtensions(duo.server.output(), &types);
-        try std.testing.expectEqual(case.answered, std.mem.findScalar(u16, answered, 0xff01) != null);
+        try expect.equal(case.answered, std.mem.findScalar(u16, answered, 0xff01) != null);
     }
 }

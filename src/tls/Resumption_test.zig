@@ -1,6 +1,7 @@
 //! TLS 1.3 resumption end to end, cloak client against cloak server, and the failure catalogue's
 //! resumption rows (F65-F74), each named for its F-id and catalogue test.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const certificates = @import("../certificates.zig");
 const types = certificates.types;
 const Duo = @import("../testing/Duo.zig");
@@ -49,7 +50,7 @@ fn resumes(first: Duo.Options, second: Duo.Options) !bool {
     defer b.deinit();
     const client = b.client.info().?;
     const server = b.server.info().?;
-    try std.testing.expectEqual(client.resumed, server.resumed);
+    try expect.equal(client.resumed, server.resumed);
     return client.resumed;
 }
 
@@ -58,7 +59,7 @@ fn exportsMatch(duo: *Duo) !void {
     var b: [32]u8 = undefined;
     try duo.client.exportKeyingMaterial(&a, "cloak test", "context");
     try duo.server.exportKeyingMaterial(&b, "cloak test", "context");
-    try std.testing.expectEqualSlices(u8, &a, &b);
+    try expect.equalSlices(u8, &a, &b);
 }
 
 test "C5 a second connection resumes from the first's ticket, for every TLS 1.3 suite" {
@@ -71,10 +72,10 @@ test "C5 a second connection resumes from the first's ticket, for every TLS 1.3 
         const first = try connect(options);
         try std.testing.expect(!first.client.info().?.resumed);
         try std.testing.expect(first.client.info().?.peer_authenticated);
-        try std.testing.expectEqual(@as(?u8, 0), first.server.info().?.credential);
+        try expect.equal(@as(?u8, 0), first.server.info().?.credential);
         first.deinit();
         // The server sent two tickets; the client kept both.
-        try std.testing.expectEqual(@as(usize, 2), fixture.cache.count());
+        try expect.equal(@as(usize, 2), fixture.cache.count());
         options.seed = 2;
         const second = try connect(options);
         defer second.deinit();
@@ -83,14 +84,14 @@ test "C5 a second connection resumes from the first's ticket, for every TLS 1.3 
         // The original handshake's authentication stands; the keys are fresh and shared.
         try std.testing.expect(info.peer_authenticated);
         // The ticket authenticated the server this time; no credential was presented.
-        try std.testing.expectEqual(@as(?u8, null), second.server.info().?.credential);
-        try std.testing.expectEqual(Suite.from13(suite.tls13().?), info.suite);
+        try expect.equal(@as(?u8, null), second.server.info().?.credential);
+        try expect.equal(Suite.from13(suite.tls13().?), info.suite);
         try exportsMatch(second);
         var out: [16]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, "resumed", try second.echo(&second.client, &second.server, "resumed", &out));
-        try std.testing.expectEqualSlices(u8, "back", try second.echo(&second.server, &second.client, "back", &out));
+        try expect.equalSlices(u8, "resumed", try second.echo(&second.client, &second.server, "resumed", &out));
+        try expect.equalSlices(u8, "back", try second.echo(&second.server, &second.client, "back", &out));
         // One ticket was used and is gone; the resumed handshake left two more.
-        try std.testing.expectEqual(@as(usize, 3), fixture.cache.count());
+        try expect.equal(@as(usize, 3), fixture.cache.count());
     }
 }
 
@@ -112,7 +113,7 @@ test "C5 resumption across a retry request, and a chain of resumptions" {
         defer duo.deinit();
         try std.testing.expect(duo.client.info().?.resumed);
         // Nothing of the first hello's choice outlives the retry: no credential was presented.
-        try std.testing.expectEqual(@as(?u8, null), duo.server.info().?.credential);
+        try expect.equal(@as(?u8, null), duo.server.info().?.credential);
     }
 }
 
@@ -123,12 +124,12 @@ test "C5 a server without tickets or a client without a cache does a full handsh
     var no_tickets = fixture.options(1);
     no_tickets.tickets = null;
     try std.testing.expect(!try resumes(no_tickets, no_tickets));
-    try std.testing.expectEqual(@as(usize, 0), fixture.cache.count());
+    try expect.equal(@as(usize, 0), fixture.cache.count());
     var no_cache = fixture.options(1);
     no_cache.cache = null;
     const duo = try connect(no_cache);
     duo.deinit();
-    try std.testing.expectEqual(@as(usize, 0), fixture.cache.count());
+    try expect.equal(@as(usize, 0), fixture.cache.count());
 }
 
 test "C5 a TLS 1.2 connection neither issues nor takes TLS 1.3 tickets" {
@@ -139,7 +140,7 @@ test "C5 a TLS 1.2 connection neither issues nor takes TLS 1.3 tickets" {
     options.client_max = .tls12;
     const duo = try connect(options);
     duo.deinit();
-    try std.testing.expectEqual(@as(usize, 0), fixture.cache.count());
+    try expect.equal(@as(usize, 0), fixture.cache.count());
 }
 
 test "F65 catalogue_ticket_supplied_key_and_derivation_failure" {
@@ -160,12 +161,12 @@ test "F65 catalogue_ticket_supplied_key_and_derivation_failure" {
     // A ring with no key issues nothing, and a missing key is never stood in for by zeros.
     var empty = try TicketKeys.init(gpa, .{});
     defer empty.deinit();
-    try std.testing.expectError(error.InvalidKey, empty.rotate(&@as([32]u8, @splat(0)), types.instant(pki.time)));
+    try expect.failure(error.InvalidKey, empty.rotate(&@as([32]u8, @splat(0)), types.instant(pki.time)));
     fixture.cache.clear();
     options.tickets = &empty;
     const third = try connect(options);
     third.deinit();
-    try std.testing.expectEqual(@as(usize, 0), fixture.cache.count());
+    try expect.equal(@as(usize, 0), fixture.cache.count());
     // Distinct ring keys give distinct ticket keys even for the same salt and state.
     var a = try TicketKeys.init(gpa, .{});
     defer a.deinit();
@@ -302,8 +303,8 @@ test "F68 catalogue_psk_binder_lengths_index_and_retry" {
     // The hello's last bytes are its binder: one changed bit is fatal, decrypt_error.
     const duo = try Duo.init(gpa, fixture.options(2));
     defer duo.deinit();
-    try std.testing.expectError(error.BadBinder, duo.deliverEdited(&flipLastByte));
-    try std.testing.expectEqual(@as(?@import("wire/Alert.zig").Alert, .decrypt_error), duo.server.diagnostics().alert_sent);
+    try expect.failure(error.BadBinder, duo.deliverEdited(&flipLastByte));
+    try expect.equal(@as(?@import("wire/Alert.zig").Alert, .decrypt_error), duo.server.diagnostics().alert_sent);
     try std.testing.expect(duo.server.info() == null);
     // An unknown ticket is passed over for a full handshake, within the hello's budget.
     var stranger = try TicketKeys.init(gpa, .{});
@@ -341,7 +342,7 @@ test "F69 catalogue_resume_after_cloned_policy_mutation" {
             // A pin the server's key does not match fails the handshake outright.
             const a = try connect(base);
             a.deinit();
-            try std.testing.expectError(error.VerificationRejected, connect(next));
+            try expect.failure(error.VerificationRejected, connect(next));
             continue;
         }
         if (i == 5) {
@@ -415,7 +416,7 @@ test "F71 catalogue_early_data_replay_rejection_budget" {
         try pair.client.send("after");
         var out: [16]u8 = undefined;
         const n = try pair.read(&out);
-        try std.testing.expectEqualSlices(u8, "after", out[0..n]);
+        try expect.equalSlices(u8, "after", out[0..n]);
     }
     // After a retry request, the early records come before the second hello, under no key.
     {
@@ -427,25 +428,25 @@ test "F71 catalogue_early_data_replay_rejection_budget" {
     {
         const pair = try Pair.init(gpa, .{ .early_data = true, .shares = &.{.p256}, .tamper = .early_data_in_second }, .{ .groups = &.{.x25519} });
         defer pair.deinit();
-        try std.testing.expectError(error.IllegalParameter, pair.run());
+        try expect.failure(error.IllegalParameter, pair.run());
     }
     // More than the bound is refused.
     {
         const pair = try Pair.init(gpa, .{ .early_data = true, .early_records = 8, .early_record_size = 16 * 1024 }, .{});
         defer pair.deinit();
-        try std.testing.expectError(error.EarlyDataLimit, pair.run());
+        try expect.failure(error.EarlyDataLimit, pair.run());
     }
     // Without an early_data offer the same records end the connection.
     {
         const pair = try Pair.init(gpa, .{ .early_records = 1 }, .{});
         defer pair.deinit();
-        try std.testing.expectError(error.BadRecord, pair.run());
+        try expect.failure(error.BadRecord, pair.run());
     }
     // An EndOfEarlyData with no early data accepted is an unexpected message.
     {
         const pair = try Pair.init(gpa, .{ .early_data = true, .tamper = .end_of_early_data }, .{});
         defer pair.deinit();
-        try std.testing.expectError(error.UnexpectedMessage, pair.run());
+        try expect.failure(error.UnexpectedMessage, pair.run());
     }
     // A server never permits early data in a ticket: no early_data extension in any.
     var fixture: Fixture = undefined;
@@ -469,7 +470,7 @@ test "F72 catalogue_ticket_ems_derivation_and_callback_errors" {
     try std.testing.expect(duo.client.info() != null);
     try exportsMatch(duo);
     duo.deinit();
-    try std.testing.expectEqual(@as(usize, 0), fixture.cache.count());
+    try expect.equal(@as(usize, 0), fixture.cache.count());
     // A ticket a client refuses to keep (a lifetime of zero, or too long to hold) leaves nothing.
     var tiny = try SessionCache.init(gpa, .{ .max_bytes = .fromRaw(@sizeOf(SessionCache.Entry) + 64) });
     defer tiny.deinit();
@@ -477,7 +478,7 @@ test "F72 catalogue_ticket_ems_derivation_and_callback_errors" {
     options.cache = &tiny;
     const second = try connect(options);
     second.deinit();
-    try std.testing.expectEqual(@as(usize, 0), tiny.count());
+    try expect.equal(@as(usize, 0), tiny.count());
 }
 
 fn flipTicket(entry: *SessionCache.Entry) void {
@@ -503,10 +504,10 @@ test "F73 catalogue_session_serialization_tamper_and_reset" {
     // the next connection starts from nothing of the failed one.
     const before = fixture.cache.count();
     const failing = try Duo.init(gpa, fixture.options(3));
-    try std.testing.expectError(error.BadBinder, failing.deliverEdited(&flipLastByte));
+    try expect.failure(error.BadBinder, failing.deliverEdited(&flipLastByte));
     try std.testing.expect(failing.client.info() == null);
     failing.deinit();
-    try std.testing.expectEqual(before - 1, fixture.cache.count());
+    try expect.equal(before - 1, fixture.cache.count());
     const third = try connect(fixture.options(4));
     defer third.deinit();
     try std.testing.expect(third.client.info().?.resumed);
@@ -549,7 +550,7 @@ test "F74 catalogue_resumed_mtls_evidence_expiry_and_refresh" {
             state.expires = pki.time + 5000;
             var buffer: [Ticket.max_length]u8 = undefined;
             const resealed = Ticket.seal(snapshot.ring().issuing(pki.time).?, &@as([16]u8, @splat(0x42)), &state, &buffer);
-            try std.testing.expectEqual(entry.ticket.len, resealed.len);
+            try expect.equal(entry.ticket.len, resealed.len);
             @memcpy(entry.ticket, resealed);
             entry.expires = pki.time + 5000;
         };
@@ -574,14 +575,14 @@ test "C5 QUIC resumes too: tickets at the application level, no certificate the 
     try first.run();
     try std.testing.expect(!first.client.hs.info().?.resumed);
     first.deinit();
-    try std.testing.expectEqual(@as(usize, 2), fixture.cache.count());
+    try expect.equal(@as(usize, 2), fixture.cache.count());
     const second = try QuicLoop.init(gpa, .{ .seed = 2, .cache = &fixture.cache, .tickets = &fixture.keys });
     defer second.deinit();
     try second.run();
     try std.testing.expect(second.client.hs.info().?.resumed and second.server.hs.info().?.resumed);
     try std.testing.expect(second.client.hs.info().?.peer_authenticated);
     // Nothing was verified or signed: the PSK authenticated both ends.
-    try std.testing.expectEqual(@as(usize, 0), second.client.verified + second.server.signed);
+    try expect.equal(@as(usize, 0), second.client.verified + second.server.signed);
 }
 
 test "F71 after a retry request a record failing under the handshake keys is fatal, not skipped" {
@@ -590,7 +591,7 @@ test "F71 after a retry request a record failing under the handshake keys is fat
     // a forgery like any other.
     const pair = try Pair.init(gpa, .{ .early_data = true, .early_records = 1, .shares = &.{.p256}, .tamper = .bad_record_after_second }, .{ .groups = &.{.x25519} });
     defer pair.deinit();
-    try std.testing.expectError(error.BadRecord, pair.run());
+    try expect.failure(error.BadRecord, pair.run());
 }
 
 fn options12(fixture: *Fixture, seed: u64) Duo.Options {
@@ -612,7 +613,7 @@ test "C5 TLS 1.2 tickets: an abbreviated handshake from the session's master sec
         const first = try connect(options);
         try std.testing.expect(!first.client.info().?.resumed and first.client.info().?.version == .tls12);
         first.deinit();
-        try std.testing.expectEqual(@as(usize, 1), fixture.cache.count());
+        try expect.equal(@as(usize, 1), fixture.cache.count());
         options.seed = 2;
         const second = try connect(options);
         defer second.deinit();
@@ -621,10 +622,10 @@ test "C5 TLS 1.2 tickets: an abbreviated handshake from the session's master sec
         try std.testing.expect(info.peer_authenticated and info.version == .tls12 and info.suite == suite);
         try exportsMatch(second);
         var out: [16]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, "resumed", try second.echo(&second.client, &second.server, "resumed", &out));
-        try std.testing.expectEqualSlices(u8, "back", try second.echo(&second.server, &second.client, "back", &out));
+        try expect.equalSlices(u8, "resumed", try second.echo(&second.client, &second.server, "resumed", &out));
+        try expect.equalSlices(u8, "back", try second.echo(&second.server, &second.client, "back", &out));
         // The resumed handshake issued a new ticket for the next.
-        try std.testing.expectEqual(@as(usize, 1), fixture.cache.count());
+        try expect.equal(@as(usize, 1), fixture.cache.count());
         options.seed = 3;
         const third = try connect(options);
         defer third.deinit();
@@ -639,25 +640,25 @@ test "C5 TLS 1.2 tickets stay off unless both ends ask, and a client certificate
     var client_only = options12(&fixture, 1);
     client_only.server_tls12_tickets = false;
     try std.testing.expect(!try resumes(client_only, client_only));
-    try std.testing.expectEqual(@as(usize, 0), fixture.cache.count());
+    try expect.equal(@as(usize, 0), fixture.cache.count());
     var server_only = options12(&fixture, 1);
     server_only.client_tls12_tickets = false;
     try std.testing.expect(!try resumes(server_only, server_only));
-    try std.testing.expectEqual(@as(usize, 0), fixture.cache.count());
+    try expect.equal(@as(usize, 0), fixture.cache.count());
     var mutual = options12(&fixture, 3);
     mutual.client_auth = .required;
     mutual.client_cert = true;
     const first = try connect(mutual);
-    try std.testing.expectEqual(@as(?u8, 0), first.client.info().?.credential);
-    try std.testing.expectEqual(@as(?u8, 0), first.server.info().?.credential);
+    try expect.equal(@as(?u8, 0), first.client.info().?.credential);
+    try expect.equal(@as(?u8, 0), first.server.info().?.credential);
     first.deinit();
     mutual.seed = 4;
     const second = try connect(mutual);
     defer second.deinit();
     try std.testing.expect(second.server.info().?.resumed and second.server.info().?.peer_authenticated);
     // Neither end presented a credential to resume.
-    try std.testing.expectEqual(@as(?u8, null), second.client.info().?.credential);
-    try std.testing.expectEqual(@as(?u8, null), second.server.info().?.credential);
+    try expect.equal(@as(?u8, null), second.client.info().?.credential);
+    try expect.equal(@as(?u8, null), second.server.info().?.credential);
 }
 
 test "F70 a ticket of one version never resumes the other" {
@@ -776,7 +777,7 @@ fn acknowledgesName(duo: *Duo, log: *const HandshakeLog) !bool {
                 var out: [16 * 1024 + 256]u8 = undefined;
                 const plain = try protection.open(record, &out);
                 // EncryptedExtensions comes first.
-                try std.testing.expectEqual(@as(u8, 8), plain.bytes[0]);
+                try expect.equal(@as(u8, 8), plain.bytes[0]);
                 return carries(plain.bytes[4..], 0);
             },
             else => {},
@@ -801,9 +802,9 @@ test "F117 catalogue_no_server_name_ack_on_resumption (RFC 6066 section 3: a res
             defer duo.deinit();
             try duo.handshakeUntilServerFlight();
             try std.testing.expect(log.len == 32);
-            try std.testing.expectEqual(!resuming, try acknowledgesName(duo, &log));
+            try expect.equal(!resuming, try acknowledgesName(duo, &log));
             try duo.handshake();
-            try std.testing.expectEqual(resuming, duo.server.info().?.resumed);
+            try expect.equal(resuming, duo.server.info().?.resumed);
         }
     }
     // TLS 1.2 tickets: the same in the ServerHello.
@@ -815,9 +816,9 @@ test "F117 catalogue_no_server_name_ack_on_resumption (RFC 6066 section 3: a res
             const duo = try Duo.init(gpa, options12(&fixture, if (resuming) 2 else 1));
             defer duo.deinit();
             try duo.handshakeUntilServerFlight();
-            try std.testing.expectEqual(!resuming, try acknowledgesName(duo, &.{}));
+            try expect.equal(!resuming, try acknowledgesName(duo, &.{}));
             try duo.handshake();
-            try std.testing.expectEqual(resuming, duo.server.info().?.resumed);
+            try expect.equal(resuming, duo.server.info().?.resumed);
         }
     }
 }
@@ -834,7 +835,7 @@ test "F119 catalogue_declined_early_record_shorter_than_tag (a declined early re
         try pair.client.send("after");
         var out: [16]u8 = undefined;
         const n = try pair.read(&out);
-        try std.testing.expectEqualSlices(u8, "after", out[0..n]);
+        try expect.equalSlices(u8, "after", out[0..n]);
     }
 }
 
@@ -845,7 +846,7 @@ test "F123 catalogue_protected_record_before_read_keys_unexpected (a protected r
     for ([_]usize{ 4, 600 }) |size| {
         const pair = try Pair.init(gpa, .{ .early_records = 1, .early_record_size = size, .shares = &.{.p256} }, .{ .groups = &.{.x25519} });
         defer pair.deinit();
-        try std.testing.expectError(error.UnexpectedRecord, pair.run());
+        try expect.failure(error.UnexpectedRecord, pair.run());
     }
 }
 
@@ -857,7 +858,7 @@ test "F132 catalogue_early_data_between_hello_fragments_unexpected (declined ear
     {
         const pair = try Pair.init(gpa, .{ .early_data = true, .early_records = 1, .shares = &.{.p256}, .tamper = .early_inside_second_hello }, .{ .groups = &.{.x25519} });
         defer pair.deinit();
-        try std.testing.expectError(error.UnexpectedRecord, pair.run());
+        try expect.failure(error.UnexpectedRecord, pair.run());
     }
     // Between the messages it is still skipped.
     const pair = try Pair.init(gpa, .{ .early_data = true, .early_records = 1, .shares = &.{.p256} }, .{ .groups = &.{.x25519} });

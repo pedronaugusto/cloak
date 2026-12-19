@@ -1,6 +1,7 @@
 //! The running handshake hash. Until a hello names the suite both candidate hashes run;
 //! the choice then fixes one and erases the other.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const Transcript = @import("Transcript.zig").Transcript;
 const Suite13 = @import("../crypto/Suite.zig").Suite13;
@@ -351,11 +352,11 @@ test "C2 transcripts select the suite hash and erase the other" {
     var out: [max_digest]u8 = undefined;
     var expected: [48]u8 = undefined;
     std.crypto.hash.sha2.Sha384.hash("\x01\x00\x00\x02hi", &expected, .{});
-    try std.testing.expectEqualSlices(u8, &expected, transcripts.digest(&out));
+    try expect.equalSlices(u8, &expected, transcripts.digest(&out));
     var other: Self = .{};
     try other.commit("\x01\x00\x00\x02hi");
     other.select(.chacha20_poly1305_sha256);
     var short: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash("\x01\x00\x00\x02hi", &short, .{});
-    try std.testing.expectEqualSlices(u8, &short, other.digest(&out));
+    try expect.equalSlices(u8, &short, other.digest(&out));
 }

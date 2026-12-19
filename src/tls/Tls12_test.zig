@@ -1,5 +1,6 @@
 //! TLS 1.2, both roles, a cloak client against a cloak server.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../testing/Duo.zig");
 const Suite = @import("crypto/Suite.zig").Suite;
 const Version = @import("crypto/Suite.zig").Version;
@@ -24,19 +25,19 @@ test "C4 TLS 1.2 completes for every ECDSA suite, group and certificate key, bot
                 const duo = try connect(.{ .cert = cert, .client_suites = &.{suite}, .client_max = .tls12, .client_groups = if (group == curve) offered[0..1] else &offered, .server_groups = &.{group} });
                 defer duo.deinit();
                 const info = duo.client.info().?;
-                try std.testing.expectEqual(.tls12, info.version);
-                try std.testing.expectEqual(suite, info.suite);
-                try std.testing.expectEqual(group, info.group);
+                try expect.equal(.tls12, info.version);
+                try expect.equal(suite, info.suite);
+                try expect.equal(group, info.group);
                 try std.testing.expect(info.peer_authenticated);
-                try std.testing.expectEqual(info.suite, duo.server.info().?.suite);
+                try expect.equal(info.suite, duo.server.info().?.suite);
                 var out: [64]u8 = undefined;
-                try std.testing.expectEqualSlices(u8, "ping", try duo.echo(&duo.client, &duo.server, "ping", &out));
-                try std.testing.expectEqualSlices(u8, "pong", try duo.echo(&duo.server, &duo.client, "pong", &out));
+                try expect.equalSlices(u8, "ping", try duo.echo(&duo.client, &duo.server, "ping", &out));
+                try expect.equalSlices(u8, "pong", try duo.echo(&duo.server, &duo.client, "pong", &out));
                 var a: [32]u8 = undefined;
                 var b: [32]u8 = undefined;
                 try duo.client.exportKeyingMaterial(&a, "EXPORTER-test", "ctx");
                 try duo.server.exportKeyingMaterial(&b, "EXPORTER-test", "ctx");
-                try std.testing.expectEqualSlices(u8, &a, &b);
+                try expect.equalSlices(u8, &a, &b);
             }
         }
     }
@@ -49,11 +50,11 @@ test "C4 TLS 1.2 RSA suites sign the key exchange with an RSA certificate" {
         const duo = try connect(.{ .cert = .rsa, .client_suites = &.{suite}, .client_max = .tls12, .client_groups = &.{.x25519} });
         defer duo.deinit();
         const info = duo.client.info().?;
-        try std.testing.expectEqual(suite, info.suite);
+        try expect.equal(suite, info.suite);
         try std.testing.expect(info.peer_authenticated);
     }
     // An ECDSA suite cannot be served from an RSA certificate.
-    try std.testing.expectError(error.NoSharedSuite, connect(.{ .cert = .rsa, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_max = .tls12 }));
+    try expect.failure(error.NoSharedSuite, connect(.{ .cert = .rsa, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_max = .tls12 }));
 }
 
 test "C4 TLS 1.2 client certificates: required, optional and missing" {
@@ -70,8 +71,8 @@ test "C4 TLS 1.2 client certificates: required, optional and missing" {
     {
         const duo = try Duo.init(std.testing.allocator, .{ .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_auth = .required });
         defer duo.deinit();
-        try std.testing.expectError(error.NoClientCertificate, duo.handshake());
-        try std.testing.expectEqual(.handshake_failure, duo.server.diagnostics().alert_sent.?);
+        try expect.failure(error.NoClientCertificate, duo.handshake());
+        try expect.equal(.handshake_failure, duo.server.diagnostics().alert_sent.?);
     }
 }
 
@@ -83,7 +84,7 @@ test "C4 a TLS 1.2 client certificate with an Ed25519 key signs the handshake me
             const duo = try connect(.{ .client_max = .tls12, .client_suites = &.{suite}, .client_auth = auth, .client_cert = true, .client_ed25519 = true });
             defer duo.deinit();
             try std.testing.expect(duo.server.info().?.peer_authenticated);
-            try std.testing.expectEqual(Version.tls12, duo.client.info().?.version);
+            try expect.equal(Version.tls12, duo.client.info().?.version);
         }
     }
     // A key held elsewhere is asked to sign the messages themselves, and checked before use.
@@ -96,27 +97,27 @@ test "C4 a TLS 1.2 client certificate with an Ed25519 key signs the handshake me
     const duo = try connect(.{ .client_auth = .required, .client_cert = true, .client_ed25519 = true });
     defer duo.deinit();
     try std.testing.expect(duo.server.info().?.peer_authenticated);
-    try std.testing.expectEqual(Version.tls13, duo.client.info().?.version);
+    try expect.equal(Version.tls13, duo.client.info().?.version);
 }
 
 test "C4 a client of both versions takes TLS 1.2 from a TLS 1.2 server, and TLS 1.3 otherwise" {
     const old = try connect(.{ .server_max = .tls12 });
     defer old.deinit();
-    try std.testing.expectEqual(.tls12, old.client.info().?.version);
+    try expect.equal(.tls12, old.client.info().?.version);
     const both = try connect(.{});
     defer both.deinit();
-    try std.testing.expectEqual(.tls13, both.client.info().?.version);
+    try expect.equal(.tls13, both.client.info().?.version);
     // A client that refuses TLS 1.2 meets a TLS 1.2-only server: protocol_version.
-    try std.testing.expectError(error.UnsupportedVersion, connect(.{ .client_min = .tls13, .client_suites = Suite.tls13_only, .server_max = .tls12 }));
+    try expect.failure(error.UnsupportedVersion, connect(.{ .client_min = .tls13, .client_suites = Suite.tls13_only, .server_max = .tls12 }));
     // A TLS 1.2-only client meets a TLS 1.3-only server.
-    try std.testing.expectError(error.UnsupportedVersion, connect(.{ .client_max = .tls12, .server_min = .tls13, .server_suites = Suite.tls13_only }));
+    try expect.failure(error.UnsupportedVersion, connect(.{ .client_max = .tls12, .server_min = .tls13, .server_suites = Suite.tls13_only }));
 }
 
 test "C4 TLS 1.2 records survive one-byte delivery" {
     const duo = try connect(.{ .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_chacha20_poly1305_sha256}, .chunk = 1 });
     defer duo.deinit();
     var out: [64]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, "byte by byte", try duo.echo(&duo.client, &duo.server, "byte by byte", &out));
+    try expect.equalSlices(u8, "byte by byte", try duo.echo(&duo.client, &duo.server, "byte by byte", &out));
 }
 
 /// The records in `bytes`, one per entry.
@@ -152,22 +153,22 @@ test "F46 catalogue_ccs_injection_all_reachable_states" {
         for (cut_records[0..cut]) |record| _ = try duo.client.receive(record);
         try duo.serveClient();
         try refused(duo.client.receive("\x14\x03\x03\x00\x01\x01"));
-        try std.testing.expectEqual(.unexpected_message, duo.client.diagnostics().alert_sent.?);
+        try expect.equal(.unexpected_message, duo.client.diagnostics().alert_sent.?);
     }
     // At the server, before the client's key exchange.
     const duo = try Duo.init(std.testing.allocator, .{ .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
     defer duo.deinit();
     try duo.handshakeUntilServerFlight();
     try refused(duo.server.receive("\x14\x03\x03\x00\x01\x01"));
-    try std.testing.expectEqual(.unexpected_message, duo.server.diagnostics().alert_sent.?);
+    try expect.equal(.unexpected_message, duo.server.diagnostics().alert_sent.?);
 }
 
 test "C4 an ECDSA certificate on a curve the client does not list is not served (RFC 8422)" {
-    try std.testing.expectError(error.NoSharedSuite, connect(.{ .cert = .p256, .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_groups = &.{ .x25519, .p384 } }));
+    try expect.failure(error.NoSharedSuite, connect(.{ .cert = .p256, .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_groups = &.{ .x25519, .p384 } }));
     // A server of only TLS 1.2 suites needs no max_version: the version follows from the suites.
     const duo = try connect(.{ .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
     defer duo.deinit();
-    try std.testing.expectEqual(.tls12, duo.client.info().?.version);
+    try expect.equal(.tls12, duo.client.info().?.version);
 }
 
 test "F108 catalogue_credential_by_client_capability (TLS 1.2: the first credential with a suite the client offers, a curve it lists and a scheme it takes)" {
@@ -175,7 +176,7 @@ test "F108 catalogue_credential_by_client_capability (TLS 1.2: the first credent
     {
         const duo = try connect(.{ .cert = .rsa, .server_also = &.{.p256}, .client_max = .tls12, .client_suites = &ecdsa_suites });
         defer duo.deinit();
-        try std.testing.expectEqual(Suite.ecdhe_ecdsa_aes_128_gcm_sha256, duo.client.info().?.suite);
+        try expect.equal(Suite.ecdhe_ecdsa_aes_128_gcm_sha256, duo.client.info().?.suite);
         try std.testing.expect(duo.client.info().?.peer_authenticated);
     }
     // A P-384 credential first: a client listing P-256 but not P-384 gets the P-256 one (RFC 8422
@@ -189,21 +190,21 @@ test "F108 catalogue_credential_by_client_capability (TLS 1.2: the first credent
     {
         const duo = try connect(.{ .cert = .p256, .server_also = &.{.rsa}, .client_max = .tls12 });
         defer duo.deinit();
-        try std.testing.expectEqual(.ecdsa, duo.client.info().?.suite.tls12().?.authentication());
+        try expect.equal(.ecdsa, duo.client.info().?.suite.tls12().?.authentication());
     }
     {
         const duo = try connect(.{ .cert = .rsa, .server_also = &.{.p256}, .client_max = .tls12 });
         defer duo.deinit();
-        try std.testing.expectEqual(.rsa, duo.client.info().?.suite.tls12().?.authentication());
+        try expect.equal(.rsa, duo.client.info().?.suite.tls12().?.authentication());
     }
     // An ML-DSA credential first (TLS 1.3's only): a TLS 1.2 client gets the next.
     {
         const duo = try connect(.{ .cert = .mldsa65, .server_also = &.{.p256}, .client_max = .tls12 });
         defer duo.deinit();
-        try std.testing.expectEqual(.ecdsa, duo.client.info().?.suite.tls12().?.authentication());
+        try expect.equal(.ecdsa, duo.client.info().?.suite.tls12().?.authentication());
     }
     // None fits: the refusal is the one a single credential gets.
-    try std.testing.expectError(error.NoSharedSuite, connect(.{ .cert = .p384, .server_also = &.{.rsa}, .client_max = .tls12, .client_suites = &ecdsa_suites, .client_groups = &.{ .x25519, .p256 } }));
+    try expect.failure(error.NoSharedSuite, connect(.{ .cert = .p384, .server_also = &.{.rsa}, .client_max = .tls12, .client_suites = &ecdsa_suites, .client_groups = &.{ .x25519, .p256 } }));
 }
 
 test "C4 a refusal in a TLS 1.0 record reaches the client as the peer's alert" {
@@ -211,8 +212,8 @@ test "C4 a refusal in a TLS 1.0 record reaches the client as the peer's alert" {
     defer duo.deinit();
     try duo.serveClient();
     try std.testing.expect(duo.client.output().len != 0);
-    try std.testing.expectError(error.PeerAlert, duo.client.receive("\x15\x03\x01\x00\x02\x02\x46"));
-    try std.testing.expectEqual(.protocol_version, duo.client.diagnostics().alert_received.?);
+    try expect.failure(error.PeerAlert, duo.client.receive("\x15\x03\x01\x00\x02\x02\x46"));
+    try expect.equal(.protocol_version, duo.client.diagnostics().alert_received.?);
 }
 
 const one12: Duo.Options = .{ .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} };
@@ -226,9 +227,9 @@ test "C4 keying material after a failed connection is WrongPhase, not a crash, i
         // One forged application record: the connection fails and erases its secrets.
         var junk: [5 + 40]u8 = @splat(0x55);
         junk[0..5].* = .{ 23, 3, 3, 0, 40 };
-        try std.testing.expectError(error.BadRecord, duo.client.receive(&junk));
-        try std.testing.expectError(error.WrongPhase, duo.client.exportKeyingMaterial(&out, "EXPORTER-test", ""));
-        try std.testing.expectEqual(@as(?@import("Connection.zig").Info, null), duo.client.info());
+        try expect.failure(error.BadRecord, duo.client.receive(&junk));
+        try expect.failure(error.WrongPhase, duo.client.exportKeyingMaterial(&out, "EXPORTER-test", ""));
+        try expect.equal(@as(?@import("Connection.zig").Info, null), duo.client.info());
     }
 }
 
@@ -238,8 +239,8 @@ test "C4 a TLS 1.2 server that asked for no certificate ends connected in its st
         options.client_auth = auth;
         const duo = try connect(options);
         defer duo.deinit();
-        try std.testing.expectEqual(.connected, duo.server.hs.state.server.state.phase());
-        try std.testing.expectEqual(.connected, duo.client.hs.state.client.state.phase());
+        try expect.equal(.connected, duo.server.hs.state.server.state.phase());
+        try expect.equal(.connected, duo.client.hs.state.client.state.phase());
     }
 }
 
@@ -286,7 +287,7 @@ test "C4 a TLS 1.2 ServerHello answers ec_point_formats only when the client sen
         try duo.serveServer();
         var ids: [16]u16 = undefined;
         const answered = serverHelloExtensions(duo.server.output(), &ids);
-        try std.testing.expectEqual(sent, std.mem.findScalar(u16, answered, 11) != null);
+        try expect.equal(sent, std.mem.findScalar(u16, answered, 11) != null);
     }
 }
 
@@ -299,15 +300,15 @@ test "C4 TLS 1.2 hellos RFC 8446 says to accept: other compression methods besid
         try duo.serveServer();
         const flight = duo.server.output();
         // A TLS 1.2 ServerHello with the null method.
-        try std.testing.expectEqual(@as(u8, 2), flight[5]);
-        try std.testing.expectEqualSlices(u8, &.{ 3, 3 }, flight[9..11]);
-        try std.testing.expectEqual(@as(u8, 0), flight[5 + 4 + 2 + 32 + 1 + 2]);
+        try expect.equal(@as(u8, 2), flight[5]);
+        try expect.equalSlices(u8, &.{ 3, 3 }, flight[9..11]);
+        try expect.equal(@as(u8, 0), flight[5 + 4 + 2 + 32 + 1 + 2]);
     }
     // Without the null method there is nothing to agree on.
     const duo = try Duo.init(std.testing.allocator, .{});
     defer duo.deinit();
     var record: [512]u8 = undefined;
-    try std.testing.expectError(error.IllegalParameter, duo.server.receive(helloRecord(&record, 0x0303, &.{1}, plain12)));
+    try expect.failure(error.IllegalParameter, duo.server.receive(helloRecord(&record, 0x0303, &.{1}, plain12)));
 }
 
 test "C4 TLS 1.2 renegotiation is refused with a warning, and the connection goes on" {
@@ -319,18 +320,18 @@ test "C4 TLS 1.2 renegotiation is refused with a warning, and the connection goe
     _ = try duo.client.receive(request);
     // The warning is the write half's to send: it goes out with the client's next output.
     _ = try duo.server.receive(duo.client.output());
-    try std.testing.expectEqual(.no_renegotiation, duo.client.diagnostics().alert_sent.?);
+    try expect.equal(.no_renegotiation, duo.client.diagnostics().alert_sent.?);
     duo.client.acknowledge(duo.client.output().len);
-    try std.testing.expectEqual(.no_renegotiation, duo.server.diagnostics().alert_received.?);
+    try expect.equal(.no_renegotiation, duo.server.diagnostics().alert_received.?);
     var out: [64]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, "still here", try duo.echo(&duo.client, &duo.server, "still here", &out));
+    try expect.equalSlices(u8, "still here", try duo.echo(&duo.client, &duo.server, "still here", &out));
     // A ClientHello after the handshake.
     const hello = try duo.client.tx.?.seal(.handshake, "\x01\x00\x00\x00", 0, &buffer);
     _ = try duo.server.receive(hello);
     _ = try duo.client.receive(duo.server.output());
-    try std.testing.expectEqual(.no_renegotiation, duo.server.diagnostics().alert_sent.?);
+    try expect.equal(.no_renegotiation, duo.server.diagnostics().alert_sent.?);
     duo.server.acknowledge(duo.server.output().len);
-    try std.testing.expectEqualSlices(u8, "and here", try duo.echo(&duo.server, &duo.client, "and here", &out));
+    try expect.equalSlices(u8, "and here", try duo.echo(&duo.server, &duo.client, "and here", &out));
 }
 
 /// Hands `bytes` to the client, answering what it asks for on the way.
@@ -356,13 +357,13 @@ test "C4 a HelloRequest while negotiating TLS 1.2 is ignored, a ClientHello is o
         for (flight[1..n]) |record| try deliver(duo, record);
         duo.server.acknowledge(duo.server.output().len);
         try duo.handshake();
-        try std.testing.expectEqual(.tls12, duo.client.info().?.version);
-        try std.testing.expectEqual(@as(?@import("wire/Alert.zig").Alert, null), duo.client.diagnostics().alert_sent);
+        try expect.equal(.tls12, duo.client.info().?.version);
+        try expect.equal(@as(?@import("wire/Alert.zig").Alert, null), duo.client.diagnostics().alert_sent);
     }
     const duo = try Duo.init(std.testing.allocator, one12);
     defer duo.deinit();
     try duo.handshakeUntilServerFlight();
-    try std.testing.expectError(error.UnexpectedMessage, duo.server.receive("\x16\x03\x03\x00\x04\x01\x00\x00\x00"));
+    try expect.failure(error.UnexpectedMessage, duo.server.receive("\x16\x03\x03\x00\x04\x01\x00\x00\x00"));
 }
 
 test "C4 TLS 1.2 warnings pass, a few times; TLS 1.3 takes every alert as fatal" {
@@ -373,17 +374,17 @@ test "C4 TLS 1.2 warnings pass, a few times; TLS 1.3 takes every alert as fatal"
         // unrecognized_name at warning level before the ServerHello, as some servers send it.
         _ = try duo.client.receive("\x15\x03\x03\x00\x02\x01\x70");
         try duo.handshake();
-        try std.testing.expectEqual(.tls12, duo.client.info().?.version);
+        try expect.equal(.tls12, duo.client.info().?.version);
         var buffer: [64]u8 = undefined;
         for (0..3) |_| _ = try duo.client.receive(try duo.server.tx.?.seal(.alert, "\x01\x70", 0, &buffer));
         // The fifth is a flood, refused as this end's (F133).
-        try std.testing.expectError(error.ControlFlood, duo.client.receive(try duo.server.tx.?.seal(.alert, "\x01\x70", 0, &buffer)));
+        try expect.failure(error.ControlFlood, duo.client.receive(try duo.server.tx.?.seal(.alert, "\x01\x70", 0, &buffer)));
     }
     const duo = try connect(.{});
     defer duo.deinit();
-    try std.testing.expectEqual(.tls13, duo.client.info().?.version);
+    try expect.equal(.tls13, duo.client.info().?.version);
     var buffer: [64]u8 = undefined;
-    try std.testing.expectError(error.PeerAlert, duo.client.receive(try duo.server.tx.?.seal(.alert, "\x01\x70", 0, &buffer)));
+    try expect.failure(error.PeerAlert, duo.client.receive(try duo.server.tx.?.seal(.alert, "\x01\x70", 0, &buffer)));
 }
 
 test "C4 TLS 1.2 alerts name the failure as TLS 1.2 does" {
@@ -393,7 +394,7 @@ test "C4 TLS 1.2 alerts name the failure as TLS 1.2 does" {
         defer duo.deinit();
         var record: [512]u8 = undefined;
         try std.testing.expect(std.meta.isError(duo.server.receive(helloRecord(&record, 0x0303, &.{0}, extensions))));
-        try std.testing.expectEqual(.handshake_failure, duo.server.diagnostics().alert_sent.?);
+        try expect.equal(.handshake_failure, duo.server.diagnostics().alert_sent.?);
     }
     // A record longer than any 2^14-byte plaintext needs: record_overflow, before decryption.
     const duo = try connect(one12);
@@ -403,13 +404,13 @@ test "C4 TLS 1.2 alerts name the failure as TLS 1.2 does" {
     @memset(big, 0x41);
     big[0..5].* = .{ 23, 3, 3, 0, 0 };
     std.mem.writeInt(u16, big[3..5], 16384 + 100, .big);
-    try std.testing.expectError(error.RecordOverflow, duo.client.receive(big));
-    try std.testing.expectEqual(.record_overflow, duo.client.diagnostics().alert_sent.?);
+    try expect.failure(error.RecordOverflow, duo.client.receive(big));
+    try expect.equal(.record_overflow, duo.client.diagnostics().alert_sent.?);
 }
 
 test "C4 a TLS 1.2 client offers at least one TLS 1.2 suite" {
     const Hello = @import("handshake/Hello.zig");
-    try std.testing.expectError(error.InvalidOptions, Hello.validate(.{ .max_version = .tls12, .suites = Suite.tls13_only }));
+    try expect.failure(error.InvalidOptions, Hello.validate(.{ .max_version = .tls12, .suites = Suite.tls13_only }));
 }
 
 test "C4 an output popped from the queue leaves no key bytes behind" {
@@ -426,7 +427,7 @@ test "C4 an output popped from the queue leaves no key bytes behind" {
     var out: Flight.Emit = undefined;
     try std.testing.expect(flight.pop(&out));
     defer Flight.eraseEmit(&out);
-    try std.testing.expectEqualSlices(u8, &key, out.keys12.keys.key.expose());
+    try expect.equalSlices(u8, &key, out.keys12.keys.key.expose());
     for (&flight.queue) |*slot| {
         const bytes = std.mem.asBytes(slot);
         try std.testing.expect(std.mem.find(u8, bytes, key[0..8]) == null);
@@ -447,7 +448,7 @@ test "F128 catalogue_tls12_hello_no_session_id_unresumed (a TLS 1.2-only hello r
         // The record header, the message header, legacy_version and the random.
         const at = 5 + 4 + 2 + 32;
         try std.testing.expect(hello.len > at);
-        try std.testing.expectEqual(@as(u8, if (options.client_max == .tls12) 0 else 32), hello[at]);
+        try expect.equal(@as(u8, if (options.client_max == .tls12) 0 else 32), hello[at]);
     }
 }
 
@@ -462,8 +463,8 @@ test "F130 catalogue_client_hello_ends_its_record (a ClientHello sharing its rec
         const hello = helloRecord(&buffer, 0x0303, &.{0}, plain12);
         buffer[hello.len] = 16;
         std.mem.writeInt(u16, buffer[3..5], @intCast(hello.len - 5 + 1), .big);
-        try std.testing.expectError(error.RecordAlignment, duo.server.receive(buffer[0 .. hello.len + 1]));
-        try std.testing.expectEqual(@as(?@import("wire/Alert.zig").Alert, .unexpected_message), duo.server.diagnostics().alert_sent);
+        try expect.failure(error.RecordAlignment, duo.server.receive(buffer[0 .. hello.len + 1]));
+        try expect.equal(@as(?@import("wire/Alert.zig").Alert, .unexpected_message), duo.server.diagnostics().alert_sent);
     }
     // A TLS 1.3 hello and the first byte of a Finished.
     {
@@ -474,7 +475,7 @@ test "F130 catalogue_client_hello_ends_its_record (a ClientHello sharing its rec
         @memcpy(buffer[0..hello.len], hello);
         buffer[hello.len] = 20;
         std.mem.writeInt(u16, buffer[3..5], @intCast(hello.len - 5 + 1), .big);
-        try std.testing.expectError(error.RecordAlignment, duo.server.receive(buffer[0 .. hello.len + 1]));
-        try std.testing.expectEqual(@as(?@import("wire/Alert.zig").Alert, .unexpected_message), duo.server.diagnostics().alert_sent);
+        try expect.failure(error.RecordAlignment, duo.server.receive(buffer[0 .. hello.len + 1]));
+        try expect.equal(@as(?@import("wire/Alert.zig").Alert, .unexpected_message), duo.server.diagnostics().alert_sent);
     }
 }

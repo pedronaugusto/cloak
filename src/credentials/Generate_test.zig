@@ -3,6 +3,7 @@
 //! verifies PSS and decrypts OAEP. An ML-DSA key is written in RFC 9881's seed form whenever
 //! its seed is known, and as its expanded key only when it is not.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const PrivateKey = @import("../PrivateKey.zig");
 const certificate = @import("../certificate.zig");
 const signature = @import("../verify/signature.zig");
@@ -27,7 +28,7 @@ fn expectSigns(key: PrivateKey, public: certificate.PublicKey, algorithm: certif
     var random: [PrivateKey.max_noise]u8 = undefined;
     const signed = try key.sign(algorithm, message, noise(key, &random), &buffer);
     try signature.verify(public, algorithm, message, signed);
-    try std.testing.expectError(error.InvalidSignature, signature.verify(public, algorithm, "another message", signed));
+    try expect.failure(error.InvalidSignature, signature.verify(public, algorithm, "another message", signed));
 }
 
 /// The key's PKCS#8, parsed back: the same public half, and a key that signs under it.
@@ -38,7 +39,7 @@ fn expectRoundTrip(key: PrivateKey, algorithm: certificate.Algorithm.Signature) 
     defer again.deinit();
     var a: [PrivateKey.max_public_key_info]u8 = undefined;
     var b: [PrivateKey.max_public_key_info]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, key.publicKeyInfo(&a), again.publicKeyInfo(&b));
+    try expect.equalSlices(u8, key.publicKeyInfo(&a), again.publicKeyInfo(&b));
     try expectSigns(again, try certificate.parsePublicKey(key.publicKeyInfo(&a)), algorithm);
     // And through PEM, as a key file holds it.
     var text: std.Io.Writer.Allocating = .init(gpa);
@@ -46,7 +47,7 @@ fn expectRoundTrip(key: PrivateKey, algorithm: certificate.Algorithm.Signature) 
     try Pem.write(&text.writer, "PRIVATE KEY", der.expose());
     var from_pem = try PrivateKey.parse(gpa, text.written(), .{});
     defer from_pem.deinit();
-    try std.testing.expectEqualSlices(u8, key.publicKeyInfo(&a), from_pem.publicKeyInfo(&b));
+    try expect.equalSlices(u8, key.publicKeyInfo(&a), from_pem.publicKeyInfo(&b));
     std.crypto.secureZero(u8, text.writer.buffer);
 }
 
@@ -90,14 +91,14 @@ test "two keys generated for agreement agree, each way, on every curve, and an X
         var ba: [PrivateKey.max_shared]u8 = undefined;
         const one = try a.agree(try peerValue(b.publicKeyInfo(&y)), &ab);
         const other = try b.agree(try peerValue(a.publicKeyInfo(&x)), &ba);
-        try std.testing.expectEqualSlices(u8, one, other);
+        try expect.equalSlices(u8, one, other);
         try std.testing.expect(!std.mem.eql(u8, a.publicKeyInfo(&x), b.publicKeyInfo(&y)));
         if (kind == .x25519) {
             var der = try a.pkcs8(gpa);
             defer der.deinit(gpa);
             var again = try PrivateKey.parse(gpa, der.expose(), .{});
             defer again.deinit();
-            try std.testing.expectEqualSlices(u8, a.publicKeyInfo(&x), again.publicKeyInfo(&y));
+            try expect.equalSlices(u8, a.publicKeyInfo(&x), again.publicKeyInfo(&y));
         }
     }
 }
@@ -117,8 +118,8 @@ test "a generated RSA key signs PKCS#1 v1.5 and PSS, decrypts OAEP, and its PKCS
     defer key.deinit();
     var info: [PrivateKey.max_public_key_info]u8 = undefined;
     const public = try certificate.parsePublicKey(key.publicKeyInfo(&info));
-    try std.testing.expectEqual(@as(usize, 256), public.rsa.modulus.len);
-    try std.testing.expectEqualSlices(u8, &.{ 0x01, 0x00, 0x01 }, public.rsa.exponent);
+    try expect.equal(@as(usize, 256), public.rsa.modulus.len);
+    try expect.equalSlices(u8, &.{ 0x01, 0x00, 0x01 }, public.rsa.exponent);
     try expectSigns(key, public, .{ .rsa = .sha256 });
     try expectSigns(key, public, .{ .pss = .{ .hash = .sha256, .mgf_hash = .sha256, .salt_length = 32 } });
     const scheme: certificate.Algorithm.Encryption = .{ .oaep = .{ .hash = .sha256, .mgf_hash = .sha256 } };
@@ -155,8 +156,8 @@ test "a generated ML-DSA key's PKCS#8 is RFC 9881's seed form" {
         var der = try key.pkcs8(gpa);
         defer der.deinit(gpa);
         const held = try choice(der.expose());
-        try std.testing.expectEqual(@as(usize, 34), held.len);
-        try std.testing.expectEqualSlices(u8, &.{ 0x80, 32 }, held[0..2]);
+        try expect.equal(@as(usize, 34), held.len);
+        try expect.equalSlices(u8, &.{ 0x80, 32 }, held[0..2]);
     }
 }
 
@@ -169,7 +170,7 @@ test "an ML-DSA key read is written back in the seed form when its form carries 
         defer key.deinit();
         var der = try key.pkcs8(gpa);
         defer der.deinit(gpa);
-        try std.testing.expectEqualSlices(u8, read.der, der.expose());
+        try expect.equalSlices(u8, read.der, der.expose());
     }
     // Both: the seed alone, the same key.
     const both = testdata.file("credentials/testdata/mldsa65.both.pem");
@@ -182,8 +183,8 @@ test "an ML-DSA key read is written back in the seed form when its form carries 
     var der = try key.pkcs8(gpa);
     defer der.deinit(gpa);
     const held = try choice(der.expose());
-    try std.testing.expectEqualSlices(u8, &.{ 0x80, 32 }, held[0..2]);
-    try std.testing.expectEqualSlices(u8, seed, held[2..]);
+    try expect.equalSlices(u8, &.{ 0x80, 32 }, held[0..2]);
+    try expect.equalSlices(u8, seed, held[2..]);
     try expectRoundTrip(key, .{ .mldsa = .mldsa65 });
 }
 
@@ -196,7 +197,7 @@ test "an ML-DSA key in both forms whose seed and expanded key disagree is refuse
         const held = try choice(read.der);
         const at = @intFromPtr(held.ptr) - @intFromPtr(read.der.ptr) + if (in_seed) 6 else held.len - 1;
         read.der[at] ^= 1;
-        try std.testing.expectError(error.InvalidKey, PrivateKey.parse(gpa, read.der, .{}));
+        try expect.failure(error.InvalidKey, PrivateKey.parse(gpa, read.der, .{}));
     }
 }
 
@@ -214,14 +215,14 @@ test "an ML-DSA key from its seed (RFC 9964's AKP priv) is the key its PKCS#8 ho
     defer key.deinit();
     var der = try key.pkcs8(gpa);
     defer der.deinit(gpa);
-    try std.testing.expectEqualSlices(u8, read.der, der.expose());
+    try expect.equalSlices(u8, read.der, der.expose());
     try expectRoundTrip(key, .{ .mldsa = .mldsa44 });
     // Another level's key from the same seed, a public key that is not the seed's, a short seed.
-    try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .mldsa = .{ .level = .mldsa65, .seed = seed, .public = public } }));
+    try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .mldsa = .{ .level = .mldsa65, .seed = seed, .public = public } }));
     var other: [1312]u8 = public[0..1312].*;
     other[0] ^= 1;
-    try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .mldsa = .{ .level = .mldsa44, .seed = seed, .public = &other } }));
-    try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .mldsa = .{ .level = .mldsa44, .seed = seed[1..] } }));
+    try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .mldsa = .{ .level = .mldsa44, .seed = seed, .public = &other } }));
+    try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .mldsa = .{ .level = .mldsa44, .seed = seed[1..] } }));
 }
 
 test "a generation whose entropy draw is cancelled ends as Canceled, for every kind" {
@@ -230,6 +231,6 @@ test "a generation whose entropy draw is cancelled ends as Canceled, for every k
     for (kinds) |kind| {
         const fault = try shakedown.FaultIo.init(gpa, io, .{ .plan = &.{.{ .at = .{ .nth = .{ .call = .randomSecure, .n = 1 } }, .fault = .cancel }} });
         defer fault.deinit();
-        try std.testing.expectError(error.Canceled, PrivateKey.generate(gpa, fault.io(), kind));
+        try expect.failure(error.Canceled, PrivateKey.generate(gpa, fault.io(), kind));
     }
 }

@@ -3,6 +3,7 @@
 //! in the leaf's entry and TLS 1.2 as a CertificateStatus, asked for whenever the client checks
 //! revocation; a TLS 1.2 client takes a server that answered the extension and sent no status.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../testing/Duo.zig");
 const MachinePair = @import("../testing/MachinePair.zig");
 
@@ -32,7 +33,7 @@ test "C3 OCSP stapling: the server's staple reaches the client's verifier, both 
         const duo = try Duo.init(gpa, versions(tls12, .{ .accept_any = true, .server_ocsp = staple }));
         defer duo.deinit();
         try duo.handshake();
-        try std.testing.expectEqual(digest(staple), duo.peer_ocsp[0].?);
+        try expect.equal(digest(staple), duo.peer_ocsp[0].?);
     }
 }
 
@@ -42,13 +43,13 @@ test "C3 OCSP stapling: a client checking no revocation asks for none, and a ser
             const duo = try Duo.init(gpa, versions(tls12, .{ .accept_any = true, .server_ocsp = staple, .client_revocation_off = true }));
             defer duo.deinit();
             try duo.handshake();
-            try std.testing.expectEqual(null, duo.peer_ocsp[0]);
+            try expect.equal(null, duo.peer_ocsp[0]);
         }
         {
             const duo = try Duo.init(gpa, versions(tls12, .{ .accept_any = true }));
             defer duo.deinit();
             try duo.handshake();
-            try std.testing.expectEqual(null, duo.peer_ocsp[0]);
+            try expect.equal(null, duo.peer_ocsp[0]);
         }
     }
 }
@@ -80,5 +81,5 @@ test "C3 OCSP stapling: a TLS 1.2 client takes a ServerKeyExchange where the Cer
 }
 
 test "C3 OCSP stapling: a server's staple must read as an OCSPResponse" {
-    try std.testing.expectError(error.InvalidOptions, MachinePair.init(gpa, .{ .transport = .stream, .server_ocsp = "\x01\x02\x03\x04" }));
+    try expect.failure(error.InvalidOptions, MachinePair.init(gpa, .{ .transport = .stream, .server_ocsp = "\x01\x02\x03\x04" }));
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const rsa = @import("rsa.zig");
 const testdata = @import("testdata");
 const Modulus = std.crypto.ff.Modulus(4096);
@@ -79,7 +80,7 @@ test "RSA private operation equals the standard library's m^d mod n" {
             const expected = try n.powWithEncodedExponent(try Modulus.Fe.fromBytes(n, m[0..k.n.len], .big), k.d, .big);
             var theirs: [rsa.max_bytes]u8 = undefined;
             try expected.toBytes(theirs[0..k.n.len], .big);
-            try std.testing.expectEqualSlices(u8, theirs[0..k.n.len], ours[0..k.n.len]);
+            try expect.equalSlices(u8, theirs[0..k.n.len], ours[0..k.n.len]);
         }
     }
 }
@@ -95,13 +96,13 @@ test "RSA blinding never changes the result" {
     for (1..8) |i| {
         var again: [256]u8 = undefined;
         try key.private(&m, &@as([32]u8, @splat(@intCast(i))), &again);
-        try std.testing.expectEqualSlices(u8, &first, &again);
+        try expect.equalSlices(u8, &first, &again);
     }
     // The largest message, n - 1, signs to (n - 1)^d = n - 1 for odd d.
     @memcpy(&m, k.n);
     m[255] -= 1;
     try key.private(&m, &@as([32]u8, @splat(9)), &first);
-    try std.testing.expectEqualSlices(u8, &m, &first);
+    try expect.equalSlices(u8, &m, &first);
 }
 
 test "RSA private operation rejects a message at or above n and a wrong length" {
@@ -109,9 +110,9 @@ test "RSA private operation rejects a message at or above n and a wrong length" 
     const k = try load(keys[0], &key);
     var out: [256]u8 = undefined;
     const seed: [32]u8 = @splat(1);
-    try std.testing.expectError(error.SigningFailed, key.private(k.n, &seed, &out));
-    try std.testing.expectError(error.SigningFailed, key.private(&@as([256]u8, @splat(0xff)), &seed, &out));
-    try std.testing.expectError(error.SigningFailed, key.private(k.n[1..], &seed, out[1..]));
+    try expect.failure(error.SigningFailed, key.private(k.n, &seed, &out));
+    try expect.failure(error.SigningFailed, key.private(&@as([256]u8, @splat(0xff)), &seed, &out));
+    try expect.failure(error.SigningFailed, key.private(k.n[1..], &seed, out[1..]));
 }
 
 test "F02 catalogue_private_operation_blinding_and_fault (the RSA fault check withholds a result whose CRT half or encoding was corrupted)" {
@@ -123,9 +124,9 @@ test "F02 catalogue_private_operation_blinding_and_fault (the RSA fault check wi
         const seed: [32]u8 = @splat(3);
         var out: [rsa.max_bytes]u8 = @splat(0xaa);
         inline for (.{ rsa.PrivateKey.Fault.p_half, .q_half, .encoded }) |fault| {
-            try std.testing.expectError(error.SigningFailed, rsa.privateWithFault(&key, m[0..k.n.len], &seed, out[0..k.n.len], fault));
+            try expect.failure(error.SigningFailed, rsa.privateWithFault(&key, m[0..k.n.len], &seed, out[0..k.n.len], fault));
             // Nothing of the faulty result reached the output.
-            for (out[0..k.n.len]) |b| try std.testing.expectEqual(@as(u8, 0xaa), b);
+            for (out[0..k.n.len]) |b| try expect.equal(@as(u8, 0xaa), b);
         }
         try rsa.privateWithFault(&key, m[0..k.n.len], &seed, out[0..k.n.len], .none);
     }
@@ -138,11 +139,11 @@ test "F08 catalogue_signature_workspace_and_rsa_size (RSA private key shapes out
     var even: [256]u8 = undefined;
     @memcpy(&even, k.n);
     even[255] &= 0xfe;
-    try std.testing.expectError(error.InvalidKey, key.init(&even, k.e, k.p, k.q, k.dp, k.dq, k.qinv));
-    try std.testing.expectError(error.InvalidKey, key.init(k.n, "\x01\x00\x00", k.p, k.q, k.dp, k.dq, k.qinv));
-    try std.testing.expectError(error.InvalidKey, key.init(k.n, &@as([9]u8, @splat(1)), k.p, k.q, k.dp, k.dq, k.qinv));
+    try expect.failure(error.InvalidKey, key.init(&even, k.e, k.p, k.q, k.dp, k.dq, k.qinv));
+    try expect.failure(error.InvalidKey, key.init(k.n, "\x01\x00\x00", k.p, k.q, k.dp, k.dq, k.qinv));
+    try expect.failure(error.InvalidKey, key.init(k.n, &@as([9]u8, @splat(1)), k.p, k.q, k.dp, k.dq, k.qinv));
     // A factor wider than half of the largest modulus.
-    try std.testing.expectError(error.InvalidKey, key.init(k.n, k.e, &@as([257]u8, @splat(0xff)), k.q, k.dp, k.dq, k.qinv));
+    try expect.failure(error.InvalidKey, key.init(k.n, k.e, &@as([257]u8, @splat(0xff)), k.q, k.dp, k.dq, k.qinv));
 }
 
 test "F02 catalogue_private_operation_blinding_and_fault (RSA blinding is real: r is fresh per seed and key, and the exponentiated value is m * r^e)" {
@@ -176,7 +177,7 @@ test "F02 catalogue_private_operation_blinding_and_fault (RSA blinding is real: 
         const want = n.mul(try N.Fe.fromBytes(n, &m, .big), re);
         var want_bytes: [256]u8 = undefined;
         try want.toBytes(&want_bytes, .big);
-        try std.testing.expectEqualSlices(u8, &want_bytes, &mb_bytes);
+        try expect.equalSlices(u8, &want_bytes, &mb_bytes);
     }
     // The same seed and message under another key: another r.
     var m_b: [257]u8 = @splat(0);

@@ -1,11 +1,12 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const C = @import("../certificate.zig");
 const D = @import("../wire/Der.zig");
 const R = @import("revocation.zig");
 const testdata = @import("testdata");
 test "revocation work requires a bounded selected path" {
-    try std.testing.expectError(error.VerificationLimit, R.check(&.{}, 0, .{}, .{}));
-    try std.testing.expectEqual(.unchecked, (try R.check(&.{}, 0, .{ .mode = .off }, .{})).status);
+    try expect.failure(error.VerificationLimit, R.check(&.{}, 0, .{}, .{}));
+    try expect.equal(.unchecked, (try R.check(&.{}, 0, .{ .mode = .off }, .{})).status);
 }
 
 test "offline CRL and OCSP authority signature serial freshness and required coverage" {
@@ -15,12 +16,12 @@ test "offline CRL and OCSP authority signature serial freshness and required cov
     const bad_crl = testdata.file("verify/fixtures/vectors/revoked.crl");
     const good_ocsp = testdata.file("verify/fixtures/vectors/good.ocsp");
     const bad_ocsp = testdata.file("verify/fixtures/vectors/revoked.ocsp");
-    try std.testing.expectEqual(.good, (try R.check(&path, now, .{ .mode = .required }, .{ .crls = &.{good_crl} })).status);
-    try std.testing.expectEqual(.good, (try R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{good_ocsp} })).status);
-    try std.testing.expectError(error.Revoked, R.check(&path, now, .{}, .{ .crls = &.{bad_crl} }));
-    try std.testing.expectError(error.Revoked, R.check(&path, now, .{}, .{ .ocsp = &.{bad_ocsp} }));
-    try std.testing.expectError(error.MissingRevocation, R.check(&path, now, .{ .mode = .required }, .{}));
-    try std.testing.expectError(error.StaleRevocation, R.check(&path, now + 86400 * 2, .{}, .{ .ocsp = &.{good_ocsp} }));
+    try expect.equal(.good, (try R.check(&path, now, .{ .mode = .required }, .{ .crls = &.{good_crl} })).status);
+    try expect.equal(.good, (try R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{good_ocsp} })).status);
+    try expect.failure(error.Revoked, R.check(&path, now, .{}, .{ .crls = &.{bad_crl} }));
+    try expect.failure(error.Revoked, R.check(&path, now, .{}, .{ .ocsp = &.{bad_ocsp} }));
+    try expect.failure(error.MissingRevocation, R.check(&path, now, .{ .mode = .required }, .{}));
+    try expect.failure(error.StaleRevocation, R.check(&path, now + 86400 * 2, .{}, .{ .ocsp = &.{good_ocsp} }));
     var corrupted: [good_ocsp.len]u8 = good_ocsp.*;
     var response = (try D.single(good_ocsp, 0x30)).reader();
     _ = try response.expect(10);
@@ -32,7 +33,7 @@ test "offline CRL and OCSP authority signature serial freshness and required cov
     const sig = try D.octetBits((try basic.expect(3)).value);
     const offset = std.mem.find(u8, good_ocsp, sig).?;
     corrupted[offset + sig.len - 1] ^= 1;
-    try std.testing.expectError(error.InvalidRevocation, R.check(&path, now, .{}, .{ .ocsp = &.{ &corrupted, good_ocsp } }));
+    try expect.failure(error.InvalidRevocation, R.check(&path, now, .{}, .{ .ocsp = &.{ &corrupted, good_ocsp } }));
 }
 
 test "offline delegated responders require their own valid evidence and CRLs cover rollover paths" {
@@ -43,23 +44,23 @@ test "offline delegated responders require their own valid evidence and CRLs cov
     const path = [_]C.Certificate{ leaf, ca };
     const crl = testdata.file("verify/fixtures/offline/good.crl");
     const ocsp = testdata.file("verify/fixtures/offline/delegated.ocsp");
-    try std.testing.expectError(error.MissingRevocation, R.check(&path, now, .{}, .{ .ocsp = &.{ocsp} }));
-    try std.testing.expectEqual(.good, (try R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{ocsp}, .crls = &.{crl} })).status);
-    try std.testing.expectError(error.Revoked, R.check(&path, now, .{}, .{ .ocsp = &.{ocsp}, .crls = &.{testdata.file("verify/fixtures/offline/responder-revoked.crl")} }));
-    try std.testing.expectError(error.UnsupportedRevocation, R.check(&path, now, .{}, .{ .crls = &.{testdata.file("verify/fixtures/offline/invalid-remove.crl")} }));
+    try expect.failure(error.MissingRevocation, R.check(&path, now, .{}, .{ .ocsp = &.{ocsp} }));
+    try expect.equal(.good, (try R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{ocsp}, .crls = &.{crl} })).status);
+    try expect.failure(error.Revoked, R.check(&path, now, .{}, .{ .ocsp = &.{ocsp}, .crls = &.{testdata.file("verify/fixtures/offline/responder-revoked.crl")} }));
+    try expect.failure(error.UnsupportedRevocation, R.check(&path, now, .{}, .{ .crls = &.{testdata.file("verify/fixtures/offline/invalid-remove.crl")} }));
     const rolled_path = [_]C.Certificate{ leaf, rollover, ca };
-    try std.testing.expectEqual(.good, (try R.check(&rolled_path, now, .{ .mode = .required, .coverage = .whole_path }, .{ .crls = &.{crl} })).status);
+    try expect.equal(.good, (try R.check(&rolled_path, now, .{ .mode = .required, .coverage = .whole_path }, .{ .crls = &.{crl} })).status);
     const deadline = (try R.check(&path, now, .{}, .{ .crls = &.{crl} })).expires.?;
-    try std.testing.expectEqual(.good, (try R.check(&path, deadline, .{}, .{ .crls = &.{crl} })).status);
-    try std.testing.expectError(error.StaleRevocation, R.check(&path, deadline + 1, .{}, .{ .crls = &.{crl} }));
+    try expect.equal(.good, (try R.check(&path, deadline, .{}, .{ .crls = &.{crl} })).status);
+    try expect.failure(error.StaleRevocation, R.check(&path, deadline + 1, .{}, .{ .crls = &.{crl} }));
 }
 
 test "F22 catalogue_revocation_matching_entry_and_responder (signed responses select the target, regardless of entry order)" {
     const now = try std.fmt.parseInt(i64, testdata.file("verify/fixtures/catalogue/time.txt"), 10);
     const path = [_]C.Certificate{ try C.parse(testdata.file("verify/fixtures/catalogue/target.der"), .{}), try C.parse(testdata.file("verify/fixtures/catalogue/ca.der"), .{}) };
-    try std.testing.expectEqual(.good, (try R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{testdata.file("verify/fixtures/catalogue/good-neighbor.ocsp")} })).status);
+    try expect.equal(.good, (try R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{testdata.file("verify/fixtures/catalogue/good-neighbor.ocsp")} })).status);
     for ([_][]const u8{ testdata.file("verify/fixtures/catalogue/good-first.ocsp"), testdata.file("verify/fixtures/catalogue/target-first.ocsp") }) |response| {
-        try std.testing.expectError(error.Revoked, R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{response} }));
+        try expect.failure(error.Revoked, R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{response} }));
     }
-    try std.testing.expectError(error.InvalidRevocation, R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{testdata.file("verify/fixtures/catalogue/unrelated.ocsp")} }));
+    try expect.failure(error.InvalidRevocation, R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{testdata.file("verify/fixtures/catalogue/unrelated.ocsp")} }));
 }

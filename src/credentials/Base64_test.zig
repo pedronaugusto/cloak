@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Secret = @import("aegis").Secret;
 const Base64 = @import("Base64.zig");
 const shakedown = @import("shakedown");
@@ -20,16 +21,16 @@ fn compare(source: []const u8) !void {
     var standard: [12]u8 = @splat(0);
     var owned: [12]u8 = @splat(0xa5);
     const a_size = std.base64.standard.Decoder.calcSizeForSlice(source) catch {
-        try std.testing.expectError(error.InvalidBase64, Base64.size(source));
+        try expect.failure(error.InvalidBase64, Base64.size(source));
         return;
     };
     const b_size = try Base64.size(source);
-    try std.testing.expectEqual(a_size, b_size);
+    try expect.equal(a_size, b_size);
     if (std.base64.standard.Decoder.decode(standard[0..a_size], source)) |_| {
         try Base64.decode(owned[0..b_size], source);
         try std.testing.expect(std.mem.eql(u8, standard[0..a_size], owned[0..b_size]));
     } else |_| {
-        try std.testing.expectError(error.InvalidBase64, Base64.decode(owned[0..b_size], source));
+        try expect.failure(error.InvalidBase64, Base64.decode(owned[0..b_size], source));
         try std.testing.expect(std.mem.allEqual(u8, owned[0..b_size], 0));
     }
 }
@@ -42,13 +43,13 @@ test "F06 catalogue_key_import_failure_and_kdf_budget (Base64: byte round trip a
     var output: [256]u8 = undefined;
     for (0..input.len + 1) |len| {
         const text = std.base64.standard.Encoder.encode(&encoded, input[0..len]);
-        try std.testing.expectEqual(len, try Base64.size(text));
+        try expect.equal(len, try Base64.size(text));
         try Base64.decode(output[0..len], text);
         try std.testing.expect(std.mem.eql(u8, input[0..len], output[0..len]));
     }
     // A refused decode leaves its output to the caller's owner, which erases it.
     var owner: Secret([256]u8) = .init(@splat(0xa5));
-    try std.testing.expectError(error.InvalidBase64, Base64.decode(owner.exposeMut(), "AA=="));
+    try expect.failure(error.InvalidBase64, Base64.decode(owner.exposeMut(), "AA=="));
     owner.deinit();
     try std.testing.expect(std.mem.allEqual(u8, std.mem.asBytes(&owner), 0));
 }

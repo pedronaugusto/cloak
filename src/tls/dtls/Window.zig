@@ -2,6 +2,7 @@
 //! highest authenticated record sequence and which of the 255 before it arrived. A record is
 //! checked before it is opened and marked only after it authenticates, so a forgery moves nothing.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 
 const Window = @This();
@@ -81,11 +82,11 @@ test "C8 the replay window admits new records once and nothing it has slid past"
 
 test "C8 a truncated record number is read as the nearest one past the highest" {
     var window: Window = .{};
-    try std.testing.expectEqual(@as(u64, 3), window.reconstruct(3, 16));
+    try expect.equal(@as(u64, 3), window.reconstruct(3, 16));
     window.mark(0xfffe);
-    try std.testing.expectEqual(@as(u64, 0x1_0002), window.reconstruct(2, 16));
-    try std.testing.expectEqual(@as(u64, 0xfff0), window.reconstruct(0xfff0, 16));
+    try expect.equal(@as(u64, 0x1_0002), window.reconstruct(2, 16));
+    try expect.equal(@as(u64, 0xfff0), window.reconstruct(0xfff0, 16));
     window.mark(0x1_0005);
-    try std.testing.expectEqual(@as(u64, 0xffff), window.reconstruct(0xff, 8));
-    try std.testing.expectEqual(@as(u64, 0x1_0001), window.reconstruct(0x01, 8));
+    try expect.equal(@as(u64, 0xffff), window.reconstruct(0xff, 8));
+    try expect.equal(@as(u64, 0x1_0001), window.reconstruct(0x01, 8));
 }

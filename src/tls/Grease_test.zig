@@ -2,6 +2,7 @@
 //! cloak's server in each shape a hello takes, a second hello after a retry request and an ECH
 //! pair included; the codec's half is in handshake/Hello_test.zig.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const types = @import("../certificates.zig").types;
 const Duo = @import("../testing/Duo.zig");
 const Ech = @import("handshake/Ech.zig");
@@ -23,14 +24,14 @@ test "C2 GREASE: a client offering reserved values completes in TLS 1.3, TLS 1.2
     for ([_]@import("crypto/Suite.zig").Version{ .tls13, .tls12 }) |version| {
         const duo = try connect(.{ .client_grease = true, .server_max = version });
         defer duo.deinit();
-        try std.testing.expectEqual(version, duo.client.info().?.version);
+        try expect.equal(version, duo.client.info().?.version);
     }
     // A retry request: the second hello keeps the values, drops the reserved share, and the
     // server's check that it matches the first holds.
     {
         const duo = try connect(.{ .client_grease = true, .server_groups = &.{.p384} });
         defer duo.deinit();
-        try std.testing.expectEqual(.p384, duo.client.info().?.group);
+        try expect.equal(.p384, duo.client.info().?.group);
     }
     // ECH GREASE and real ECH: the inner and outer hellos carry the same values, so the server
     // rebuilds the inner hello the client hashed.

@@ -3,6 +3,7 @@
 //! erases the storage it leaves, and `free` erases it before returning it. Nothing is allocated
 //! until the first `ensure`. Its allocator is its holder's, passed in, as aegis's owners take it.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const Buffer = @This();
 
@@ -36,13 +37,13 @@ test "a buffer keeps its bytes as it grows, and is empty again once freed" {
     const gpa = std.testing.allocator;
     var buffer: Buffer = .{};
     defer buffer.free(gpa);
-    try std.testing.expectEqual(@as(usize, 0), buffer.view().len);
+    try expect.equal(@as(usize, 0), buffer.view().len);
     @memcpy((try buffer.ensure(gpa, 4))[0..4], "abcd");
-    try std.testing.expectEqual(@as(usize, 4), buffer.view().len);
+    try expect.equal(@as(usize, 4), buffer.view().len);
     const grown = try buffer.ensure(gpa, 100);
     try std.testing.expect(grown.len >= 100);
-    try std.testing.expectEqualSlices(u8, "abcd", grown[0..4]);
-    try std.testing.expectEqual(grown.len, (try buffer.ensure(gpa, 8)).len);
+    try expect.equalSlices(u8, "abcd", grown[0..4]);
+    try expect.equal(grown.len, (try buffer.ensure(gpa, 8)).len);
     buffer.free(gpa);
-    try std.testing.expectEqual(@as(usize, 0), buffer.bytes().len);
+    try expect.equal(@as(usize, 0), buffer.bytes().len);
 }

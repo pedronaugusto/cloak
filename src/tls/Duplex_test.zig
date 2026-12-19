@@ -2,6 +2,7 @@
 //! order while key updates (asked for, answered and forced by low record limits) and a close in
 //! one direction happen mid-stream. The hardened tier runs it under ThreadSanitizer.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const tasks = @import("shakedown").tasks;
 const certificates = @import("../certificates.zig");
@@ -223,8 +224,8 @@ test "C5 sessions over std.Io resume: the client keeps the server's tickets as i
         client.session.deinit();
         up.close();
         try serving.await(io);
-        try std.testing.expectEqualSlices(u8, "hello", buffer[0..n]);
-        try std.testing.expectEqual(round == 1, resumed);
-        try std.testing.expectEqual(round == 1, server.resumed);
+        try expect.equalSlices(u8, "hello", buffer[0..n]);
+        try expect.equal(round == 1, resumed);
+        try expect.equal(round == 1, server.resumed);
     }
 }

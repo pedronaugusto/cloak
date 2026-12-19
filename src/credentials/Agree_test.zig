@@ -3,6 +3,7 @@
 //! x25519 files (C2SP testvectors_v1, the commit `verify/fixtures/wycheproof/provenance.txt`
 //! names), held keys made by `fromComponents`, and X25519 keys read from PKCS#8 (RFC 8410).
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const PrivateKey = @import("../PrivateKey.zig");
 const certificate = @import("../certificate.zig");
 const testdata = @import("testdata");
@@ -70,10 +71,10 @@ fn campaign(comptime name: []const u8, comptime kind: Kind) !void {
                 std.debug.print("{s} tcId {d}: {t}\n", .{ name, t.tcId, err });
                 return err;
             };
-            try std.testing.expectEqualSlices(u8, try hex(arena, t.shared), shared);
+            try expect.equalSlices(u8, try hex(arena, t.shared), shared);
         }
     };
-    try std.testing.expectEqual(@as(usize, file.numberOfTests), ran);
+    try expect.equal(@as(usize, file.numberOfTests), ran);
 }
 
 test "Wycheproof ECDH P-256, P-384, P-521 and X25519: a held key agrees on the file's secret, refuses bad peers" {
@@ -99,32 +100,32 @@ test "an X25519 key from PKCS#8 (RFC 8410) agrees, signs nothing, and has its RF
     defer bob.deinit();
     var info: [PrivateKey.max_public_key_info]u8 = undefined;
     const spki = alice.publicKeyInfo(&info);
-    try std.testing.expectEqualSlices(u8, "\x30\x2a\x30\x05\x06\x03\x2b\x65\x6e\x03\x21\x00" ++ alice_public, spki);
+    try expect.equalSlices(u8, "\x30\x2a\x30\x05\x06\x03\x2b\x65\x6e\x03\x21\x00" ++ alice_public, spki);
     const public = try certificate.parsePublicKey(spki);
     try std.testing.expect(alice.matchesKey(public));
     try std.testing.expect(!bob.matchesKey(public));
     var a: [PrivateKey.max_shared]u8 = undefined;
     var b: [PrivateKey.max_shared]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, try alice.agree(&bob_public, &a), try bob.agree(&alice_public, &b));
+    try expect.equalSlices(u8, try alice.agree(&bob_public, &a), try bob.agree(&alice_public, &b));
     var out: [PrivateKey.max_signature]u8 = undefined;
-    try std.testing.expectError(error.UnsupportedAlgorithm, alice.sign(.ed25519, "m", "", &out));
-    try std.testing.expectError(error.InvalidPublicKey, alice.agree(bob_public[0..31], &a));
-    try std.testing.expectError(error.IdentityElement, alice.agree(&@as([32]u8, @splat(0)), &a));
+    try expect.failure(error.UnsupportedAlgorithm, alice.sign(.ed25519, "m", "", &out));
+    try expect.failure(error.InvalidPublicKey, alice.agree(bob_public[0..31], &a));
+    try expect.failure(error.IdentityElement, alice.agree(&@as([32]u8, @splat(0)), &a));
     // A public key given that is not the private key's is refused.
-    try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .x25519 = .{ .d = &bob_d, .public = &alice_public } }));
+    try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .x25519 = .{ .d = &bob_d, .public = &alice_public } }));
 }
 
 test "an RSA or Ed25519 key agrees on nothing; an EC key refuses a peer off its curve" {
     const rsa = try PrivateKey.parse(gpa, testdata.file("crypto/testdata/rsa2048.der"), .{});
     defer rsa.deinit();
     var out: [PrivateKey.max_shared]u8 = undefined;
-    try std.testing.expectError(error.UnsupportedAlgorithm, rsa.agree(&@as([65]u8, @splat(4)), &out));
+    try expect.failure(error.UnsupportedAlgorithm, rsa.agree(&@as([65]u8, @splat(4)), &out));
     const p384 = try PrivateKey.parse(gpa, testdata.file("credentials/testdata/p384.pkcs8.pem"), .{});
     defer p384.deinit();
     const p256 = try PrivateKey.parse(gpa, testdata.file("credentials/testdata/p256.pkcs8.pem"), .{});
     defer p256.deinit();
     var info: [PrivateKey.max_public_key_info]u8 = undefined;
     const p256_public = (try certificate.parsePublicKey(p256.publicKeyInfo(&info))).ec.bytes;
-    try std.testing.expectError(error.InvalidPublicKey, p384.agree(p256_public, &out));
-    try std.testing.expectEqual(@as(usize, 32), (try p256.agree(p256_public, &out)).len);
+    try expect.failure(error.InvalidPublicKey, p384.agree(p256_public, &out));
+    try expect.equal(@as(usize, 32), (try p256.agree(p256_public, &out)).len);
 }

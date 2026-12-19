@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const tasks = @import("shakedown").tasks;
 const builtin = @import("builtin");
 const Job = @import("Job.zig");
@@ -30,23 +31,23 @@ fn request() types.Request {
 test "service finite deadline rejects missing executor before copying" {
     @setRuntimeSafety(true);
     var budget: Budget = .init(.{});
-    try std.testing.expectError(error.ServiceExecutorRequired, Job.init(std.testing.failing_allocator, &budget, request(), .{ .timeout = .{ .duration = .{ .raw = .fromNanoseconds(1), .clock = .awake } } }));
-    try std.testing.expectEqual(@as(usize, 0), budget.counts().jobs);
+    try expect.failure(error.ServiceExecutorRequired, Job.init(std.testing.failing_allocator, &budget, request(), .{ .timeout = .{ .duration = .{ .raw = .fromNanoseconds(1), .clock = .awake } } }));
+    try expect.equal(@as(usize, 0), budget.counts().jobs);
 }
 test "F26 catalogue_verify_job_cancel_alloc_and_late_result (a late completion after abandonment is refused and reaps only executor-owned memory, its charge held until reaped)" {
     @setRuntimeSafety(true);
     var budget: Budget = .init(.{ .max_jobs = 1 });
     var q: Queue = .{};
     const job = try Job.init(std.testing.allocator, &budget, request(), .{ .executor = &q.executor });
-    try std.testing.expectError(error.ServicePending, job.take(request()));
+    try expect.failure(error.ServicePending, job.take(request()));
     job.abandon();
-    try std.testing.expectError(error.ServiceAbandoned, job.take(request()));
+    try expect.failure(error.ServiceAbandoned, job.take(request()));
     job.deinit();
-    try std.testing.expectEqual(@as(usize, 1), budget.counts().jobs);
-    try std.testing.expectError(error.ServiceBusy, Job.init(std.testing.failing_allocator, &budget, request(), .{}));
+    try expect.equal(@as(usize, 1), budget.counts().jobs);
+    try expect.failure(error.ServiceBusy, Job.init(std.testing.failing_allocator, &budget, request(), .{}));
     q.drain();
-    try std.testing.expectEqual(@as(usize, 0), budget.counts().jobs);
-    try std.testing.expectEqual(@as(usize, 0), budget.counts().bytes);
+    try expect.equal(@as(usize, 0), budget.counts().jobs);
+    try expect.equal(@as(usize, 0), budget.counts().bytes);
 }
 test "F26 catalogue_verify_job_cancel_alloc_and_late_result (a queued job survives every allocation failure without resize)" {
     @setRuntimeSafety(true);
@@ -69,8 +70,8 @@ test "service public budget arithmetic cannot wrap before admission" {
     var budget: Budget = .init(.{});
     var req = request();
     req.limits.receipt_bytes = .fromRaw(std.math.maxInt(usize));
-    try std.testing.expectError(error.ServiceLimit, Job.init(std.testing.failing_allocator, &budget, req, .{}));
-    try std.testing.expectEqual(@as(usize, 0), budget.counts().jobs);
+    try expect.failure(error.ServiceLimit, Job.init(std.testing.failing_allocator, &budget, req, .{}));
+    try expect.equal(@as(usize, 0), budget.counts().jobs);
 }
 
 test "service admission covers owned state and input allocation with a zero receipt limit" {
@@ -85,8 +86,8 @@ test "service admission covers owned state and input allocation with a zero rece
     job.abandon();
     job.deinit();
     q.drain();
-    try std.testing.expectEqual(@as(usize, 0), counting.live_bytes);
-    try std.testing.expectEqual(@as(usize, 0), budget.counts().bytes);
+    try expect.equal(@as(usize, 0), counting.live_bytes);
+    try expect.equal(@as(usize, 0), budget.counts().bytes);
 }
 
 // Domain instrumentation: observe the completion guard at the exact path free.
@@ -169,10 +170,10 @@ test "F26 catalogue_verify_job_cancel_alloc_and_late_result (path cleanup releas
             executor_job.deinit();
         }
         cleanup.guard = null;
-        try std.testing.expectEqual(@as(usize, 0), budget.counts().jobs);
+        try expect.equal(@as(usize, 0), budget.counts().jobs);
     }
     try std.testing.expect(cleanup.frees >= 4);
-    try std.testing.expectEqual(@as(usize, 0), cleanup.locked_frees);
+    try expect.equal(@as(usize, 0), cleanup.locked_frees);
 }
 
 test "F26 catalogue_verify_job_cancel_alloc_and_late_result (abandoned during evaluation, the result is reaped outside the guard)" {
@@ -191,10 +192,10 @@ test "F26 catalogue_verify_job_cancel_alloc_and_late_result (abandoned during ev
     cleanup.abandon_on_alloc = job;
     q.drain();
     try std.testing.expect(cleanup.abandon_on_alloc == null);
-    try std.testing.expectError(error.ServiceAbandoned, job.take(req));
+    try expect.failure(error.ServiceAbandoned, job.take(req));
     try std.testing.expect(cleanup.frees >= 4);
-    try std.testing.expectEqual(@as(usize, 0), cleanup.locked_frees);
-    try std.testing.expectEqual(@as(usize, 1), budget.counts().jobs);
+    try expect.equal(@as(usize, 0), cleanup.locked_frees);
+    try expect.equal(@as(usize, 1), budget.counts().jobs);
 }
 
 const Pause = struct { io: std.Io, entered: std.Io.Event = .unset, proceed: std.Io.Event = .unset };
@@ -239,11 +240,11 @@ test "F26 catalogue_verify_job_cancel_alloc_and_late_result (a concurrent abando
     caller.?.abandon();
     caller.?.deinit();
     caller = null;
-    try std.testing.expectEqual(@as(usize, 1), budget.counts().jobs);
+    try expect.equal(@as(usize, 1), budget.counts().jobs);
     pause.proceed.set(io);
     try worker.await(io);
-    try std.testing.expectEqual(@as(usize, 0), budget.counts().jobs);
-    try std.testing.expectEqual(@as(usize, 0), budget.counts().bytes);
-    try std.testing.expectEqual(@as(usize, 0), cleanup.locked_frees);
+    try expect.equal(@as(usize, 0), budget.counts().jobs);
+    try expect.equal(@as(usize, 0), budget.counts().bytes);
+    try expect.equal(@as(usize, 0), cleanup.locked_frees);
     try std.testing.expect(cleanup.frees >= 4);
 }

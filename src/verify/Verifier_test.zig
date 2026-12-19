@@ -1,7 +1,8 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const V = @import("Verifier.zig");
 test "portable verifier rejects empty chains and work budget overflow" {
-    try std.testing.expectError(error.VerificationLimit, V.verify(std.testing.allocator, .{ .chain = &.{}, .time = .fromNanoseconds(0 * std.time.ns_per_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) }, &.{}));
+    try expect.failure(error.VerificationLimit, V.verify(std.testing.allocator, .{ .chain = &.{}, .time = .fromNanoseconds(0 * std.time.ns_per_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) }, &.{}));
 }
 
 const C = @import("../certificate.zig");
@@ -17,19 +18,19 @@ test "portable selected path identity pins limits and native floors" {
     var req = request();
     var receipt = try V.verify(std.testing.allocator, req, &.{ root, root });
     defer receipt.deinit();
-    try std.testing.expectEqual(@as(usize, 2), receipt.path.len);
+    try expect.equal(@as(usize, 2), receipt.path.len);
     try receipt.check(req);
     var native = try V.nativePath(std.testing.allocator, req, &.{ leaf, root });
     defer native.deinit();
     try native.check(req);
-    try std.testing.expectError(error.InvalidAnchorPolicy, V.nativePath(std.testing.allocator, req, &.{root}));
+    try expect.failure(error.InvalidAnchorPolicy, V.nativePath(std.testing.allocator, req, &.{root}));
     req.identity = .{ .dns = "attacker.example" };
-    try std.testing.expectError(error.IdentityMismatch, V.verify(std.testing.allocator, req, &.{root}));
+    try expect.failure(error.IdentityMismatch, V.verify(std.testing.allocator, req, &.{root}));
     req = request();
     req.pins = &.{@splat(0)};
-    try std.testing.expectError(error.PinMismatch, V.verify(std.testing.allocator, req, &.{root}));
+    try expect.failure(error.PinMismatch, V.verify(std.testing.allocator, req, &.{root}));
     req.mode = .none;
-    try std.testing.expectError(error.PinMismatch, V.verify(std.testing.allocator, req, &.{}));
+    try expect.failure(error.PinMismatch, V.verify(std.testing.allocator, req, &.{}));
     req.pins = &.{};
     var unauthenticated = try V.verify(std.testing.allocator, req, &.{});
     defer unauthenticated.deinit();
@@ -39,21 +40,21 @@ test "portable selected path identity pins limits and native floors" {
     try std.testing.expect(!native_none.authenticated);
     req = request();
     req.limits.candidates = .fromRaw(0);
-    try std.testing.expectError(error.VerificationLimit, V.verify(std.testing.allocator, req, &.{root}));
+    try expect.failure(error.VerificationLimit, V.verify(std.testing.allocator, req, &.{root}));
 }
 test "F153 catalogue_revocation_verdict_surfaces (a path refused by its revocation evidence reports why, not that no path was found)" {
     // Found by the OCSP stapling interop rows: a revocation refusal was reported as NoTrustedPath,
     // and a revoked certificate went out as unknown_ca.
     var req = request();
     req.evidence = .{ .ocsp = &.{testdata.file("verify/fixtures/vectors/revoked.ocsp")} };
-    try std.testing.expectError(error.Revoked, V.verify(std.testing.allocator, req, &.{root}));
+    try expect.failure(error.Revoked, V.verify(std.testing.allocator, req, &.{root}));
     req.evidence = .{};
     req.policy.revocation.mode = .required;
-    try std.testing.expectError(error.MissingRevocation, V.verify(std.testing.allocator, req, &.{root}));
+    try expect.failure(error.MissingRevocation, V.verify(std.testing.allocator, req, &.{root}));
     req.evidence = .{ .ocsp = &.{testdata.file("verify/fixtures/vectors/good.ocsp")} };
     var receipt = try V.verify(std.testing.allocator, req, &.{root});
     defer receipt.deinit();
-    try std.testing.expectEqual(.good, receipt.revocation);
+    try expect.equal(.good, receipt.revocation);
 }
 
 test "portable verifier and receipt survive every allocation failure without resize" {
@@ -72,7 +73,7 @@ test "portable verifier reports bounded common heap and releases path scratch" {
     try std.testing.expect(counting.peak_bytes < 65536);
     std.debug.print("VERIFIER common peak heap {d}, retained receipt {d}, Certificate {d} bytes\n", .{ counting.peak_bytes, counting.live_bytes, @sizeOf(C.Certificate) });
     receipt.deinit();
-    try std.testing.expectEqual(@as(usize, 0), counting.live_bytes);
+    try expect.equal(@as(usize, 0), counting.live_bytes);
 }
 
 test "portable indexed verification accepts large stores within discovery budget" {
@@ -82,19 +83,19 @@ test "portable indexed verification accepts large stores within discovery budget
     var receipt = try V.indexed(std.testing.allocator, request(), &index);
     defer receipt.deinit();
     try receipt.check(request());
-    try std.testing.expectError(error.VerificationLimit, V.verify(std.testing.allocator, request(), &roots));
+    try expect.failure(error.VerificationLimit, V.verify(std.testing.allocator, request(), &roots));
     var limited = request();
     limited.limits.candidates = .fromRaw(0);
-    try std.testing.expectError(error.VerificationLimit, V.indexed(std.testing.allocator, limited, &index));
+    try expect.failure(error.VerificationLimit, V.indexed(std.testing.allocator, limited, &index));
 }
 
 test "F23 catalogue_native_receipt_path_token_and_clock (portable and native selected leaves share strict serial and issuer metadata floors)" {
     const zero = testdata.file("verify/fixtures/limbo-zero-serial.der");
     const cert = try C.parse(zero, .{});
     const req: T.Request = .{ .chain = &.{zero}, .identity = .{ .dns = "example.com" }, .time = .fromNanoseconds(@as(i96, cert.not_before) * std.time.ns_per_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
-    try std.testing.expectError(error.InvalidCertificate, V.verify(std.testing.allocator, req, &.{zero}));
+    try expect.failure(error.InvalidCertificate, V.verify(std.testing.allocator, req, &.{zero}));
     // A provisional native-selected path must still satisfy the same leaf floor.
-    try std.testing.expectError(error.InvalidCertificate, V.nativePath(std.testing.allocator, req, &.{zero}));
+    try expect.failure(error.InvalidCertificate, V.nativePath(std.testing.allocator, req, &.{zero}));
 }
 
 test "F23 catalogue_native_receipt_path_token_and_clock (a native selected path may hold intermediates absent from the request and still meets the floors)" {
@@ -103,7 +104,7 @@ test "F23 catalogue_native_receipt_path_token_and_clock (a native selected path 
     const req: T.Request = .{ .chain = &.{selected_leaf}, .identity = .{ .dns = "example.com" }, .time = .fromNanoseconds(@as(i96, std.fmt.parseInt(i64, testdata.file("verify/fixtures/offline/time.txt"), 10) catch unreachable) * std.time.ns_per_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
     var receipt = try V.nativePath(std.testing.allocator, req, selected);
     defer receipt.deinit();
-    try std.testing.expectEqual(@as(usize, 3), receipt.path.len);
+    try expect.equal(@as(usize, 3), receipt.path.len);
     try receipt.check(req);
 }
 
@@ -127,7 +128,7 @@ test "F14 catalogue_verification_flood_charges_every_branch (signed inputs withi
                 break :blk false;
             } else |err| err == error.VerificationLimit;
             try std.testing.expect(limited);
-            try std.testing.expectError(error.VerificationLimit, V.nativePath(std.testing.allocator, req, &.{ flood_leaf, issuer, anchors[0] }));
+            try expect.failure(error.VerificationLimit, V.nativePath(std.testing.allocator, req, &.{ flood_leaf, issuer, anchors[0] }));
         }
     }
 }
@@ -138,7 +139,7 @@ test "a signature-only key asserting encipherment or agreement is refused (RFC 8
     const anchor = testdata.file("testing/pki/mixed_ca.der");
     const ed25519 = testdata.file("testing/pki/ed25519_key_encipherment.der");
     const req: T.Request = .{ .chain = &.{ed25519}, .identity = .{ .dns = "example.com" }, .time = .fromNanoseconds(1_800_000_000 * std.time.ns_per_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
-    try std.testing.expectError(error.InvalidPurpose, V.verify(std.testing.allocator, req, &.{anchor}));
+    try expect.failure(error.InvalidPurpose, V.verify(std.testing.allocator, req, &.{anchor}));
     // The same root and profile with an ML-DSA-44 leaf that asserts only digitalSignature passes.
     var ok = req;
     ok.chain = &.{testdata.file("testing/pki/mldsa44_classical.der")};

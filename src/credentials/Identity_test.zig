@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const Identity = @import("../Identity.zig");
 const ClientAuth = @import("../ClientAuth.zig");
@@ -23,9 +24,9 @@ fn lifetime(gpa: std.mem.Allocator) !void {
     const auth = try ClientAuth.init(gpa, held.chain(), key, .{});
     defer auth.deinit();
     @memset(block.der, 0);
-    try std.testing.expectEqual(@as(u64, 7), held.generation().raw());
-    try std.testing.expectEqual(@as(usize, 1), held.chain().len);
-    try std.testing.expectEqualSlices(u8, held.chain()[0], held.certificateList()[3..]);
+    try expect.equal(@as(u64, 7), held.generation().raw());
+    try expect.equal(@as(usize, 1), held.chain().len);
+    try expect.equalSlices(u8, held.chain()[0], held.certificateList()[3..]);
     try std.testing.expect(key.matches(auth.chain()[0]));
 }
 test "credential identity rejects mismatched leaf and empty chain" {
@@ -45,7 +46,7 @@ fn rejectIdentity(expected: anyerror, result: anyerror!Identity) !void {
     if (result) |unexpected| {
         unexpected.deinit();
         return error.TestUnexpectedResult;
-    } else |err| try std.testing.expectEqual(expected, err);
+    } else |err| try expect.equal(expected, err);
 }
 
 const certificate = @import("../certificate.zig");
@@ -72,7 +73,7 @@ test "credential identity signs for the keys cloak holds and says so for the res
         defer key.deinit();
         const identity = try Identity.init(gpa, &.{block.der}, key, .{});
         defer identity.deinit();
-        try std.testing.expectEqual(case.noise, identity.noiseLength());
+        try expect.equal(case.noise, identity.noiseLength());
         var out: [PrivateKey.max_signature]u8 = undefined;
         const noise: [PrivateKey.max_noise + 1]u8 = @splat(0x5a);
         const leaf = try certificate.parse(block.der, .{});
@@ -85,9 +86,9 @@ test "credential identity signs for the keys cloak holds and says so for the res
                 .ecdsa => .ed25519,
                 else => .{ .ecdsa = .sha256 },
             };
-            try std.testing.expectError(error.UnsupportedAlgorithm, identity.sign(other, "content", noise[0..length], &out));
-            try std.testing.expectError(error.InvalidNoise, identity.sign(case.algorithm, "content", noise[0 .. length + 1], &out));
-        } else try std.testing.expectError(error.UnsupportedAlgorithm, identity.sign(case.algorithm, "content", "", &out));
+            try expect.failure(error.UnsupportedAlgorithm, identity.sign(other, "content", noise[0..length], &out));
+            try expect.failure(error.InvalidNoise, identity.sign(case.algorithm, "content", noise[0 .. length + 1], &out));
+        } else try expect.failure(error.UnsupportedAlgorithm, identity.sign(case.algorithm, "content", "", &out));
     }
 }
 
@@ -100,9 +101,9 @@ test "credential identity without a key holds the chain and never signs" {
     defer block.deinit(gpa);
     const identity = try Identity.initExternal(gpa, &.{block.der}, .{});
     defer identity.deinit();
-    try std.testing.expectEqual(@as(?usize, null), identity.noiseLength());
+    try expect.equal(@as(?usize, null), identity.noiseLength());
     var out: [PrivateKey.max_signature]u8 = undefined;
-    try std.testing.expectError(error.UnsupportedAlgorithm, identity.sign(.{ .ecdsa = .sha256 }, "content", "", &out));
+    try expect.failure(error.UnsupportedAlgorithm, identity.sign(.{ .ecdsa = .sha256 }, "content", "", &out));
     try rejectIdentity(error.EmptyChain, Identity.initExternal(gpa, &.{}, .{}));
     try rejectIdentity(error.IdentityLimit, Identity.initExternal(gpa, &.{block.der}, .{ .chain_bytes = .fromRaw(1) }));
     // A leaf that is not a certificate cannot name the schemes a peer may be offered.
@@ -121,7 +122,7 @@ fn externalLifetime(gpa: std.mem.Allocator) !void {
     defer auth.deinit();
     const held = auth.retain();
     defer held.deinit();
-    try std.testing.expectEqual(@as(usize, 1), held.chain().len);
+    try expect.equal(@as(usize, 1), held.chain().len);
 }
 
 test "credential identity reads its chain from PEM, the leaf first, and refuses anything else" {
@@ -133,7 +134,7 @@ test "credential identity reads its chain from PEM, the leaf first, and refuses 
     const chain = testdata.file("credentials/testdata/p256.cert.pem") ++ testdata.file("credentials/testdata/rsa.cert.pem");
     const identity = try Identity.initPem(gpa, chain, key, .{});
     defer identity.deinit();
-    try std.testing.expectEqual(@as(usize, 2), identity.chain().len);
+    try expect.equal(@as(usize, 2), identity.chain().len);
     try std.testing.expect(key.matches(identity.chain()[0]));
     // A key in the chain file is not a certificate, an empty file is no chain, and the leaf must match.
     try rejectPem(error.NotCertificate, Identity.initPem(gpa, chain ++ testdata.file("credentials/testdata/p256.pkcs8.pem"), key, .{}));
@@ -143,7 +144,7 @@ test "credential identity reads its chain from PEM, the leaf first, and refuses 
     try rejectPem(error.KeyMismatch, Identity.initPem(gpa, testdata.file("credentials/testdata/rsa.cert.pem"), key, .{}));
     const auth = try ClientAuth.initPem(gpa, chain, key, .{});
     defer auth.deinit();
-    try std.testing.expectEqual(@as(usize, 2), auth.chain().len);
+    try expect.equal(@as(usize, 2), auth.chain().len);
 }
 
 test "credential identity reads a chain whose key is held elsewhere from PEM" {
@@ -152,14 +153,14 @@ test "credential identity reads a chain whose key is held elsewhere from PEM" {
     const chain = testdata.file("credentials/testdata/p256.cert.pem") ++ testdata.file("credentials/testdata/rsa.cert.pem");
     const identity = try Identity.initExternalPem(gpa, chain, .{});
     defer identity.deinit();
-    try std.testing.expectEqual(@as(usize, 2), identity.chain().len);
-    try std.testing.expectEqual(@as(?usize, null), identity.noiseLength());
+    try expect.equal(@as(usize, 2), identity.chain().len);
+    try expect.equal(@as(?usize, null), identity.noiseLength());
     try rejectPem(error.NotCertificate, Identity.initExternalPem(gpa, chain ++ testdata.file("credentials/testdata/p256.pkcs8.pem"), .{}));
     try rejectPem(error.EmptyChain, Identity.initExternalPem(gpa, " \n", .{}));
     try rejectPem(error.IdentityLimit, Identity.initExternalPem(gpa, chain, .{ .certificates = .fromRaw(1) }));
     const auth = try ClientAuth.initExternalPem(gpa, testdata.file("credentials/testdata/p256.cert.pem") ++ testdata.file("credentials/testdata/p256.pkcs8.pem"), .{ .other_blocks = .skip });
     defer auth.deinit();
-    try std.testing.expectEqual(@as(usize, 1), auth.chain().len);
+    try expect.equal(@as(usize, 1), auth.chain().len);
 }
 
 test "credential identity skips a key in its chain file when asked" {
@@ -170,7 +171,7 @@ test "credential identity skips a key in its chain file when asked" {
     const both = testdata.file("credentials/testdata/p256.cert.pem") ++ testdata.file("credentials/testdata/p256.pkcs8.pem") ++ testdata.file("credentials/testdata/rsa.cert.pem");
     const auth = try ClientAuth.initPem(gpa, both, key, .{ .other_blocks = .skip });
     defer auth.deinit();
-    try std.testing.expectEqual(@as(usize, 2), auth.chain().len);
+    try expect.equal(@as(usize, 2), auth.chain().len);
     try std.testing.expect(key.matches(auth.chain()[0]));
     try rejectPem(error.EmptyChain, Identity.initPem(gpa, testdata.file("credentials/testdata/p256.pkcs8.pem"), key, .{ .other_blocks = .skip }));
 }
@@ -188,5 +189,5 @@ fn rejectPem(expected: anyerror, result: anyerror!Identity) !void {
     if (result) |unexpected| {
         unexpected.deinit();
         return error.TestUnexpectedResult;
-    } else |err| try std.testing.expectEqual(expected, err);
+    } else |err| try expect.equal(expected, err);
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const types = @import("../types.zig");
 const Owned = @import("OwnedRequest.zig");
 const shakedown = @import("shakedown");
@@ -23,6 +24,6 @@ fn allocations(gpa: std.mem.Allocator) !void {
     @memset(&log_key, 0);
     @memset(&operator, 0);
     transparency.embedded = 7;
-    try std.testing.expectEqualSlices(u8, &digest, &owned.request.digest());
-    try std.testing.expectEqualSlices(u8, "abc", owned.anchors[0]);
+    try expect.equalSlices(u8, &digest, &owned.request.digest());
+    try expect.equalSlices(u8, "abc", owned.anchors[0]);
 }

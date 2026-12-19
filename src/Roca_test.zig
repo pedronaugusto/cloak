@@ -2,6 +2,7 @@
 //! caller builds for `signature.verify`, and a private key, parsed or from its numbers. The keys
 //! are the published detector's (crypto/testdata/roca, provenance.md).
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const certificate = @import("certificate.zig");
 const signature = @import("verify/signature.zig");
 const PrivateKey = @import("PrivateKey.zig");
@@ -20,7 +21,7 @@ test "F94 catalogue_roca_fingerprinted_rsa_key_refused" {
     for ([_][]const u8{ testdata.file("crypto/testdata/roca/cert04.pem"), testdata.file("crypto/testdata/roca/cert05.pem") }) |text| {
         var block = try der(text);
         defer block.deinit(gpa);
-        try std.testing.expectError(error.InvalidPublicKey, certificate.parse(block.der, .{}));
+        try expect.failure(error.InvalidPublicKey, certificate.parse(block.der, .{}));
     }
     for ([_][]const u8{ testdata.file("crypto/testdata/roca/cert01.pem"), testdata.file("crypto/testdata/roca/cert06.pem") }) |text| {
         var block = try der(text);
@@ -31,7 +32,7 @@ test "F94 catalogue_roca_fingerprinted_rsa_key_refused" {
     {
         var block = try der(testdata.file("crypto/testdata/roca/pubkey03.pem"));
         defer block.deinit(gpa);
-        try std.testing.expectError(error.InvalidPublicKey, certificate.Algorithm.publicKey(block.der));
+        try expect.failure(error.InvalidPublicKey, certificate.Algorithm.publicKey(block.der));
         var good = try der(testdata.file("crypto/testdata/roca/pubkey01.pem"));
         defer good.deinit(gpa);
         _ = try certificate.Algorithm.publicKey(good.der);
@@ -50,10 +51,10 @@ test "F94 catalogue_roca_fingerprinted_rsa_key_refused" {
         const e = try Der.integer((try numbers.expect(2)).value);
         const built: certificate.PublicKey = .{ .rsa = .{ .modulus = n, .exponent = e } };
         var sig: [257]u8 = @splat(1);
-        try std.testing.expectError(error.InvalidPublicKey, signature.verify(built, .{ .rsa = .sha256 }, "message", sig[0..n.len]));
+        try expect.failure(error.InvalidPublicKey, signature.verify(built, .{ .rsa = .sha256 }, "message", sig[0..n.len]));
     }
     // Its private keys are refused too: whoever holds one is not alone.
-    try std.testing.expectError(error.InvalidKey, PrivateKey.parse(gpa, testdata.file("crypto/testdata/roca/privkey05.pem"), .{}));
+    try expect.failure(error.InvalidKey, PrivateKey.parse(gpa, testdata.file("crypto/testdata/roca/privkey05.pem"), .{}));
     const fine = try PrivateKey.parse(gpa, testdata.file("crypto/testdata/roca/privkey03.pem"), .{});
     fine.deinit();
 }

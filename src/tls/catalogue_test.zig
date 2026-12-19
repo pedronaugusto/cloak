@@ -1,5 +1,6 @@
 //! Failure-catalogue tests that cross the TLS layers: each names its F-id and catalogue test.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Alert = @import("wire/Alert.zig").Alert;
 const Der = @import("../wire/Der.zig");
 const ClientHello = @import("handshake/ClientHello.zig");
@@ -28,27 +29,27 @@ test "F27 catalogue_heartbeat_and_nested_length_overread across DER, hellos, cer
     // DER: a child claiming more than its parent holds.
     const outer = try Der.single("\x30\x03\x30\x05\x00", 0x30);
     var inner = outer.reader();
-    try std.testing.expectError(error.InvalidDer, inner.next());
-    try std.testing.expectError(error.InvalidDer, Der.validate("\x30\x03\x30\x05\x00", .{}));
+    try expect.failure(error.InvalidDer, inner.next());
+    try expect.failure(error.InvalidDer, Der.validate("\x30\x03\x30\x05\x00", .{}));
     // A long-form length past the end of its parent.
-    try std.testing.expectError(error.InvalidDer, Der.validate("\x30\x04\x04\x82\x01\x00", .{}));
+    try expect.failure(error.InvalidDer, Der.validate("\x30\x04\x04\x82\x01\x00", .{}));
 
     var buffer: [256]u8 = undefined;
     // The extension block claims sixteen bytes; four follow.
-    try std.testing.expectError(error.InvalidLength, ClientHello.parse(hello(&buffer, "\x00\x10\x00\x0a\x00\x00"), .stream));
+    try expect.failure(error.InvalidLength, ClientHello.parse(hello(&buffer, "\x00\x10\x00\x0a\x00\x00"), .stream));
     // key_share: the extension is six bytes, its share list claims eight.
-    try std.testing.expectError(error.InvalidLength, ClientHello.parse(hello(&buffer, "\x00\x0a\x00\x33\x00\x06\x00\x08\x00\x1d\x00\x20"), .stream));
+    try expect.failure(error.InvalidLength, ClientHello.parse(hello(&buffer, "\x00\x0a\x00\x33\x00\x06\x00\x08\x00\x1d\x00\x20"), .stream));
     // key_share: one entry claims 32 bytes of key and the list ends after two.
-    try std.testing.expectError(error.InvalidLength, ClientHello.parse(hello(&buffer, "\x00\x0c\x00\x33\x00\x08\x00\x06\x00\x1d\x00\x20\xaa\xbb"), .stream));
+    try expect.failure(error.InvalidLength, ClientHello.parse(hello(&buffer, "\x00\x0c\x00\x33\x00\x08\x00\x06\x00\x1d\x00\x20\xaa\xbb"), .stream));
     // server_name: the host name claims more than its list.
-    try std.testing.expectError(error.InvalidLength, ClientHello.parse(hello(&buffer, "\x00\x0b\x00\x00\x00\x07\x00\x05\x00\x00\x09ab"), .stream));
+    try expect.failure(error.InvalidLength, ClientHello.parse(hello(&buffer, "\x00\x0b\x00\x00\x00\x07\x00\x05\x00\x00\x09ab"), .stream));
     // A handshake header claiming more than the message.
-    try std.testing.expectError(error.InvalidLength, Messages.body("\x0b\x00\x00\x09\x00\x00"));
+    try expect.failure(error.InvalidLength, Messages.body("\x0b\x00\x00\x09\x00\x00"));
 
     // Certificate: an entry claiming more than the list; the list claiming more than the message.
     var out: [Messages.max_certificates][]const u8 = undefined;
-    try std.testing.expectError(error.InvalidLength, Messages.certificate("\x0b\x00\x00\x0a\x00\x00\x00\x06\x00\x00\x09ab\x00\x00", 16, 65536, &out, .{}));
-    try std.testing.expectError(error.InvalidLength, Messages.certificate("\x0b\x00\x00\x06\x00\x00\x00\x40\x00\x00", 16, 65536, &out, .{}));
+    try expect.failure(error.InvalidLength, Messages.certificate("\x0b\x00\x00\x0a\x00\x00\x00\x06\x00\x00\x09ab\x00\x00", 16, 65536, &out, .{}));
+    try expect.failure(error.InvalidLength, Messages.certificate("\x0b\x00\x00\x06\x00\x00\x00\x40\x00\x00", 16, 65536, &out, .{}));
 
     // Heartbeat (content type 24) is not a record cloak accepts, before or after the handshake.
     var conn = try Connection.client(std.testing.allocator, .{ .identity = .none, .verify = .none });
@@ -59,14 +60,14 @@ test "F27 catalogue_heartbeat_and_nested_length_overread across DER, hellos, cer
         try conn.provide(request.token, .{ .entropy = entropy[0..request.service.entropy] });
     }
     try std.testing.expect(conn.output().len != 0);
-    try std.testing.expectError(error.UnexpectedRecord, conn.receive("\x18\x03\x03\x00\x03\x01\x40\x00"));
+    try expect.failure(error.UnexpectedRecord, conn.receive("\x18\x03\x03\x00\x03\x01\x40\x00"));
     const key = try certificates.PrivateKey.parse(std.testing.allocator, pki.p256_pem, .{});
     defer key.deinit();
     const identity = try certificates.Identity.init(std.testing.allocator, &.{ pki.p256, pki.ca }, key, .{});
     defer identity.deinit();
     var server = try Connection.server(std.testing.allocator, .{ .credentials = &.{.{ .identity = identity }} });
     defer server.deinit();
-    try std.testing.expectError(error.UnexpectedRecord, server.receive("\x18\x03\x03\x00\x03\x01\x40\x00"));
+    try expect.failure(error.UnexpectedRecord, server.receive("\x18\x03\x03\x00\x03\x01\x40\x00"));
 }
 
 const Duo = @import("../testing/Duo.zig");
@@ -90,10 +91,10 @@ test "F01 catalogue_entropy_clone_and_unready_source (entropy failing at any req
             options.entropy_fails = .{ .end = if (end == 0) .client else .server, .at = at };
             const duo = try Duo.init(gpa, options);
             defer duo.deinit();
-            try std.testing.expectError(error.EntropyUnavailable, duo.handshake());
+            try expect.failure(error.EntropyUnavailable, duo.handshake());
             const failed = if (end == 0) &duo.client else &duo.server;
             const peer = if (end == 0) &duo.server else &duo.client;
-            try std.testing.expectEqual(Connection.Phase.failed, failed.phase());
+            try expect.equal(Connection.Phase.failed, failed.phase());
             try std.testing.expect(failed.info() == null);
             // Only an alert is left to send: no flight built from the missing draw.
             const out = failed.output();
@@ -112,7 +113,7 @@ test "F01 catalogue_entropy_clone_and_unready_source (entropy failing at any req
         flight.* = try gpa.dupe(u8, duo.client.output());
     }
     defer for (flights) |flight| gpa.free(flight);
-    try std.testing.expectEqualSlices(u8, flights[0], flights[1]);
+    try expect.equalSlices(u8, flights[0], flights[1]);
     try std.testing.expect(!std.mem.eql(u8, flights[0][11..43], flights[2][11..43]));
     try std.testing.expect(flights[0].len == flights[2].len);
     // The random, the session id and the shares (an ML-KEM-768 hybrid among them) all differ.
@@ -135,8 +136,8 @@ test "F152 catalogue_verified_leaf_must_allow_signing (a verified leaf whose Key
             options.cert = .dc_no_signature;
             const duo = try Duo.init(gpa, options);
             defer duo.deinit();
-            try std.testing.expectError(error.KeyUsage, duo.handshake());
-            try std.testing.expectEqual(@as(?Alert, .bad_certificate), duo.client.diagnostics().alert_sent);
+            try expect.failure(error.KeyUsage, duo.handshake());
+            try expect.equal(@as(?Alert, .bad_certificate), duo.client.diagnostics().alert_sent);
         }
         // The client's.
         {
@@ -146,8 +147,8 @@ test "F152 catalogue_verified_leaf_must_allow_signing (a verified leaf whose Key
             options.client_no_signature = true;
             const duo = try Duo.init(gpa, options);
             defer duo.deinit();
-            try std.testing.expectError(error.KeyUsage, duo.handshake());
-            try std.testing.expectEqual(@as(?Alert, .bad_certificate), duo.server.diagnostics().alert_sent);
+            try expect.failure(error.KeyUsage, duo.handshake());
+            try expect.equal(@as(?Alert, .bad_certificate), duo.server.diagnostics().alert_sent);
             try std.testing.expect(duo.server.info() == null);
         }
     }
@@ -167,8 +168,8 @@ test "F42 catalogue_mtls_builder_order_and_optional_usage (optional and required
             options.client_server_eku = true;
             const duo = try Duo.init(gpa, options);
             defer duo.deinit();
-            try std.testing.expectError(error.VerificationRejected, duo.handshake());
-            try std.testing.expectEqual(Connection.Phase.failed, duo.server.phase());
+            try expect.failure(error.VerificationRejected, duo.handshake());
+            try expect.equal(Connection.Phase.failed, duo.server.phase());
             try std.testing.expect(duo.server.info() == null);
         }
         // No certificate: required fails, optional connects without an authenticated client.

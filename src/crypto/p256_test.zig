@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const p256 = @import("p256.zig");
 const table = @import("p256/table.zig");
 const Std = std.crypto.ecc.P256;
@@ -12,8 +13,8 @@ fn scalarBytes(value: u256) [32]u8 {
 
 fn sameAffine(ours: *const p256.Affine, theirs: Std) !void {
     const a = theirs.affineCoordinates();
-    try std.testing.expectEqualSlices(u8, &a.x.toBytes(.big), &ours.x.toBytes());
-    try std.testing.expectEqualSlices(u8, &a.y.toBytes(.big), &ours.y.toBytes());
+    try expect.equalSlices(u8, &a.x.toBytes(.big), &ours.x.toBytes());
+    try expect.equalSlices(u8, &a.y.toBytes(.big), &ours.y.toBytes());
 }
 
 test "P-256 base comb equals the standard library's multiples" {
@@ -22,7 +23,7 @@ test "P-256 base comb equals the standard library's multiples" {
         var point = base;
         for (0..1 << (table.bits - 1)) |j| {
             const a = point.affineCoordinates();
-            try std.testing.expectEqualSlices(u64, &(a.x.limbs ++ a.y.limbs), &table.base[i][j]);
+            try expect.equalSlices(u64, &(a.x.limbs ++ a.y.limbs), &table.base[i][j]);
             point = point.add(base);
         }
         for (0..table.bits) |_| base = base.dbl();
@@ -47,7 +48,7 @@ test "F04 catalogue_scalar_nonce_length_and_tail_dispatch (P-256 signed recoding
                 const term = @as(i512, d.magnitude) << @intCast(shape[0] * k);
                 sum += if (d.negative == 1) -term else term;
             }
-            try std.testing.expectEqual(@as(i512, value), sum);
+            try expect.equal(@as(i512, value), sum);
         }
     }
 }
@@ -85,12 +86,12 @@ test "P-256 point decoding accepts exactly the points std accepts" {
         try sameAffine(&try p256.Affine.fromSec1(&point.toCompressedSec1()), point);
         var bad = point.toUncompressedSec1();
         bad[64] ^= 1;
-        try std.testing.expectError(error.InvalidEncoding, p256.Affine.fromSec1(&bad));
+        try expect.failure(error.InvalidEncoding, p256.Affine.fromSec1(&bad));
     }
     var zeros: [65]u8 = @splat(0);
     zeros[0] = 4;
-    try std.testing.expectError(error.InvalidEncoding, p256.Affine.fromSec1(&zeros));
-    try std.testing.expectError(error.InvalidEncoding, p256.Affine.fromSec1(&.{0}));
+    try expect.failure(error.InvalidEncoding, p256.Affine.fromSec1(&zeros));
+    try expect.failure(error.InvalidEncoding, p256.Affine.fromSec1(&.{0}));
 }
 
 test "P-256 verification accepts std signatures and rejects altered ones" {

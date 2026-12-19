@@ -1,6 +1,7 @@
 //! Provisioned PSKs (PSK-DHE) end to end, cloak client against cloak server, and the failure
 //! catalogue's rows for them (F85, F86).
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../testing/Duo.zig");
 const Psk = @import("handshake/Psk.zig");
 const Suite = @import("crypto/Suite.zig").Suite;
@@ -48,7 +49,7 @@ fn exportsMatch(duo: *Duo) !void {
     var b: [32]u8 = undefined;
     try duo.client.exportKeyingMaterial(&a, "cloak psk", "");
     try duo.server.exportKeyingMaterial(&b, "cloak psk", "");
-    try std.testing.expectEqualSlices(u8, &a, &b);
+    try expect.equalSlices(u8, &a, &b);
 }
 
 test "C10 a provisioned key authenticates both ends with no certificate, each hash and suite" {
@@ -71,7 +72,7 @@ test "C10 a provisioned key authenticates both ends with no certificate, each ha
         try std.testing.expect(client.credential == null and server.credential == null);
         try exportsMatch(duo);
         var out: [8]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, "psk", try duo.echo(&duo.client, &duo.server, "psk", &out));
+        try expect.equalSlices(u8, "psk", try duo.echo(&duo.client, &duo.server, "psk", &out));
     }
 }
 
@@ -98,7 +99,7 @@ test "C10 a provisioned key across a retry request, with an unverifying client, 
         try std.testing.expect(!duo.server.info().?.peer_authenticated);
     }
     // A SHA-384 key needs a SHA-384 suite offered; a server that picks another suite cannot use it.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = &.{.aes_128_gcm_sha256}, .client_psks = &.{.{ .identity = "x", .secret = &key384, .hash = .sha384 }} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = &.{.aes_128_gcm_sha256}, .client_psks = &.{.{ .identity = "x", .secret = &key384, .hash = .sha384 }} }));
     {
         const psk384: Psk.External = .{ .identity = "device-10", .secret = &key384, .hash = .sha384 };
         var table384: Table = .{ .entries = &.{.{ .psk = psk384 }} };
@@ -114,8 +115,8 @@ test "C10 a wrong key is fatal (decrypt_error), and a session on a key gets no t
     {
         const duo = try Duo.init(gpa, .{ .client_psks = &.{.{ .identity = "device-7", .secret = &key256 }}, .server_psk = &table.lookup });
         defer duo.deinit();
-        try std.testing.expectError(error.BadBinder, duo.handshake());
-        try std.testing.expectEqual(.decrypt_error, duo.server.diagnostics().alert_sent.?);
+        try expect.failure(error.BadBinder, duo.handshake());
+        try expect.equal(.decrypt_error, duo.server.diagnostics().alert_sent.?);
     }
     var cache = try SessionCache.init(gpa, .{});
     defer cache.deinit();
@@ -126,11 +127,11 @@ test "C10 a wrong key is fatal (decrypt_error), and a session on a key gets no t
     const duo = try connect(.{ .cache = &cache, .tickets = &keys, .client_psks = &.{.{ .identity = "device-7", .secret = &key256 }}, .server_psk = &right.lookup });
     defer duo.deinit();
     try std.testing.expect(duo.client.info().?.external_psk != null);
-    try std.testing.expectEqual(0, cache.count());
+    try expect.equal(0, cache.count());
     // Invalid keys never leave the client: empty, oversized or all-zero.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{.{ .identity = "", .secret = &key256 }} }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{.{ .identity = "x", .secret = key256[0..31] }} }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{.{ .identity = "x", .secret = &@as([32]u8, @splat(0)) }} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{.{ .identity = "", .secret = &key256 }} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{.{ .identity = "x", .secret = key256[0..31] }} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{.{ .identity = "x", .secret = &@as([32]u8, @splat(0)) }} }));
 }
 
 test "F86 catalogue_external_psk_embedded_nul_identity" {
@@ -184,7 +185,7 @@ test "F85 catalogue_selfie_psk_role_reflection_and_context" {
     K.binderOf(.tls13, .resumption, &key256, &transcript, &res);
     K.binderOf(.tls13, .external, &key256, &transcript, &ext);
     try std.testing.expect(!std.mem.eql(u8, &res, &ext));
-    try std.testing.expectError(error.BadBinder, K.checkBinderOf(.tls13, .external, &key256, &transcript, &res));
+    try expect.failure(error.BadBinder, K.checkBinderOf(.tls13, .external, &key256, &transcript, &res));
     // Reflection (an endpoint that is both client and server answering its own hello) needs the
     // same key provisioned for both roles: that is the caller's to avoid (RFC 9257 section 4.1),
     // and a server's lookup is a separate table from any client's key.
@@ -211,11 +212,11 @@ test "C10 a PSK-only server needs no credential, and a key decides before any cr
     {
         const duo = try Duo.init(gpa, .{ .server_psk_only = true, .client_verify_none = true, .client_psks = &.{.{ .identity = "stranger", .secret = &key256 }}, .server_psk = &table.lookup });
         defer duo.deinit();
-        try std.testing.expectError(error.PskRequired, duo.handshake());
-        try std.testing.expectEqual(.handshake_failure, duo.server.diagnostics().alert_sent.?);
+        try expect.failure(error.PskRequired, duo.handshake());
+        try expect.equal(.handshake_failure, duo.server.diagnostics().alert_sent.?);
     }
     // No credential and no lookup is no server at all.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_psk_only = true }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_psk_only = true }));
 }
 
 /// The client's hello with signature_algorithms (13) renamed to an unassigned ID (0x4242) and its
@@ -248,12 +249,12 @@ test "F106 catalogue_psk_hello_without_signature_algorithms (a hello with a prov
         defer duo.deinit();
         try duo.deliverEdited(dropSchemes);
         try std.testing.expect(duo.server.output().len != 0);
-        try std.testing.expectEqual(@as(?Alert, null), duo.server.diagnostics().alert_sent);
+        try expect.equal(@as(?Alert, null), duo.server.diagnostics().alert_sent);
     }
     // A key the server does not know leaves certificates, which need the schemes.
     var empty: Table = .{ .entries = &.{} };
     const duo = try Duo.init(gpa, .{ .client_suites = &.{.aes_128_gcm_sha256}, .client_psks = &.{.{ .identity = "device-7", .secret = &key256 }}, .server_psk = &empty.lookup });
     defer duo.deinit();
-    try std.testing.expectError(error.MissingExtension, duo.deliverEdited(dropSchemes));
-    try std.testing.expectEqual(Alert.missing_extension, duo.server.diagnostics().alert_sent.?);
+    try expect.failure(error.MissingExtension, duo.deliverEdited(dropSchemes));
+    try expect.equal(Alert.missing_extension, duo.server.diagnostics().alert_sent.?);
 }

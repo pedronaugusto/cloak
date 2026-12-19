@@ -3,6 +3,7 @@
 //! key nor a plain key as imported, binds its context and target protocol; a retry keeps the
 //! offers of the chosen hash alone; `Info.external_psk` names the key that authenticated.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../testing/Duo.zig");
 const DatagramPair = @import("../testing/DatagramPair.zig");
 const Psk = @import("handshake/Psk.zig");
@@ -66,8 +67,8 @@ test "C10 an imported key is never taken as a plain one, a plain key never as im
         const duo = try connect(.{ .client_psks = &.{case.client}, .server_psk = &table.lookup });
         defer duo.deinit();
         // The certificate authenticates instead.
-        try std.testing.expectEqual(null, duo.client.info().?.external_psk);
-        try std.testing.expectEqual(null, duo.server.info().?.external_psk);
+        try expect.equal(null, duo.client.info().?.external_psk);
+        try expect.equal(null, duo.server.info().?.external_psk);
         try std.testing.expect(duo.client.info().?.peer_authenticated);
     }
 }
@@ -94,8 +95,8 @@ test "C10 after a retry the client offers the chosen hash's identities alone" {
     try std.testing.expectEqualStrings("imported", duo.client.info().?.external_psk.?);
     try std.testing.expectEqualStrings("imported", duo.server.info().?.external_psk.?);
     // The server looked at one identity, as a plain one and then as imported: the SHA-384 offer.
-    try std.testing.expectEqual(2, table.queries);
-    try std.testing.expectEqual(1, table.imported_queries);
+    try expect.equal(2, table.queries);
+    try expect.equal(1, table.imported_queries);
 }
 
 test "C10 an imported key over DTLS 1.3 is derived for DTLS 1.3" {
@@ -109,31 +110,31 @@ test "C10 an imported key over DTLS 1.3 is derived for DTLS 1.3" {
     // The identity names DTLS 1.3 as its target protocol (RFC 9258 section 5.1).
     var wire: [64]u8 = undefined;
     const identity = Psk.importedIdentity(psk, .datagram, .sha256).write(&wire);
-    try std.testing.expectEqual(0xfefc, Psk.ImportedIdentity.parse(identity).?.protocol);
+    try expect.equal(0xfefc, Psk.ImportedIdentity.parse(identity).?.protocol);
 }
 
 test "C10 an ImportedIdentity reads back exactly, and other bytes read as a plain identity" {
     var wire: [64]u8 = undefined;
     const written = (Psk.ImportedIdentity{ .identity = "id", .context = "ctx", .protocol = 0x0304, .kdf = 2 }).write(&wire);
-    try std.testing.expectEqualSlices(u8, "\x00\x02id\x00\x03ctx\x03\x04\x00\x02", written);
+    try expect.equalSlices(u8, "\x00\x02id\x00\x03ctx\x03\x04\x00\x02", written);
     const read = Psk.ImportedIdentity.parse(written).?;
     try std.testing.expectEqualStrings("id", read.identity);
     try std.testing.expectEqualStrings("ctx", read.context);
-    try std.testing.expectEqual(2, read.kdf);
-    try std.testing.expectEqual(null, Psk.ImportedIdentity.parse(wire[0 .. written.len - 1]));
+    try expect.equal(2, read.kdf);
+    try expect.equal(null, Psk.ImportedIdentity.parse(wire[0 .. written.len - 1]));
     var longer: [64]u8 = undefined;
     @memcpy(longer[0..written.len], written);
     longer[written.len] = 0;
-    try std.testing.expectEqual(null, Psk.ImportedIdentity.parse(longer[0 .. written.len + 1]));
-    try std.testing.expectEqual(null, Psk.ImportedIdentity.parse("\x00\x00\x00\x00\x03\x04\x00\x01"));
-    try std.testing.expectEqual(null, Psk.ImportedIdentity.parse("device-7"));
+    try expect.equal(null, Psk.ImportedIdentity.parse(longer[0 .. written.len + 1]));
+    try expect.equal(null, Psk.ImportedIdentity.parse("\x00\x00\x00\x00\x03\x04\x00\x01"));
+    try expect.equal(null, Psk.ImportedIdentity.parse("device-7"));
 }
 
 test "C10 an offered identity whose lengths are near their maximum reads as a plain identity" {
-    try std.testing.expectEqual(null, Psk.ImportedIdentity.parse("\xff\xff\x00\x00"));
-    try std.testing.expectEqual(null, Psk.ImportedIdentity.parse("\xff\xfe\x00\x00"));
-    try std.testing.expectEqual(null, Psk.ImportedIdentity.parse("\x00\x01i\xff\xff\x00\x00"));
-    try std.testing.expectEqual(null, Psk.ImportedIdentity.parse("\x00\x01i\xff\xfa\x00\x00"));
+    try expect.equal(null, Psk.ImportedIdentity.parse("\xff\xff\x00\x00"));
+    try expect.equal(null, Psk.ImportedIdentity.parse("\xff\xfe\x00\x00"));
+    try expect.equal(null, Psk.ImportedIdentity.parse("\x00\x01i\xff\xff\x00\x00"));
+    try expect.equal(null, Psk.ImportedIdentity.parse("\x00\x01i\xff\xfa\x00\x00"));
 }
 
 test "C10 the client's keys are checked: an imported key is TLS 1.3's and not a password, at most four keys, one TLS 1.2 key" {
@@ -141,11 +142,11 @@ test "C10 the client's keys are checked: an imported key is TLS 1.3's and not a 
         .{ .identity = "x", .secret = &key, .version = .tls12, .imported = .{} },
         .{ .identity = "x", .secret = key[0..15], .imported = .{} },
     };
-    for (bad) |psk| try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{psk} }));
+    for (bad) |psk| try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{psk} }));
     const five: [5]Psk.External = @splat(.{ .identity = "x", .secret = &key });
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &five }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &five }));
     const key12: Psk.External = .{ .identity = "x", .secret = key[0..16], .version = .tls12 };
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{ key12, key12 } }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{ key12, key12 } }));
 }
 
 test "C10 an imported key's derivation and binder match values computed apart (RFC 9258 section 5)" {
@@ -164,7 +165,7 @@ test "C10 an imported key's derivation and binder match values computed apart (R
         var out: [48]u8 = undefined;
         Psk.derive(psk, case.transport.prefix(), identity, out[0..case.target.length()]);
         var expected: [48]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, try std.fmt.hexToBytes(&expected, case.expected), out[0..case.target.length()]);
+        try expect.equalSlices(u8, try std.fmt.hexToBytes(&expected, case.expected), out[0..case.target.length()]);
     }
     // The binder of an imported key is under "imp binder": a PSK of 32 bytes 0x42 over the
     // SHA-256 of "hello".
@@ -174,5 +175,5 @@ test "C10 an imported key's derivation and binder match values computed apart (R
     var binder: [32]u8 = undefined;
     K.binderOf(.tls13, .imported, &@as([32]u8, @splat(0x42)), &truncated, &binder);
     var expected: [32]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, try std.fmt.hexToBytes(&expected, "e674edb90ffa8e2d1d2286059d0dffed7364d1c1bc5e6a71b25acc3b084de986"), &binder);
+    try expect.equalSlices(u8, try std.fmt.hexToBytes(&expected, "e674edb90ffa8e2d1d2286059d0dffed7364d1c1bc5e6a71b25acc3b084de986"), &binder);
 }

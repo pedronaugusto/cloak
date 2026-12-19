@@ -2,6 +2,7 @@
 //! serves it, its time proved by DigiCert's timestamp; and that signature tampered with,
 //! byte by byte where each check stands.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const cms = @import("cms.zig");
 const testdata = @import("testdata");
@@ -34,18 +35,18 @@ fn find(needle: []const u8) usize {
 test "the content changed: the digest it signed is not the content's" {
     const copy = try tampered(find("Version:1"));
     defer gpa.free(copy);
-    try std.testing.expectError(error.DigestMismatch, cms.verify(gpa, copy, options));
+    try expect.failure(error.DigestMismatch, cms.verify(gpa, copy, options));
 }
 
 test "the package hash in the signed content changed: refused" {
     const copy = try tampered(find("udU2lh83"));
     defer gpa.free(copy);
-    try std.testing.expectError(error.DigestMismatch, cms.verify(gpa, copy, options));
+    try expect.failure(error.DigestMismatch, cms.verify(gpa, copy, options));
 }
 
 test "another root: the chain is not proved, whoever signed" {
     const other = testdata.file("testing/pki/ca.der");
-    try std.testing.expectError(error.NoTrustedPath, cms.verify(gpa, real, .{ .roots = &.{other} }));
+    try expect.failure(error.NoTrustedPath, cms.verify(gpa, real, .{ .roots = &.{other} }));
 }
 
 test "a signature no timestamp covers, with no time given, is refused" {
@@ -58,7 +59,7 @@ test "a signature no timestamp covers, with no time given, is refused" {
         copy[at + oid.len - 1] = 0x7f;
         from = at + oid.len;
     }
-    try std.testing.expectError(error.TimestampRequired, cms.verify(gpa, copy, options));
+    try expect.failure(error.TimestampRequired, cms.verify(gpa, copy, options));
 }
 
 test "a timestamp changed is refused, not ignored" {
@@ -82,13 +83,13 @@ test "every byte flipped is refused or changes nothing it vouches for" {
             continue;
         };
         try std.testing.expectEqualStrings(clean.content, got.content);
-        try std.testing.expectEqual(clean.time.toNanoseconds(), got.time.toNanoseconds());
+        try expect.equal(clean.time.toNanoseconds(), got.time.toNanoseconds());
     }
     try std.testing.expect(refused > 0);
 }
 
 test "junk and truncation are refused" {
-    try std.testing.expectError(error.InvalidDer, cms.verify(gpa, "not a signature", options));
+    try expect.failure(error.InvalidDer, cms.verify(gpa, "not a signature", options));
     if (cms.verify(gpa, real[0 .. real.len / 2], options)) |_| return error.TestUnexpectedResult else |_| {}
 }
 
@@ -108,7 +109,7 @@ fn changedByte(_: void, case: *shakedown.Case) !void {
     const got = cms.verify(gpa, copy, options) catch return;
     try std.testing.expectEqualStrings(clean.content, got.content);
     try std.testing.expectEqualStrings(clean.signer, got.signer);
-    try std.testing.expectEqual(clean.time.toNanoseconds(), got.time.toNanoseconds());
+    try expect.equal(clean.time.toNanoseconds(), got.time.toNanoseconds());
 }
 
 test "CMS property: a signature cut short anywhere is refused" {

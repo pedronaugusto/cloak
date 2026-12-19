@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const builtin = @import("builtin");
 const Native = @import("NativeVerification.zig");
 const services = @import("services.zig");
@@ -20,7 +21,7 @@ test "F23 catalogue_native_receipt_path_token_and_clock (a native receipt binds 
     try std.testing.expect(receipt.authenticated);
     const late = try Native.init(std.testing.allocator, &budget, request, .{ .anchors = &.{root} });
     defer late.deinit();
-    try std.testing.expectError(error.VerificationExpired, late.take(std.testing.allocator, request, .fromNanoseconds(std.math.maxInt(i96))));
+    try expect.failure(error.VerificationExpired, late.take(std.testing.allocator, request, .fromNanoseconds(std.math.maxInt(i96))));
 }
 
 test "native verification checks a public server against the system's own authorities" {
@@ -51,7 +52,7 @@ test "F23 catalogue_native_receipt_path_token_and_clock (a late native receipt r
     var budget: services.Budget = .init(.{});
     const native = try Native.init(std.testing.allocator, &budget, request, .{ .anchors = &.{testdata.file("verify/fixtures/vectors/p256.der")} });
     defer native.deinit();
-    try std.testing.expectError(error.ValidationTimeChanged, native.take(std.testing.allocator, request, .fromNanoseconds(request.time.nanoseconds - 1)));
+    try expect.failure(error.ValidationTimeChanged, native.take(std.testing.allocator, request, .fromNanoseconds(request.time.nanoseconds - 1)));
 }
 
 test "F26 catalogue_verify_job_cancel_alloc_and_late_result (native completion: owned allocation failures without resize)" {
@@ -81,7 +82,7 @@ test "F26 catalogue_verify_job_cancel_alloc_and_late_result (native completion: 
     var counting = shakedown.alloc.Counting.init(std.testing.allocator);
     for (0..256) |_| {
         try nativeAllocations(counting.allocator());
-        try std.testing.expectEqual(@as(usize, 0), counting.live_bytes);
+        try expect.equal(@as(usize, 0), counting.live_bytes);
     }
     // This fixture's own heap, including the caller receipt, fits the default
     // job reservation. OS-private heap/handles and hostile maxima are not counted.

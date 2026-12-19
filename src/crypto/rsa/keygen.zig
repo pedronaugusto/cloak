@@ -15,6 +15,7 @@
 //! multiplying by e^-1 mod 2^64 limb by limb: d from lambda, dp and dq from p - 1 and q - 1.
 //! qinv = q^(p-2) mod p.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const Secret = aegis.Secret;
 const rsa = @import("../rsa.zig");
@@ -496,9 +497,9 @@ fn bigEndian(buffer: *[rsa.max_half * 8]u8, x: []const u64) []const u8 {
 
 test "Miller-Rabin's rounds are FIPS 186-5 Table B.1's for p and q at each size" {
     // p and q of 1024, 1536 and 2048 bits: 5, 4 and 4 rounds (2^-112, 2^-128, 2^-144).
-    try std.testing.expectEqual(@as(usize, 5), rounds(1024));
-    try std.testing.expectEqual(@as(usize, 4), rounds(1536));
-    try std.testing.expectEqual(@as(usize, 4), rounds(2048));
+    try expect.equal(@as(usize, 5), rounds(1024));
+    try expect.equal(@as(usize, 4), rounds(1536));
+    try expect.equal(@as(usize, 4), rounds(2048));
 }
 
 test "a generation reaches less stack than the depth that scrubs it" {

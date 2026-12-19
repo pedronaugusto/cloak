@@ -1,6 +1,7 @@
 //! The failure catalogue's DTLS rows (design section 17, F77-F82): each a named failure class of
 //! the DTLS registers, run against cloak's datagram carrier.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Pair = @import("../../testing/DatagramPair.zig");
 const Datagram = @import("Datagram.zig");
 const Record = @import("Record.zig");
@@ -60,8 +61,8 @@ test "F77 catalogue_dtls_fragment_arithmetic_and_conflicting_total" {
             try fragment(out[768..1024], 2, 2 << 20, 0, 0, "abc", 903),
         };
         for (hostile) |datagram| try client.receive(datagram, pair.now);
-        try std.testing.expectEqual(@as(usize, 0), client.partials.items.len);
-        try std.testing.expectEqual(@as(usize, 0), client.partial_bytes);
+        try expect.equal(@as(usize, 0), client.partials.items.len);
+        try expect.equal(@as(usize, 0), client.partial_bytes);
         // The genuine datagrams in reverse order, each after a forged copy with its last byte
         // changed; before them a plaintext piece of message 1 that claims another total.
         try client.receive(try fragment(out[1024..1280], 11, 7, 1, 0, "zz", 904), pair.now);
@@ -80,8 +81,8 @@ test "F77 catalogue_dtls_fragment_arithmetic_and_conflicting_total" {
         try std.testing.expect(client.failure() == null);
         // The handshake completes from there: every message reached the engine whole, once.
         try pair.run();
-        try std.testing.expectEqual(Datagram.Phase.connected, client.phase());
-        try std.testing.expectEqual(Datagram.Phase.connected, pair.server.dtls.phase());
+        try expect.equal(Datagram.Phase.connected, client.phase());
+        try expect.equal(Datagram.Phase.connected, pair.server.dtls.phase());
     }
 }
 
@@ -97,7 +98,7 @@ test "F78 catalogue_dtls_duplicate_replay_and_message_order" {
         var copy: [256]u8 = undefined;
         @memcpy(copy[0..record.len], record);
         try pair.server.dtls.receive(copy[0..record.len], pair.now);
-        try std.testing.expectEqualSlices(u8, "once", pair.server.dtls.read().?);
+        try expect.equalSlices(u8, "once", pair.server.dtls.read().?);
         @memcpy(copy[0..record.len], record);
         try pair.server.dtls.receive(copy[0..record.len], pair.now);
         try std.testing.expect(pair.server.dtls.read() == null);
@@ -111,9 +112,9 @@ test "F78 catalogue_dtls_duplicate_replay_and_message_order" {
             try pair.server.dtls.receive(try fragment(&hostile, 1, 3, sequence, 0, "abc", 77), pair.now);
         }
         try std.testing.expect(pair.server.dtls.failure() == null);
-        try std.testing.expectEqual(@as(usize, 0), pair.server.dtls.partials.items.len);
+        try expect.equal(@as(usize, 0), pair.server.dtls.partials.items.len);
         try pair.exchange(&pair.client, "still");
-        try std.testing.expectEqualSlices(u8, "still", pair.server.received.items[pair.server.received.items.len - 1]);
+        try expect.equalSlices(u8, "still", pair.server.received.items[pair.server.received.items.len - 1]);
     }
 }
 
@@ -133,8 +134,8 @@ test "F79 catalogue_dtls_timer_during_suspended_flight" {
         try pair.server.dtls.setMtu(256);
         try pair.client.dtls.setMtu(256);
         try pair.run();
-        try std.testing.expectEqual(Datagram.Phase.connected, pair.client.dtls.phase());
-        try std.testing.expectEqual(Datagram.Phase.connected, pair.server.dtls.phase());
+        try expect.equal(Datagram.Phase.connected, pair.client.dtls.phase());
+        try expect.equal(Datagram.Phase.connected, pair.server.dtls.phase());
     }
     // A peer that never answers: the client retransmits at most seven times, then gives up.
     var lonely = try Datagram.client(gpa, .{ .identity = .none, .verify = .none });
@@ -150,9 +151,9 @@ test "F79 catalogue_dtls_timer_during_suspended_flight" {
         if (lonely.phase() == .failed) break;
         now = lonely.timeout() orelse break;
     }
-    try std.testing.expectEqual(Datagram.Phase.failed, lonely.phase());
-    try std.testing.expectEqual(@as(?Datagram.Error, error.HandshakeTimeout), lonely.failure());
-    try std.testing.expectEqual(@as(usize, 8), sent);
+    try expect.equal(Datagram.Phase.failed, lonely.phase());
+    try expect.equal(@as(?Datagram.Error, error.HandshakeTimeout), lonely.failure());
+    try expect.equal(@as(usize, 8), sent);
 }
 
 test "F80 catalogue_dtls_client_random_cookie_and_amplification at the association: an unproven server sends at most three times what it received" {
@@ -206,7 +207,7 @@ test "F81 catalogue_dtls_short_aead_ccm_tag_and_survival at the association: for
         try std.testing.expect(pair.server.dtls.read() == null);
         @memcpy(out[0..record.len], keep[0..record.len]);
         try pair.server.dtls.receive(out[0..record.len], pair.now);
-        try std.testing.expectEqualSlices(u8, "genuine", pair.server.dtls.read().?);
+        try expect.equalSlices(u8, "genuine", pair.server.dtls.read().?);
     }
 }
 
@@ -218,7 +219,7 @@ test "F81 catalogue_dtls_short_aead_ccm_tag_and_survival: a CCM_8 key ends its a
         const pair = try Pair.init(gpa, .{ .client_suites = &.{suite}, .server_suites = &.{suite} });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(suite, pair.server.dtls.info().?.suite);
+        try expect.equal(suite, pair.server.dtls.info().?.suite);
         var out: [256]u8 = undefined;
         const record = try pair.client.dtls.write("genuine", &out);
         var keep: [256]u8 = undefined;
@@ -232,14 +233,14 @@ test "F81 catalogue_dtls_short_aead_ccm_tag_and_survival: a CCM_8 key ends its a
         try std.testing.expect(pair.server.dtls.failure() == null);
         @memcpy(out[0..record.len], keep[0..record.len]);
         try pair.server.dtls.receive(out[0..record.len], pair.now);
-        try std.testing.expectEqualSlices(u8, "genuine", pair.server.dtls.read().?);
+        try expect.equalSlices(u8, "genuine", pair.server.dtls.read().?);
         // The next record, forged: its sequence is fresh, so the forgery reaches the tag.
         const second = try pair.client.dtls.write("genuine", &out);
         @memcpy(forged[0..second.len], second);
         forged[second.len - 1] ^= 0x80;
         if (suite == .ecdhe_ecdsa_aes_128_ccm_8) {
-            try std.testing.expectError(error.ForgeryLimit, pair.server.dtls.receive(forged[0..record.len], pair.now));
-            try std.testing.expectEqual(error.ForgeryLimit, pair.server.dtls.failure().?);
+            try expect.failure(error.ForgeryLimit, pair.server.dtls.receive(forged[0..record.len], pair.now));
+            try expect.equal(error.ForgeryLimit, pair.server.dtls.failure().?);
         } else {
             try pair.server.dtls.receive(forged[0..record.len], pair.now);
             try std.testing.expect(pair.server.dtls.failure() == null);
@@ -269,17 +270,17 @@ test "F82 catalogue_dtls_corruption_renegotiation_and_reset" {
         const datagram = (try fresh.send(&hello, pair.now)).?;
         try pair.server.dtls.receive(datagram, pair.now);
         try std.testing.expect(pair.server.dtls.failure() == null);
-        try std.testing.expectEqual(Datagram.Phase.connected, pair.server.dtls.phase());
+        try expect.equal(Datagram.Phase.connected, pair.server.dtls.phase());
         @memcpy(out[0..record.len], keep[0..record.len]);
         try pair.server.dtls.receive(out[0..record.len], pair.now);
-        try std.testing.expectEqualSlices(u8, "before", pair.server.dtls.read().?);
+        try expect.equalSlices(u8, "before", pair.server.dtls.read().?);
         // A new server association: the old one's record opens nothing there.
         var other = try Datagram.server(gpa, pair.serverOptions(), .{});
         defer other.deinit();
         @memcpy(out[0..record.len], keep[0..record.len]);
         try other.receive(out[0..record.len], pair.now);
         try std.testing.expect(other.read() == null);
-        try std.testing.expectEqual(Datagram.Phase.handshaking, other.phase());
+        try expect.equal(Datagram.Phase.handshaking, other.phase());
     }
 }
 
@@ -320,7 +321,7 @@ test "F115 catalogue_dtls_retry_reordered_hello (a DTLS 1.3 server takes a secon
     defer pair.deinit();
     // The first hello, answered statelessly with a retry request that carries the cookie.
     _ = try pair.step();
-    try std.testing.expectEqual(@as(usize, 1), pair.cookie_answers);
+    try expect.equal(@as(usize, 1), pair.cookie_answers);
     const answer = pair.client.inbox.orderedRemove(0);
     defer gpa.free(answer.bytes);
     try pair.client.dtls.receive(answer.bytes, pair.now);
@@ -334,6 +335,6 @@ test "F115 catalogue_dtls_retry_reordered_hello (a DTLS 1.3 server takes a secon
     try std.testing.expect(pair.server_ready);
     try std.testing.expect(pair.server.dtls.failure() == null);
     const flight = pair.client.inbox.items[0].bytes;
-    try std.testing.expectEqual(@as(u8, 22), flight[0]);
-    try std.testing.expectEqual(@as(u8, 2), flight[Record.header12]);
+    try expect.equal(@as(u8, 22), flight[0]);
+    try expect.equal(@as(u8, 2), flight[Record.header12]);
 }

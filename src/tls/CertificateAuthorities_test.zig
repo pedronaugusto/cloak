@@ -2,6 +2,7 @@
 //! client and a cloak server: the names each end sends, and each end's credential choice taking
 //! them as a preference, never a refusal.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../testing/Duo.zig");
 const certificates = @import("../certificates.zig");
 const Authorities = @import("handshake/Authorities.zig");
@@ -40,10 +41,10 @@ test "F139 catalogue_server_credential_by_named_authority (the server answers wi
         const duo = try Duo.init(gpa, .{ .cert = .p256, .server_also = &.{.ct_plain}, .client_authorities = case.names, .server_max = case.server_max });
         defer duo.deinit();
         try duo.handshake();
-        try std.testing.expectEqual(digest(case.leaf), duo.peer_leaf[0]);
+        try expect.equal(digest(case.leaf), duo.peer_leaf[0]);
         // Each end reports what it presented: the server its choice, the client, not asked, none.
-        try std.testing.expectEqual(@as(?u8, case.index), duo.server.info().?.credential);
-        try std.testing.expectEqual(@as(?u8, null), duo.client.info().?.credential);
+        try expect.equal(@as(?u8, case.index), duo.server.info().?.credential);
+        try expect.equal(@as(?u8, null), duo.client.info().?.credential);
     }
 }
 
@@ -61,9 +62,9 @@ test "F140 catalogue_client_credential_by_named_authority (the client answers wi
         defer duo.deinit();
         try duo.handshake();
         try std.testing.expect(duo.server.info().?.peer_authenticated);
-        try std.testing.expectEqual(digest(case.leaf), duo.peer_leaf[1]);
-        try std.testing.expectEqual(@as(?u8, case.index), duo.client.info().?.credential);
-        try std.testing.expectEqual(@as(?u8, 0), duo.server.info().?.credential);
+        try expect.equal(digest(case.leaf), duo.peer_leaf[1]);
+        try expect.equal(@as(?u8, case.index), duo.client.info().?.credential);
+        try expect.equal(@as(?u8, 0), duo.server.info().?.credential);
     }
     // Asked and holding none: an empty Certificate presents no credential, in either version.
     for ([_]@import("crypto/Suite.zig").Version{ .tls13, .tls12 }) |version| {
@@ -71,7 +72,7 @@ test "F140 catalogue_client_credential_by_named_authority (the client answers wi
         defer duo.deinit();
         try duo.handshake();
         try std.testing.expect(!duo.server.info().?.peer_authenticated);
-        try std.testing.expectEqual(@as(?u8, null), duo.client.info().?.credential);
+        try expect.equal(@as(?u8, null), duo.client.info().?.credential);
     }
     // After the handshake (RFC 8446 section 4.6.2): each request is answered by its names.
     const duo = try Duo.init(gpa, .{ .client_cert = true, .client_second = true, .client_post_auth = true, .server_post_auth = true, .server_authorities = &.{dc} });
@@ -79,10 +80,10 @@ test "F140 catalogue_client_credential_by_named_authority (the client answers wi
     try duo.handshake();
     _ = try duo.server.requestCertificate();
     try duo.pump();
-    try std.testing.expectEqual(Connection.PostAuthOutcome{ .generation = 1, .authenticated = true }, duo.server.postAuthentication().?);
-    try std.testing.expectEqual(digest(pki.dc_client), duo.peer_leaf[1]);
+    try expect.equal(Connection.PostAuthOutcome{ .generation = 1, .authenticated = true }, duo.server.postAuthentication().?);
+    try expect.equal(digest(pki.dc_client), duo.peer_leaf[1]);
     // `Info.credential` is the handshake's: a post-handshake answer leaves it.
-    try std.testing.expectEqual(@as(?u8, null), duo.client.info().?.credential);
+    try expect.equal(@as(?u8, null), duo.client.info().?.credential);
 }
 
 test "C7 certificate_authorities is sent only when listed, bounded, and only where TLS 1.3 is offered" {
@@ -95,22 +96,22 @@ test "C7 certificate_authorities is sent only when listed, bounded, and only whe
         var expected: [512]u8 = undefined;
         std.mem.writeInt(u16, expected[0..2], @intCast(names[0].len), .big);
         @memcpy(expected[2..][0..names[0].len], names[0]);
-        try std.testing.expectEqualSlices(u8, expected[0 .. 2 + names[0].len], hello.authorities.?);
+        try expect.equalSlices(u8, expected[0 .. 2 + names[0].len], hello.authorities.?);
     }
     {
         const duo = try Duo.init(gpa, .{});
         defer duo.deinit();
         try duo.serveClient();
-        try std.testing.expectEqual(@as(?[]const u8, null), (try ClientHello.parse(duo.client.output()[5..], .stream)).authorities);
+        try expect.equal(@as(?[]const u8, null), (try ClientHello.parse(duo.client.output()[5..], .stream)).authorities);
     }
     // A TLS 1.2-only hello has no such extension; a name that is no DER Name, or names past the
     // bound, are configuration errors; so are names at a server that never asks for a certificate.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_authorities = names, .client_max = .tls12 }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_authorities = &.{"\x30\x01"} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_authorities = names, .client_max = .tls12 }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_authorities = &.{"\x30\x01"} }));
     const many: [Authorities.max_bytes / 8][]const u8 = @splat(subject(pki.ca));
     try std.testing.expect(Authorities.wireLength(&many) > Authorities.max_bytes);
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_authorities = &many }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_authorities = names }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_authorities = &many }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_authorities = names }));
 }
 
 test "C7 a client's credentials are at most 32, of either form or both" {
@@ -119,7 +120,7 @@ test "C7 a client's credentials are at most 32, of either form or both" {
     const chain = try certificates.ClientAuth.init(gpa, &.{ pki.client, pki.ca }, key, .{});
     defer chain.deinit();
     const too_many: [33]Connection.ClientCredential = @splat(.{ .auth = chain });
-    try std.testing.expectError(error.InvalidOptions, Connection.client(gpa, .{ .identity = .{ .dns = "example.com" }, .verify = .none, .credentials = &too_many }));
+    try expect.failure(error.InvalidOptions, Connection.client(gpa, .{ .identity = .{ .dns = "example.com" }, .verify = .none, .credentials = &too_many }));
     var fine = try Connection.client(gpa, .{ .identity = .{ .dns = "example.com" }, .verify = .none, .credentials = too_many[0..32] });
     fine.deinit();
     // Both forms (RFC 7250): client_certificate_type lists them as they first appear, and the
@@ -138,8 +139,8 @@ test "C7 a client's credentials are at most 32, of either form or both" {
             try duo.handshake();
             const server = duo.server.info().?;
             try std.testing.expect(server.peer_authenticated);
-            try std.testing.expectEqual(@as(?u16, if (case.server_pins) 0 else null), server.pin);
-            try std.testing.expectEqual(@as(?u8, case.index), duo.client.info().?.credential);
+            try expect.equal(@as(?u16, if (case.server_pins) 0 else null), server.pin);
+            try expect.equal(@as(?u8, case.index), duo.client.info().?.credential);
         }
     }
 }
@@ -160,18 +161,18 @@ test "C7 a credential that must match an issuer is chosen only when the peer nam
         const duo = try Duo.init(gpa, .{ .cert = .p256, .server_also = &.{.ct_plain}, .server_must_match = true, .client_authorities = case.names });
         defer duo.deinit();
         try duo.handshake();
-        try std.testing.expectEqual(@as(?u8, case.index), duo.server.info().?.credential);
+        try expect.equal(@as(?u8, case.index), duo.server.info().?.credential);
     }
     // A server whose only credential must match and is not named has none to answer with.
     const none = try Duo.init(gpa, .{ .cert = .p256, .server_must_match = true, .client_authorities = &.{elsewhere} });
     defer none.deinit();
-    try std.testing.expectError(error.NoMatchingIssuer, none.handshake());
+    try expect.failure(error.NoMatchingIssuer, none.handshake());
     // A client's first must match the request's names: unnamed, it answers with the second.
     for ([_]bool{ false, true }) |named| {
         const dc = subject(pki.dc_ca);
         const duo = try Duo.init(gpa, .{ .client_cert = true, .client_second = true, .client_must_match = true, .client_auth = .required, .server_authorities = if (named) &.{subject(pki.ca)} else &.{dc} });
         defer duo.deinit();
         try duo.handshake();
-        try std.testing.expectEqual(@as(?u8, if (named) 0 else 1), duo.client.info().?.credential);
+        try expect.equal(@as(?u8, if (named) 0 else 1), duo.client.info().?.credential);
     }
 }

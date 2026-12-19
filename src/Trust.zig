@@ -1,5 +1,6 @@
 //! A mutable trust builder and immutable, retained trust snapshots.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const bound = @import("limit.zig");
 const aegis = @import("aegis");
 const types = @import("types.zig");
@@ -378,12 +379,12 @@ test "trust bundles name their roots in text before each one" {
     defer trust.deinit();
     const root = @import("testdata").file("credentials/testdata/p256.cert.pem");
     try trust.addPem("##\n## Bundle of CA Root Certificates\n##\n\nWork root\n=========\n" ++ root, .{});
-    try std.testing.expectEqual(@as(usize, 1), trust.roots.items.len);
+    try expect.equal(@as(usize, 1), trust.roots.items.len);
     // A system bundle passes over a block of another kind; a named file refuses it.
     const key = "-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----\n";
     var system = Trust.init(std.testing.allocator);
     defer system.deinit();
     try importPem(true, &system, "# key\n" ++ key ++ "# Work root\n" ++ root, .{});
-    try std.testing.expectEqual(@as(usize, 1), system.roots.items.len);
-    try std.testing.expectError(error.InvalidPem, trust.addPem(key ++ root, .{}));
+    try expect.equal(@as(usize, 1), system.roots.items.len);
+    try expect.failure(error.InvalidPem, trust.addPem(key ++ root, .{}));
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const inputs = @import("../../testing/inputs.zig");
 const Handshake = @import("Handshake.zig");
@@ -18,30 +19,30 @@ test "C3 quic roles agree for every suite and group and hand off matching secret
             try pair.run();
             const c = pair.client.secrets.items;
             const s = pair.server.secrets.items;
-            try std.testing.expectEqual(@as(usize, 4), c.len);
-            try std.testing.expectEqual(@as(usize, 4), s.len);
+            try expect.equal(@as(usize, 4), c.len);
+            try expect.equal(@as(usize, 4), s.len);
             // What one side writes at a level the other reads.
             for (c) |mine| {
                 const theirs = for (s) |candidate| {
                     if (candidate.level == mine.level and candidate.direction != mine.direction) break candidate;
                 } else return error.MissingSecret;
-                try std.testing.expectEqualSlices(u8, mine.bytes[0..mine.len], theirs.bytes[0..theirs.len]);
+                try expect.equalSlices(u8, mine.bytes[0..mine.len], theirs.bytes[0..theirs.len]);
             }
-            try std.testing.expectEqualSlices(u8, "server-params", pair.client.peer_parameters.items);
-            try std.testing.expectEqualSlices(u8, "client-params", pair.server.peer_parameters.items);
+            try expect.equalSlices(u8, "server-params", pair.client.peer_parameters.items);
+            try expect.equalSlices(u8, "client-params", pair.server.peer_parameters.items);
             const ci = pair.client.hs.info().?;
             const si = pair.server.hs.info().?;
-            try std.testing.expectEqual(group, ci.group);
-            try std.testing.expectEqual(group, si.group);
-            try std.testing.expectEqualSlices(u8, "h3", si.alpn);
-            try std.testing.expectEqualSlices(u8, "example.com", si.server_name);
+            try expect.equal(group, ci.group);
+            try expect.equal(group, si.group);
+            try expect.equalSlices(u8, "h3", si.alpn);
+            try expect.equalSlices(u8, "example.com", si.server_name);
             var ours: [16]u8 = undefined;
             var theirs: [16]u8 = undefined;
             try pair.client.hs.exportKeyingMaterial(&ours, "EXPERIMENTAL quic", "");
             try pair.server.hs.exportKeyingMaterial(&theirs, "EXPERIMENTAL quic", "");
-            try std.testing.expectEqualSlices(u8, &theirs, &ours);
+            try expect.equalSlices(u8, &theirs, &ours);
             // Cloak signed with the credential's key: no signing request reached the driver.
-            try std.testing.expectEqual(@as(usize, 0), pair.server.signed);
+            try expect.equal(@as(usize, 0), pair.server.signed);
         }
     }
 }
@@ -53,7 +54,7 @@ test "C3 quic server events install a level before data is sent at it" {
     // p: client parameters; w,r: handshake keys; d: ServerHello; d: server flight; w: app write;
     // r: app read once the client's Finished is expected; the client Finished completes it.
     std.debug.print("\nC3 quic server events {s} client events {s}\n", .{ pair.server.events.items, pair.client.events.items });
-    try std.testing.expectEqualSlices(u8, "pdwrddddwra", pair.server.events.items);
+    try expect.equalSlices(u8, "pdwrddddwra", pair.server.events.items);
 }
 
 test "C3 quic server accepts a client certificate and rejects what is missing or untrusted" {
@@ -62,8 +63,8 @@ test "C3 quic server accepts a client certificate and rejects what is missing or
         defer pair.deinit();
         try pair.run();
         try std.testing.expect(pair.server.hs.info().?.peer_authenticated);
-        try std.testing.expectEqual(@as(usize, 1), pair.server.verified);
-        try std.testing.expectEqual(@as(usize, 0), pair.client.signed);
+        try expect.equal(@as(usize, 1), pair.server.verified);
+        try expect.equal(@as(usize, 0), pair.client.signed);
     }
     {
         // Keys held elsewhere: both roles ask the driver to sign.
@@ -71,22 +72,22 @@ test "C3 quic server accepts a client certificate and rejects what is missing or
         defer pair.deinit();
         try pair.run();
         try std.testing.expect(pair.server.hs.info().?.peer_authenticated);
-        try std.testing.expectEqual(@as(usize, 1), pair.server.signed);
-        try std.testing.expectEqual(@as(usize, 1), pair.client.signed);
+        try expect.equal(@as(usize, 1), pair.server.signed);
+        try expect.equal(@as(usize, 1), pair.client.signed);
     }
     {
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .mutual_without_identity = true });
         defer pair.deinit();
-        try std.testing.expectError(error.CertificateRequired, pair.run());
+        try expect.failure(error.CertificateRequired, pair.run());
         try std.testing.expect(!pair.server.authenticated);
         try std.testing.expect(pair.server.hs.info() == null);
-        try std.testing.expectEqual(@as(?Alert, .certificate_required), pair.server.hs.failure());
+        try expect.equal(@as(?Alert, .certificate_required), pair.server.hs.failure());
     }
     {
         // The client does not trust the server chain.
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .distrust = true });
         defer pair.deinit();
-        try std.testing.expectError(error.VerificationRejected, pair.run());
+        try expect.failure(error.VerificationRejected, pair.run());
         try std.testing.expect(!pair.client.authenticated);
         for (pair.client.secrets.items) |secret| try std.testing.expect(secret.level != .application);
     }
@@ -96,17 +97,17 @@ test "C3 quic rejected parameters end the handshake on either side" {
     {
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .reject_client_parameters = true });
         defer pair.deinit();
-        try std.testing.expectError(error.Closed, pair.run());
-        try std.testing.expectEqual(@as(?Alert, .illegal_parameter), pair.server.alert);
+        try expect.failure(error.Closed, pair.run());
+        try expect.equal(@as(?Alert, .illegal_parameter), pair.server.alert);
         try std.testing.expect(pair.server.hs.info() == null);
         // The server never wrote a flight or an application secret before accepting.
-        try std.testing.expectEqual(@as(usize, 0), pair.server.secrets.items.len);
-        try std.testing.expectEqual(@as(usize, 0), pair.client.inbox[1].items.len);
+        try expect.equal(@as(usize, 0), pair.server.secrets.items.len);
+        try expect.equal(@as(usize, 0), pair.client.inbox[1].items.len);
     }
     {
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .reject_server_parameters = true });
         defer pair.deinit();
-        try std.testing.expectError(error.Closed, pair.run());
+        try expect.failure(error.Closed, pair.run());
         try std.testing.expect(!pair.client.authenticated and !pair.server.authenticated);
     }
 }
@@ -120,7 +121,7 @@ test "C3 quic server refuses what it cannot serve" {
     inline for (cases) |case| {
         const pair = try P.init(std.testing.allocator, case.options);
         defer pair.deinit();
-        try std.testing.expectError(case.err, pair.run());
+        try expect.failure(case.err, pair.run());
         try std.testing.expect(!pair.server.authenticated);
         try std.testing.expect(pair.server.hs.info() == null);
         try std.testing.expect(pair.server.hs.failure() != null);
@@ -132,7 +133,7 @@ test "C3 quic server retries a group the client did not send a share for" {
     const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .client_groups = &.{ .x25519, .p256 }, .server_groups = &.{.p256} });
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectEqual(Group.p256, pair.server.hs.info().?.group);
+    try expect.equal(Group.p256, pair.server.hs.info().?.group);
     // The client sent two hellos; the server answered each at the initial level.
     var data: usize = 0;
     for (pair.server.events.items) |tag| {
@@ -160,7 +161,7 @@ test "C3 quic server enforces levels and alignment" {
         _ = try pair.drain(&pair.client, &pair.server);
         const hello = try std.testing.allocator.dupe(u8, pair.server.inbox[0].items);
         defer std.testing.allocator.free(hello);
-        try std.testing.expectError(error.WrongEpoch, pair.server.hs.receive(.handshake, hello));
+        try expect.failure(error.WrongEpoch, pair.server.hs.receive(.handshake, hello));
     }
     // Trailing bytes after the ClientHello in the same call, and more at the initial level later.
     {
@@ -173,23 +174,23 @@ test "C3 quic server enforces levels and alignment" {
         defer std.testing.allocator.free(longer);
         @memcpy(longer[0..hello.len], hello);
         @memcpy(longer[hello.len..], &[_]u8{ 20, 0, 0, 0 });
-        try std.testing.expectError(error.RecordAlignment, pair.server.hs.receive(.initial, longer));
+        try expect.failure(error.RecordAlignment, pair.server.hs.receive(.initial, longer));
     }
     // After the handshake: no post-handshake message exists for a server in QUIC.
     {
         const pair = try P.init(std.testing.allocator, .{});
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectError(error.UnexpectedMessage, pair.server.hs.receive(.application, "\x18\x00\x00\x01\x00"));
-        try std.testing.expectError(error.Closed, pair.server.hs.receive(.application, "x"));
+        try expect.failure(error.UnexpectedMessage, pair.server.hs.receive(.application, "\x18\x00\x00\x01\x00"));
+        try expect.failure(error.Closed, pair.server.hs.receive(.application, "x"));
     }
 }
 
 test "C3 quic server options require application protocols and credentials" {
-    try std.testing.expectError(error.InvalidOptions, Handshake.server(std.testing.allocator, .{ .credentials = &.{}, .parameters = "", .alpn = &.{"h3"} }));
+    try expect.failure(error.InvalidOptions, Handshake.server(std.testing.allocator, .{ .credentials = &.{}, .parameters = "", .alpn = &.{"h3"} }));
     const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{});
     defer pair.deinit();
-    try std.testing.expectError(error.InvalidOptions, Handshake.server(std.testing.allocator, .{ .credentials = &.{.{ .identity = pair.server_identity }}, .parameters = "", .alpn = &.{} }));
+    try expect.failure(error.InvalidOptions, Handshake.server(std.testing.allocator, .{ .credentials = &.{.{ .identity = pair.server_identity }}, .parameters = "", .alpn = &.{} }));
 }
 
 test "C3 fuzz quic server input at every level never authenticates" {

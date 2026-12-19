@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Pbe = @import("Pbe.zig");
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
 
@@ -10,9 +11,9 @@ test "credential PBE PKCS#12 KDF matches RFC 7292 appendix B's known answers" {
     // whose sum leaves a leading zero byte.
     var key: [24]u8 = undefined;
     try Pbe.pkcs12Kdf(Sha1, gpa, 1, try password.bmpForm(), "\xff\xff\xff\xff\xff\xff\xff\xff", 2048, &key);
-    try std.testing.expectEqualSlices(u8, "\x7c\xd9\xfd\x3e\x2b\x3b\xe7\x69\x1a\x44\xe3\xbe\xf0\xf9\xea\x0f\xb9\xb8\x97\xd4\xe3\x25\xd9\xd1", &key);
+    try expect.equalSlices(u8, "\x7c\xd9\xfd\x3e\x2b\x3b\xe7\x69\x1a\x44\xe3\xbe\xf0\xf9\xea\x0f\xb9\xb8\x97\xd4\xe3\x25\xd9\xd1", &key);
     try Pbe.pkcs12Kdf(Sha1, gpa, 1, "\x00\x00", "\xf3\x7e\x05\xb5\x18\x32\x4b\x4b", 2048, &key);
-    try std.testing.expectEqualSlices(u8, "\x00\xf7\x59\xff\x47\xd1\x4d\xd0\x36\x65\xd5\x94\x3c\xb3\xc4\xa3\x9a\x25\x55\xc0\x2a\xed\x66\xe1", &key);
+    try expect.equalSlices(u8, "\x00\xf7\x59\xff\x47\xd1\x4d\xd0\x36\x65\xd5\x94\x3c\xb3\xc4\xa3\x9a\x25\x55\xc0\x2a\xed\x66\xe1", &key);
 }
 
 test "credential PBE passwords become NUL-terminated UTF-16BE with surrogate pairs" {
@@ -27,7 +28,7 @@ test "credential PBE passwords become NUL-terminated UTF-16BE with surrogate pai
     for (cases) |c| {
         var password = try Pbe.Password.init(gpa, c.utf8, c.absent, .{});
         defer password.deinit(gpa);
-        if (c.bmp) |bmp| try std.testing.expectEqualSlices(u8, bmp, try password.bmpForm()) else try std.testing.expectError(error.InvalidPassword, password.bmpForm());
+        if (c.bmp) |bmp| try expect.equalSlices(u8, bmp, try password.bmpForm()) else try expect.failure(error.InvalidPassword, password.bmpForm());
     }
-    try std.testing.expectError(error.KdfLimit, Pbe.Password.init(gpa, "xxxxx", false, .{ .password_bytes = 4 }));
+    try expect.failure(error.KdfLimit, Pbe.Password.init(gpa, "xxxxx", false, .{ .password_bytes = 4 }));
 }

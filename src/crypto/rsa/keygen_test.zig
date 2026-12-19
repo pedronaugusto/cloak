@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const keygen = @import("keygen.zig");
 const rsa = @import("../rsa.zig");
 const Rsa = @import("../../credentials/Rsa.zig");
@@ -65,7 +66,7 @@ test "a remainder by a small prime is the integer's" {
             var rest = try Managed.init(gpa);
             defer rest.deinit();
             try quotient.divTrunc(&rest, &whole, &divisor);
-            try std.testing.expectEqual(try rest.toConst().toInt(u32), keygen.remainder(&x, q));
+            try expect.equal(try rest.toConst().toInt(u32), keygen.remainder(&x, q));
         }
     }
 }
@@ -129,7 +130,7 @@ test "a division by a small factor of a multiple of it is exact" {
         try toLimbsWide(&product, &limbs);
         var out: [16]u64 = undefined;
         keygen.divideSmall(&out, &limbs, g);
-        try std.testing.expectEqualSlices(u64, &x, &out);
+        try expect.equalSlices(u64, &x, &out);
     }
 }
 
@@ -212,7 +213,7 @@ test "a Miller-Rabin base is between 2 and w - 2" {
         .{ .x = w, .in = false },
         .{ .x = .{ 0, 0x8000_0000_0000_0000 }, .in = false },
     };
-    for (cases) |case| try std.testing.expectEqual(case.in, keygen.inBaseRange(&case.x, &w));
+    for (cases) |case| try expect.equal(case.in, keygen.inBaseRange(&case.x, &w));
 }
 
 test "near 2^64, 2^128, 2^256 and 2^1024, the kernel's verdicts are std's" {
@@ -235,7 +236,7 @@ test "near 2^64, 2^128, 2^256 and 2^1024, the kernel's verdicts are std's" {
                 try std.testing.expect(!ours);
                 continue;
             }
-            try std.testing.expectEqual(try stdProbablePrime(&bytes, 20), ours);
+            try expect.equal(try stdProbablePrime(&bytes, 20), ours);
             if (ours) primes += 1 else composites += 1;
         }
         try std.testing.expect(primes > 0 and composites > 0);
@@ -293,15 +294,15 @@ fn expectKey(size: keygen.Size, seed: u8) !void {
     const q = numbers[4];
     const bits = @backingInt(size);
     // n has exactly the size's bits; each factor half of them, its top two set, 7 mod 8.
-    try std.testing.expectEqual(bits / 8, n.len);
+    try expect.equal(bits / 8, n.len);
     try std.testing.expect(n[0] & 0x80 != 0);
     for ([_][]const u8{ p, q }) |factor| {
-        try std.testing.expectEqual(bits / 16, factor.len);
+        try expect.equal(bits / 16, factor.len);
         try std.testing.expect(factor[0] & 0xc0 == 0xc0);
-        try std.testing.expectEqual(@as(u8, 7), factor[factor.len - 1] & 7);
+        try expect.equal(@as(u8, 7), factor[factor.len - 1] & 7);
         try std.testing.expect(try stdProbablePrime(factor, 20));
     }
-    try std.testing.expectEqualSlices(u8, &.{ 0x01, 0x00, 0x01 }, numbers[1]);
+    try expect.equalSlices(u8, &.{ 0x01, 0x00, 0x01 }, numbers[1]);
     // The numbers agree with each other as a parsed key's must.
     var key_owner: Secret(Rsa.Key) = .init(undefined);
     defer key_owner.deinit();
@@ -323,7 +324,7 @@ fn expectKey(size: keygen.Size, seed: u8) !void {
     const expected = try modulus.powWithEncodedExponent(try M.Fe.fromBytes(modulus, m[0..n.len], .big), numbers[2], .big);
     var theirs: [rsa.max_bytes]u8 = undefined;
     try expected.toBytes(theirs[0..n.len], .big);
-    try std.testing.expectEqualSlices(u8, theirs[0..n.len], ours[0..n.len]);
+    try expect.equalSlices(u8, theirs[0..n.len], ours[0..n.len]);
 }
 
 test "a generated 2048-bit key is one a parsed key would be, of primes std finds prime" {
@@ -339,7 +340,7 @@ test "a source gives one key: the same draws make the same numbers" {
     var second: Drbg = .init(7);
     try keygen.generate(.@"2048", &first, a_owner.exposeMut());
     try keygen.generate(.@"2048", &second, b_owner.exposeMut());
-    for (a_owner.exposeMut().slices(), b_owner.exposeMut().slices()) |a, b| try std.testing.expectEqualSlices(u8, a, b);
+    for (a_owner.exposeMut().slices(), b_owner.exposeMut().slices()) |a, b| try expect.equalSlices(u8, a, b);
 }
 
 test "a source that fails is EntropyUnavailable, at its first draw and in the middle" {
@@ -347,10 +348,10 @@ test "a source that fails is EntropyUnavailable, at its first draw and in the mi
     defer integers_owner.deinit();
     var first: Drbg = .init(8);
     first.fails_at = 1;
-    try std.testing.expectError(error.EntropyUnavailable, keygen.generate(.@"2048", &first, integers_owner.exposeMut()));
+    try expect.failure(error.EntropyUnavailable, keygen.generate(.@"2048", &first, integers_owner.exposeMut()));
     var later: Drbg = .init(8);
     later.fails_at = 50;
-    try std.testing.expectError(error.EntropyUnavailable, keygen.generate(.@"2048", &later, integers_owner.exposeMut()));
+    try expect.failure(error.EntropyUnavailable, keygen.generate(.@"2048", &later, integers_owner.exposeMut()));
 }
 
 test "generated 3072- and 4096-bit keys are ones a parsed key would be" {

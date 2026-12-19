@@ -3,6 +3,7 @@
 //! against the scripted server (its own exchange code, from std's primitives), cloak against
 //! cloak, over DTLS, and the policies: hybrid-only, TLS 1.2, the default offer.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Group = @import("crypto/Group.zig").Group;
 const Suite13 = @import("crypto/Suite.zig").Suite13;
 const Pair = @import("../testing/Pair.zig").Pair;
@@ -16,13 +17,13 @@ fn againstPeer(comptime suite: Suite13, group: Group, require_hybrid: bool) !voi
     defer pair.deinit();
     try pair.handshake();
     const info = pair.conn.info().?;
-    try std.testing.expectEqual(group, info.group);
+    try expect.equal(group, info.group);
     try std.testing.expect(info.peer_authenticated and pair.peer.client_finished_ok);
     var ours: [24]u8 = undefined;
     var theirs: [24]u8 = undefined;
     try pair.conn.exportKeyingMaterial(&ours, "EXPERIMENTAL cloak", "pq");
     try pair.peer.exportKey(&theirs, "EXPERIMENTAL cloak", "pq");
-    try std.testing.expectEqualSlices(u8, &theirs, &ours);
+    try expect.equalSlices(u8, &theirs, &ours);
 }
 
 test "C10 the NIST hybrids against an independent server, over a retry request, hybrid-only too" {
@@ -41,27 +42,27 @@ test "C10 cloak to cloak: a client sharing a NIST hybrid first, and a server pre
             const duo = try Duo.init(gpa, .{ .client_groups = &.{group}, .server_groups = &.{ group, .x25519 } });
             defer duo.deinit();
             try duo.handshake();
-            try std.testing.expectEqual(group, duo.client.info().?.group);
-            try std.testing.expectEqual(group, duo.server.info().?.group);
+            try expect.equal(group, duo.client.info().?.group);
+            try expect.equal(group, duo.server.info().?.group);
         }
         // The server wants it, the client offered it without a share: one retry request.
         {
             const duo = try Duo.init(gpa, .{ .server_groups = &.{group}, .client_groups = &.{ .x25519_mlkem768, .x25519, group } });
             defer duo.deinit();
             try duo.handshake();
-            try std.testing.expectEqual(group, duo.client.info().?.group);
+            try expect.equal(group, duo.client.info().?.group);
         }
     }
 }
 
 test "F91 catalogue_pq_group_specific_layout_and_auth_policy (no hybrid in TLS 1.2)" {
     // A TLS 1.2 client with only a hybrid group has nothing to agree on.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_max = .tls12, .client_groups = &.{.secp256r1_mlkem768}, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_max = .tls12, .client_groups = &.{.secp256r1_mlkem768}, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }));
     // A TLS 1.2 server never picks a hybrid: the client's P-256 is chosen.
     const duo = try Duo.init(gpa, .{ .client_max = .tls12, .client_groups = &.{ .secp384r1_mlkem1024, .p256 }, .server_groups = &.{ .secp384r1_mlkem1024, .p256 } });
     defer duo.deinit();
     try duo.handshake();
-    try std.testing.expectEqual(.p256, duo.client.info().?.group);
+    try expect.equal(.p256, duo.client.info().?.group);
 }
 
 // Pure ML-KEM (MLKEM768, MLKEM1024; draft-ietf-tls-mlkem): opt-in groups for a policy that wants
@@ -77,12 +78,12 @@ test "C10 pure ML-KEM against an independent server: shared first, and over a re
                 defer pair.deinit();
                 try pair.handshake();
                 try std.testing.expect(pair.peer.seen.sharedGroup(group) and !pair.peer.sent_retry);
-                try std.testing.expectEqual(group, pair.conn.info().?.group);
+                try expect.equal(group, pair.conn.info().?.group);
                 var ours: [24]u8 = undefined;
                 var theirs: [24]u8 = undefined;
                 try pair.conn.exportKeyingMaterial(&ours, "EXPERIMENTAL cloak", "mlkem");
                 try pair.peer.exportKey(&theirs, "EXPERIMENTAL cloak", "mlkem");
-                try std.testing.expectEqualSlices(u8, &theirs, &ours);
+                try expect.equalSlices(u8, &theirs, &ours);
             }
             // Listed after the default groups, it is asked for.
             {
@@ -90,7 +91,7 @@ test "C10 pure ML-KEM against an independent server: shared first, and over a re
                 defer pair.deinit();
                 try pair.handshake();
                 try std.testing.expect(pair.peer.sent_retry);
-                try std.testing.expectEqual(group, pair.conn.info().?.group);
+                try expect.equal(group, pair.conn.info().?.group);
             }
         }
     }
@@ -102,14 +103,14 @@ test "C10 pure ML-KEM cloak to cloak: a client listing only it, and a server pre
             const duo = try Duo.init(gpa, .{ .client_groups = &.{group}, .server_groups = &.{ .x25519_mlkem768, group } });
             defer duo.deinit();
             try duo.handshake();
-            try std.testing.expectEqual(group, duo.client.info().?.group);
-            try std.testing.expectEqual(group, duo.server.info().?.group);
+            try expect.equal(group, duo.client.info().?.group);
+            try expect.equal(group, duo.server.info().?.group);
         }
         {
             const duo = try Duo.init(gpa, .{ .server_groups = &.{group}, .client_groups = &.{ .x25519_mlkem768, .x25519, group } });
             defer duo.deinit();
             try duo.handshake();
-            try std.testing.expectEqual(group, duo.client.info().?.group);
+            try expect.equal(group, duo.client.info().?.group);
         }
     }
 }
@@ -125,21 +126,21 @@ test "C10 every post-quantum group over DTLS 1.3, listed alone or after X25519, 
             const pair = try DatagramPair.init(gpa, .{ .client_suites = tls13, .server_suites = tls13, .groups = &.{group} });
             defer pair.deinit();
             try pair.run();
-            try std.testing.expectEqual(group, pair.client.dtls.info().?.group);
-            try std.testing.expectEqual(group, pair.server.dtls.info().?.group);
+            try expect.equal(group, pair.client.dtls.info().?.group);
+            try expect.equal(group, pair.server.dtls.info().?.group);
         }
         {
             const pair = try DatagramPair.init(gpa, .{ .client_suites = tls13, .server_suites = tls13, .groups = &.{ .x25519, group }, .server_groups = &.{group} });
             defer pair.deinit();
             try pair.run();
-            try std.testing.expectEqual(group, pair.client.dtls.info().?.group);
+            try expect.equal(group, pair.client.dtls.info().?.group);
         }
         {
             // A server on a validated path, without cookies, asks for the group by its own retry request.
             const pair = try DatagramPair.init(gpa, .{ .client_suites = tls13, .server_suites = tls13, .groups = &.{group}, .admission = .validated });
             defer pair.deinit();
             try pair.run();
-            try std.testing.expectEqual(group, pair.client.dtls.info().?.group);
+            try expect.equal(group, pair.client.dtls.info().?.group);
         }
     }
 }
@@ -155,39 +156,39 @@ test "F91 catalogue_pq_group_specific_layout_and_auth_policy (pure ML-KEM: opt-i
         @import("quic.zig").Handshake.Options,   @import("quic.zig").Handshake.ServerOptions,
         @import("dtls/Datagram.zig").Options,    @import("dtls/Datagram.zig").ServerOptions,
         Hello.Options,                           @import("handshake/Server.zig").Options,
-    }) |T| try std.testing.expectEqual(Group.default, defaultGroups(T));
+    }) |T| try expect.equal(Group.default, defaultGroups(T));
     // `require_hybrid` means a hybrid: a list of only pure groups cannot meet it.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_groups = &.{.mlkem1024}, .client_require_hybrid = true }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_groups = &.{.mlkem1024}, .server_require_hybrid = true }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_groups = &.{.mlkem1024}, .client_require_hybrid = true }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_groups = &.{.mlkem1024}, .server_require_hybrid = true }));
     // A hybrid-only server whose preferred group is pure refuses to select it.
     {
         const duo = try Duo.init(gpa, .{ .client_groups = &.{.mlkem1024}, .server_groups = &.{ .mlkem1024, .x25519_mlkem768 }, .server_require_hybrid = true });
         defer duo.deinit();
-        try std.testing.expectError(error.HybridRequired, duo.handshake());
+        try expect.failure(error.HybridRequired, duo.handshake());
     }
     // A hybrid-only client refuses a server that asks for a pure group it also listed.
     {
         const P = Pair(.aes_128_gcm_sha256);
         const pair = try P.init(gpa, .{ .group = .mlkem1024, .retry = .mlkem1024 }, .{ .groups = &.{ .x25519_mlkem768, .mlkem1024 }, .require_hybrid = true });
         defer pair.deinit();
-        try std.testing.expectError(error.HybridRequired, pair.handshake());
+        try expect.failure(error.HybridRequired, pair.handshake());
     }
     // TLS 1.2 has no ML-KEM: an offer with no classical group does not offer TLS 1.2 at all, and a
     // TLS 1.2-only one is refused.
     try std.testing.expect(!(Hello.Options{ .groups = &.{ .mlkem768, .x25519_mlkem768 } }).allows12());
     try std.testing.expect((Hello.Options{ .groups = &.{ .mlkem768, .p256 } }).allows12());
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_max = .tls12, .client_groups = &.{.mlkem768}, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_max = .tls12, .client_groups = &.{.mlkem768}, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }));
     {
         const duo = try Duo.init(gpa, .{ .client_max = .tls12, .client_groups = &.{ .mlkem1024, .p256 }, .server_groups = &.{ .mlkem1024, .p256 } });
         defer duo.deinit();
         try duo.handshake();
-        try std.testing.expectEqual(.p256, duo.client.info().?.group);
+        try expect.equal(.p256, duo.client.info().?.group);
     }
     // A server listing only pure groups does not speak TLS 1.2: a TLS 1.2 client meets no version.
     {
         const duo = try Duo.init(gpa, .{ .client_max = .tls12, .client_groups = &.{.p256}, .server_groups = &.{.mlkem1024} });
         defer duo.deinit();
-        try std.testing.expectError(error.UnsupportedVersion, duo.handshake());
+        try expect.failure(error.UnsupportedVersion, duo.handshake());
     }
 }
 
@@ -221,7 +222,7 @@ test "F131 catalogue_key_shares_in_group_order (the hello's key shares follow su
             if (count != 0) try std.testing.expect(at > last);
             last = at;
         }
-        try std.testing.expectEqual(@as(usize, 2), count);
+        try expect.equal(@as(usize, 2), count);
     }
 }
 
@@ -253,9 +254,9 @@ test "C10 initial key shares by the caller's order: the first post-quantum or hy
         var count: usize = 0;
         while (shares.len != 0) : (count += 1) {
             try std.testing.expect(count < case.shares.len);
-            try std.testing.expectEqual(@backingInt(case.shares[count]), std.mem.readInt(u16, shares[0..2], .big));
+            try expect.equal(@backingInt(case.shares[count]), std.mem.readInt(u16, shares[0..2], .big));
             shares = shares[4 + std.mem.readInt(u16, shares[2..4], .big) ..];
         }
-        try std.testing.expectEqual(case.shares.len, count);
+        try expect.equal(case.shares.len, count);
     }
 }

@@ -1,6 +1,7 @@
 //! Encrypted Client Hello end to end, cloak client against cloak server, and the failure
 //! catalogue's ECH rows (F75, F76).
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const certificates = @import("../certificates.zig");
 const types = certificates.types;
@@ -28,8 +29,8 @@ fn connect(options: Duo.Options) !*Duo {
 
 fn roundTrip(duo: *Duo) !void {
     var out: [16]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, "inner", try duo.echo(&duo.client, &duo.server, "inner", &out));
-    try std.testing.expectEqualSlices(u8, "back", try duo.echo(&duo.server, &duo.client, "back", &out));
+    try expect.equalSlices(u8, "inner", try duo.echo(&duo.client, &duo.server, "inner", &out));
+    try expect.equalSlices(u8, "back", try duo.echo(&duo.server, &duo.client, "back", &out));
 }
 
 test "C6 ECH accepted for every TLS 1.3 suite: the inner name is served, both ends agree" {
@@ -44,7 +45,7 @@ test "C6 ECH accepted for every TLS 1.3 suite: the inner name is served, both en
         try std.testing.expect(client.ech_accepted and server.ech_accepted);
         try std.testing.expect(client.peer_authenticated);
         try std.testing.expectEqualStrings("example.com", server.server_name);
-        try std.testing.expectEqual(Suite.from13(suite.tls13().?), client.suite);
+        try expect.equal(Suite.from13(suite.tls13().?), client.suite);
         try roundTrip(duo);
     }
 }
@@ -57,7 +58,7 @@ test "C6 ECH accepted across a retry request, and with one-byte delivery" {
         const duo = try connect(.{ .seed = 5, .server_groups = &.{.p256}, .chunk = chunk, .client_ech = .{ .config_list = keys.list }, .server_ech = &.{keys.key()} });
         defer duo.deinit();
         try std.testing.expect(duo.client.info().?.ech_accepted and duo.server.info().?.ech_accepted);
-        try std.testing.expectEqual(.p256, duo.client.info().?.group);
+        try expect.equal(.p256, duo.client.info().?.group);
         try roundTrip(duo);
     }
 }
@@ -112,16 +113,16 @@ test "C6 ECH required: a client offers only TLS 1.3, and a config list with noth
     {
         const duo = try Duo.init(gpa, .{ .server_max = .tls12, .client_ech = .{ .config_list = keys.list } });
         defer duo.deinit();
-        try std.testing.expectError(error.UnsupportedVersion, duo.handshake());
+        try expect.failure(error.UnsupportedVersion, duo.handshake());
     }
     // Lists without a usable config: garbage, an unknown version, an IPv4-like public name.
     var bad = keys.list_buf;
     bad[2] = 0xfe;
     bad[3] = 0x0c;
     for ([_][]const u8{ "", &.{ 0, 1, 0 }, bad[0..keys.list.len] }) |list| {
-        try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_ech = .{ .config_list = list } }));
+        try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_ech = .{ .config_list = list } }));
     }
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_max = .tls12, .client_ech = .{ .config_list = keys.list } }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_max = .tls12, .client_ech = .{ .config_list = keys.list } }));
 }
 
 /// A client with `client` keys' config against a server with `server` keys: the server cannot
@@ -132,7 +133,7 @@ fn rejected(client: *const Keys, server: *const Keys, options: Duo.Options) !*Du
     with.server_ech = &.{server.key()};
     const duo = try Duo.init(gpa, with);
     errdefer duo.deinit();
-    try std.testing.expectError(error.EchRejected, duo.handshake());
+    try expect.failure(error.EchRejected, duo.handshake());
     return duo;
 }
 
@@ -154,14 +155,14 @@ test "F75 catalogue_ech_rejection_no_target_authority" {
     {
         const duo = try rejected(&stale, &current, .{ .cache = &cache, .tickets = &tickets, .client_auth = .required, .client_cert = true });
         defer duo.deinit();
-        try std.testing.expectEqualSlices(u8, current.list, duo.client.echRetryConfigs().?);
-        try std.testing.expectEqual(null, duo.client.info());
+        try expect.equalSlices(u8, current.list, duo.client.echRetryConfigs().?);
+        try expect.equal(null, duo.client.info());
         try std.testing.expect(duo.client.phase() == .failed);
-        try std.testing.expectEqual(Alert.ech_required, duo.client.diagnostics().alert_sent.?);
-        try std.testing.expectEqual(0, duo.client.readable().len);
+        try expect.equal(Alert.ech_required, duo.client.diagnostics().alert_sent.?);
+        try expect.equal(0, duo.client.readable().len);
         var out: [8]u8 = undefined;
-        try std.testing.expectError(error.WrongPhase, duo.client.exportKeyingMaterial(&out, "label", ""));
-        try std.testing.expectEqual(0, cache.count());
+        try expect.failure(error.WrongPhase, duo.client.exportKeyingMaterial(&out, "label", ""));
+        try expect.equal(0, cache.count());
         // The server never saw a certificate: the outer handshake asked for one and the client
         // answered with an empty Certificate (F154), which this server requires.
         try std.testing.expect(duo.server.phase() != .connected);
@@ -170,7 +171,7 @@ test "F75 catalogue_ech_rejection_no_target_authority" {
     {
         const duo = try rejected(&stale, &current, .{ .server_groups = &.{.p256} });
         defer duo.deinit();
-        try std.testing.expectEqualSlices(u8, current.list, duo.client.echRetryConfigs().?);
+        try expect.equalSlices(u8, current.list, duo.client.echRetryConfigs().?);
     }
     // A server whose keys are all off the retry list securely disables ECH: authenticated,
     // empty retry configs.
@@ -179,15 +180,15 @@ test "F75 catalogue_ech_rejection_no_target_authority" {
         server_key.retry = false;
         const duo = try Duo.init(gpa, .{ .client_ech = .{ .config_list = stale.list }, .server_ech = &.{server_key} });
         defer duo.deinit();
-        try std.testing.expectError(error.EchRejected, duo.handshake());
-        try std.testing.expectEqual(0, duo.client.echRetryConfigs().?.len);
+        try expect.failure(error.EchRejected, duo.handshake());
+        try expect.equal(0, duo.client.echRetryConfigs().?.len);
     }
     // A server without ECH at all: the same.
     {
         const duo = try Duo.init(gpa, .{ .client_ech = .{ .config_list = stale.list } });
         defer duo.deinit();
-        try std.testing.expectError(error.EchRejected, duo.handshake());
-        try std.testing.expectEqual(0, duo.client.echRetryConfigs().?.len);
+        try expect.failure(error.EchRejected, duo.handshake());
+        try expect.equal(0, duo.client.echRetryConfigs().?.len);
     }
     // The public name not authenticated (the certificate does not carry it): the handshake
     // fails as any failed verification does, and the retry configs are never released.
@@ -197,21 +198,21 @@ test "F75 catalogue_ech_rejection_no_target_authority" {
         defer other.deinit();
         const duo = try Duo.init(gpa, .{ .client_ech = .{ .config_list = other.list }, .server_ech = &.{current.key()} });
         defer duo.deinit();
-        try std.testing.expectError(error.VerificationRejected, duo.handshake());
-        try std.testing.expectEqual(null, duo.client.echRetryConfigs());
+        try expect.failure(error.VerificationRejected, duo.handshake());
+        try expect.equal(null, duo.client.echRetryConfigs());
     }
     // An unverifying client cannot authenticate the public name: no retry configs either.
     {
         const duo = try rejected(&stale, &current, .{ .client_verify_none = true });
         defer duo.deinit();
-        try std.testing.expectEqual(null, duo.client.echRetryConfigs());
+        try expect.equal(null, duo.client.echRetryConfigs());
     }
     // The origin's pins do not apply to the public name, and do not authenticate it either.
     {
         const pin: [32]u8 = @splat(0x5a);
         const duo = try rejected(&stale, &current, .{ .pins = &.{pin} });
         defer duo.deinit();
-        try std.testing.expectEqualSlices(u8, current.list, duo.client.echRetryConfigs().?);
+        try expect.equalSlices(u8, current.list, duo.client.echRetryConfigs().?);
     }
 }
 
@@ -228,13 +229,13 @@ test "C6 ECH GREASE looks like ECH and changes nothing, with or without a retry 
         try std.testing.expect(!duo.client.info().?.ech_accepted and !duo.server.info().?.ech_accepted);
         try std.testing.expect(duo.client.info().?.peer_authenticated);
         try std.testing.expectEqualStrings("example.com", duo.server.info().?.server_name);
-        try std.testing.expectEqual(null, duo.client.echRetryConfigs());
+        try expect.equal(null, duo.client.echRetryConfigs());
         try roundTrip(duo);
     };
     // GREASE rides on TLS 1.2 offers too, and a TLS 1.2 server ignores it.
     const duo = try connect(.{ .client_ech = .grease, .server_max = .tls12 });
     defer duo.deinit();
-    try std.testing.expectEqual(.tls12, duo.client.info().?.version);
+    try expect.equal(.tls12, duo.client.info().?.version);
 }
 
 const ClientHello = @import("handshake/ClientHello.zig");
@@ -275,7 +276,7 @@ test "F76 catalogue_ech_outer_psk_identity_and_guess_oracle" {
         defer duo.deinit();
         try std.testing.expect(duo.client.info().?.ech_accepted);
     }
-    try std.testing.expectEqual(2, cache.count());
+    try expect.equal(2, cache.count());
 
     // The second resumes inside ECH. On the wire: the public name, never the true one, and a PSK
     // offer that is no ticket of this server.
@@ -324,7 +325,7 @@ test "F76 catalogue_ech_outer_psk_identity_and_guess_oracle" {
         try std.testing.expect(server.scratch.?.ech.status == .rejected and !server.resumed);
         // The client's transcript holds the hello it sent, not the edited one: the handshake
         // keys differ and its first protected record fails, as for any edited hello.
-        try std.testing.expectError(error.BadRecord, duo.handshake());
+        try expect.failure(error.BadRecord, duo.handshake());
     }
 }
 
@@ -357,8 +358,8 @@ test "F75 a retry request that accepted ECH binds the ServerHello to accept it t
     try duo.handshakeUntilServerFlight();
     try duo.deliverServer();
     try duo.deliverEdited(&unchanged);
-    try std.testing.expectError(error.IllegalParameter, duo.deliverServerEdited(&flipConfirmation));
-    try std.testing.expectEqual(Alert.illegal_parameter, duo.client.diagnostics().alert_sent.?);
+    try expect.failure(error.IllegalParameter, duo.deliverServerEdited(&flipConfirmation));
+    try expect.equal(Alert.illegal_parameter, duo.client.diagnostics().alert_sent.?);
 }
 
 fn unchanged(_: []u8) void {}
@@ -381,7 +382,7 @@ test "C6 ECH server: a tampered outer hello is not decrypted, a tampered second 
     {
         const duo = try Duo.init(gpa, options);
         defer duo.deinit();
-        try std.testing.expectError(error.IllegalParameter, duo.deliverEdited(&innerType));
+        try expect.failure(error.IllegalParameter, duo.deliverEdited(&innerType));
     }
     // After a retry request that accepted ECH, the second outer hello must open under the first
     // one's context: a flipped payload byte is decrypt_error.
@@ -392,8 +393,8 @@ test "C6 ECH server: a tampered outer hello is not decrypted, a tampered second 
         defer duo.deinit();
         try duo.handshakeUntilServerFlight();
         try duo.deliverServer();
-        try std.testing.expectError(error.EchDecryptFailed, duo.deliverEdited(&flipLast));
-        try std.testing.expectEqual(Alert.decrypt_error, duo.server.diagnostics().alert_sent.?);
+        try expect.failure(error.EchDecryptFailed, duo.deliverEdited(&flipLast));
+        try expect.equal(Alert.decrypt_error, duo.server.diagnostics().alert_sent.?);
     }
 }
 
@@ -416,11 +417,11 @@ test "F154 catalogue_ech_rejection_answers_a_certificate_request" {
     const duo = try rejected(&stale, &current, .{ .client_auth = .required, .client_cert = true });
     defer duo.deinit();
     // The server fails on the empty Certificate it requires: the pump's error is that failure.
-    try std.testing.expectError(error.CertificateRequired, duo.pump());
+    try expect.failure(error.CertificateRequired, duo.pump());
     // The server took the client's empty Certificate, and a server requiring one refuses it.
-    try std.testing.expectEqual(@as(?Alert, .certificate_required), duo.server.diagnostics().alert_sent);
-    try std.testing.expectEqualSlices(u8, current.list, duo.client.echRetryConfigs().?);
-    try std.testing.expectEqual(Alert.ech_required, duo.client.diagnostics().alert_sent.?);
+    try expect.equal(@as(?Alert, .certificate_required), duo.server.diagnostics().alert_sent);
+    try expect.equalSlices(u8, current.list, duo.client.echRetryConfigs().?);
+    try expect.equal(Alert.ech_required, duo.client.diagnostics().alert_sent.?);
 }
 
 test "C6 ECH session: a rejection fails open and hands the caller the retry configs" {
@@ -443,7 +444,7 @@ test "C6 ECH session: a rejection fails open and hands the caller the retry conf
     var write_buffer: [256]u8 = undefined;
     var retry: []u8 = undefined;
     var report: Session.Diagnostics = undefined;
-    try std.testing.expectError(error.EchRejected, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, .{
+    try expect.failure(error.EchRejected, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, .{
         .identity = .{ .dns = "example.com" },
         .trust = .{ .snapshot = snapshot },
         .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
@@ -453,6 +454,6 @@ test "C6 ECH session: a rejection fails open and hands the caller the retry conf
     }));
     defer gpa.free(retry);
     // Authenticated as the public name, with no configs offered: ECH securely disabled.
-    try std.testing.expectEqual(0, retry.len);
-    try std.testing.expectEqual(Alert.ech_required, report.alert_sent.?);
+    try expect.equal(0, retry.len);
+    try expect.equal(Alert.ech_required, report.alert_sent.?);
 }

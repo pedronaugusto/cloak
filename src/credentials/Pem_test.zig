@@ -1,16 +1,17 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const Pem = @import("Pem.zig");
 test "credential PEM strict armor and bounded inputs" {
     @setRuntimeSafety(true);
     var pem = Pem.init("junk-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----");
-    try std.testing.expectError(error.InvalidPem, pem.next(std.testing.allocator, 1024));
+    try expect.failure(error.InvalidPem, pem.next(std.testing.allocator, 1024));
     pem = Pem.init("-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----");
-    try std.testing.expectError(error.InputLimit, pem.next(std.testing.allocator, 8));
+    try expect.failure(error.InputLimit, pem.next(std.testing.allocator, 8));
     var block = (try pem.next(std.testing.allocator, 1024)).?;
     defer block.deinit(std.testing.allocator);
-    try std.testing.expectEqualSlices(u8, &.{0}, block.der);
-    try std.testing.expectEqual(@as(?Pem.Block, null), try pem.next(std.testing.allocator, 1024));
+    try expect.equalSlices(u8, &.{0}, block.der);
+    try expect.equal(@as(?Pem.Block, null), try pem.next(std.testing.allocator, 1024));
 }
 test "credential PEM skips text before a block and refuses text after the last" {
     @setRuntimeSafety(true);
@@ -21,16 +22,16 @@ test "credential PEM skips text before a block and refuses text after the last" 
         "# second\n  -----BEGIN CERTIFICATE-----\nAQ==\n-----END CERTIFICATE-----\n" ++ "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n");
     var first = (try pem.next(gpa, 1024)).?;
     defer first.deinit(gpa);
-    try std.testing.expectEqualSlices(u8, &.{0}, first.der);
+    try expect.equalSlices(u8, &.{0}, first.der);
     var second = (try pem.next(gpa, 1024)).?;
     defer second.deinit(gpa);
     try std.testing.expectEqualStrings("CERTIFICATE", second.label);
-    try std.testing.expectEqualSlices(u8, &.{1}, second.der);
-    try std.testing.expectEqual(@as(?Pem.Block, null), try pem.next(gpa, 1024));
+    try expect.equalSlices(u8, &.{1}, second.der);
+    try expect.equal(@as(?Pem.Block, null), try pem.next(gpa, 1024));
     pem = Pem.init("-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----\njunk\n");
     var only = (try pem.next(gpa, 1024)).?;
     defer only.deinit(gpa);
-    try std.testing.expectError(error.InvalidPem, pem.next(gpa, 1024));
+    try expect.failure(error.InvalidPem, pem.next(gpa, 1024));
 }
 test "credential PEM allocation failures" {
     @setRuntimeSafety(true);
@@ -47,9 +48,9 @@ fn parse(gpa: std.mem.Allocator) !void {
 test "F06 catalogue_key_import_failure_and_kdf_budget (the armor limit precedes the whitespace scan)" {
     @setRuntimeSafety(true);
     var pem = Pem.init("                  ");
-    try std.testing.expectError(error.InputLimit, pem.next(std.testing.failing_allocator, 8));
+    try expect.failure(error.InputLimit, pem.next(std.testing.failing_allocator, 8));
     pem = Pem.init("        ");
-    try std.testing.expectEqual(@as(?Pem.Block, null), try pem.next(std.testing.failing_allocator, 8));
+    try expect.equal(@as(?Pem.Block, null), try pem.next(std.testing.failing_allocator, 8));
 }
 
 // Observe erasure at the domain boundary where known synthetic private armor
@@ -100,8 +101,8 @@ test "F06 catalogue_key_import_failure_and_kdf_budget (owned PEM buffers clear b
     var erasure: Erasure = .{ .backing = no_resize.allocator() };
     try std.testing.checkAllAllocationFailures(erasure.allocator(), erased, .{});
     try std.testing.expect(erasure.observed >= 4);
-    try std.testing.expectEqual(@as(usize, 0), erasure.dirty);
-    try std.testing.expectEqual(erasure.observed, erasure.zeros);
+    try expect.equal(@as(usize, 0), erasure.dirty);
+    try expect.equal(erasure.observed, erasure.zeros);
 }
 fn erased(gpa: std.mem.Allocator) !void {
     @setRuntimeSafety(true);

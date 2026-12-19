@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const nist = @import("nist.zig");
 const s2n = @import("s2n.zig");
 
@@ -36,32 +37,32 @@ fn Check(comptime curve: nist.Curve) type {
                 const b: V = if (pair) e[i % e.len] else random.int(V) % p;
                 const x = try F.fromBytes(&encode(a));
                 const y = try F.fromBytes(&encode(b));
-                try std.testing.expectEqual(a, decode(x.toBytes()));
-                try std.testing.expectEqual(@as(V, @intCast((@as(W, a) * b) % p)), decode(x.mul(&y).toBytes()));
-                try std.testing.expectEqual(@as(V, @intCast((@as(W, a) * a) % p)), decode(x.sqr().toBytes()));
-                try std.testing.expectEqual(@as(V, @intCast((@as(W, a) + b) % p)), decode(x.add(&y).toBytes()));
-                try std.testing.expectEqual(@as(V, @intCast((@as(W, a) + p - b) % p)), decode(x.sub(&y).toBytes()));
-                try std.testing.expectEqual(@as(V, @intCast((p - @as(W, a)) % p)), decode(x.neg().toBytes()));
-                try std.testing.expectEqual(a == 0, x.isZero());
-                try std.testing.expectEqual(a == b, x.eql(&y));
+                try expect.equal(a, decode(x.toBytes()));
+                try expect.equal(@as(V, @intCast((@as(W, a) * b) % p)), decode(x.mul(&y).toBytes()));
+                try expect.equal(@as(V, @intCast((@as(W, a) * a) % p)), decode(x.sqr().toBytes()));
+                try expect.equal(@as(V, @intCast((@as(W, a) + b) % p)), decode(x.add(&y).toBytes()));
+                try expect.equal(@as(V, @intCast((@as(W, a) + p - b) % p)), decode(x.sub(&y).toBytes()));
+                try expect.equal(@as(V, @intCast((p - @as(W, a)) % p)), decode(x.neg().toBytes()));
+                try expect.equal(a == 0, x.isZero());
+                try expect.equal(a == b, x.eql(&y));
                 if (i % 16 == 0 or pair) {
                     const inverse = x.invert();
                     if (a == 0) {
                         try std.testing.expect(inverse.isZero());
                     } else {
-                        try std.testing.expectEqual(@as(V, 1), decode(x.mul(&inverse).toBytes()));
+                        try expect.equal(@as(V, 1), decode(x.mul(&inverse).toBytes()));
                     }
                 }
             }
         }
 
         fn encodings(comptime F: type) !void {
-            try std.testing.expectError(error.NonCanonical, F.fromBytes(&encode(p)));
-            try std.testing.expectError(error.NonCanonical, F.fromBytes(&encode(p + 1)));
-            try std.testing.expectError(error.NonCanonical, F.fromBytes(&encode(std.math.maxInt(V))));
+            try expect.failure(error.NonCanonical, F.fromBytes(&encode(p)));
+            try expect.failure(error.NonCanonical, F.fromBytes(&encode(p + 1)));
+            try expect.failure(error.NonCanonical, F.fromBytes(&encode(std.math.maxInt(V))));
             _ = try F.fromBytes(&encode(p - 1));
             try std.testing.expect(F.one.mul(&F.one).eql(&F.one));
-            try std.testing.expectEqual(@as(V, 1), decode(F.one.toBytes()));
+            try expect.equal(@as(V, 1), decode(F.one.toBytes()));
             try std.testing.expect(F.zero.isZero());
             try std.testing.expect(F.select(0, &F.one, &F.zero).eql(&F.one));
             try std.testing.expect(F.select(std.math.maxInt(u64), &F.one, &F.zero).isZero());
@@ -79,13 +80,13 @@ fn Check(comptime curve: nist.Curve) type {
                 const fb = try Fiat.fromBytes(&encode(b));
                 const x = try S.fromBytes(&encode(a));
                 const y = try S.fromBytes(&encode(b));
-                try std.testing.expectEqualSlices(u64, &fa.limbs, &x.limbs);
-                try std.testing.expectEqualSlices(u64, &fa.mul(&fb).limbs, &x.mul(&y).limbs);
-                try std.testing.expectEqualSlices(u64, &fa.sqr().limbs, &x.sqr().limbs);
-                try std.testing.expectEqualSlices(u64, &fa.add(&fb).limbs, &x.add(&y).limbs);
-                try std.testing.expectEqualSlices(u64, &fa.sub(&fb).limbs, &x.sub(&y).limbs);
-                try std.testing.expectEqualSlices(u64, &fa.neg().limbs, &x.neg().limbs);
-                if (i % 16 == 0 or pair) try std.testing.expectEqualSlices(u64, &fa.invert().limbs, &x.invert().limbs);
+                try expect.equalSlices(u64, &fa.limbs, &x.limbs);
+                try expect.equalSlices(u64, &fa.mul(&fb).limbs, &x.mul(&y).limbs);
+                try expect.equalSlices(u64, &fa.sqr().limbs, &x.sqr().limbs);
+                try expect.equalSlices(u64, &fa.add(&fb).limbs, &x.add(&y).limbs);
+                try expect.equalSlices(u64, &fa.sub(&fb).limbs, &x.sub(&y).limbs);
+                try expect.equalSlices(u64, &fa.neg().limbs, &x.neg().limbs);
+                if (i % 16 == 0 or pair) try expect.equalSlices(u64, &fa.invert().limbs, &x.invert().limbs);
             }
         }
     };

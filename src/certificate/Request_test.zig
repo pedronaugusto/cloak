@@ -1,6 +1,7 @@
 //! PKCS#10 requests read as a CA reads hostile input: each malformed shape refused, and a
 //! well-formed one read whatever its other attributes.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Request = @import("Request.zig");
 const Template = @import("Template.zig");
 const Builder = @import("../wire/Builder.zig");
@@ -64,9 +65,9 @@ test "a request is read with its requested extensions, past attributes that ask 
     } }, key.publicKeyInfo(&buffer));
     defer gpa.free(der);
     const parsed = try Request.parse(der, .{});
-    try std.testing.expectEqual(@as(usize, 1), parsed.extension_count);
+    try expect.equal(@as(usize, 1), parsed.extension_count);
     try std.testing.expect(parsed.extension(san) != null);
-    try std.testing.expectEqualSlices(u8, key.publicKeyInfo(&buffer), parsed.spki);
+    try expect.equalSlices(u8, key.publicKeyInfo(&buffer), parsed.spki);
 }
 
 test "a request of another version, two extension requests, an empty value set, an extension twice or a FALSE written out is refused" {
@@ -84,7 +85,7 @@ test "a request of another version, two extension requests, an empty value set, 
     for (cases) |case| {
         const der = try build(case.shape, spki);
         defer gpa.free(der);
-        try std.testing.expectError(case.err, Request.parse(der, .{}));
+        try expect.failure(case.err, Request.parse(der, .{}));
     }
 }
 
@@ -116,7 +117,7 @@ test "requests OpenSSL and Go wrote are read, their signatures verified and thei
         try Issue.verifyRequest(&request);
         // OpenSSL writes the common name as a UTF8String, Go as a PrintableString.
         try std.testing.expect(std.mem.endsWith(u8, request.subject, "api.example.com"));
-        try std.testing.expectEqualSlices(u8, "\x30\x11\x82\x0fapi.example.com", request.extension(san).?.value);
+        try expect.equalSlices(u8, "\x30\x11\x82\x0fapi.example.com", request.extension(san).?.value);
         // A signature byte changed is a request its key did not sign.
         const flipped = try gpa.dupe(u8, der);
         defer gpa.free(flipped);

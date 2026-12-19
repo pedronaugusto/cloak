@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const V = @import("../types.zig").Verification;
 const T = @import("../types.zig");
 test "receipt owns path and reference and rejects another pending request" {
@@ -9,10 +10,10 @@ test "receipt owns path and reference and rejects another pending request" {
     try receipt.check(request);
     var empty = request;
     empty.chain = &.{};
-    try std.testing.expectError(error.WrongVerificationRequest, receipt.check(empty));
+    try expect.failure(error.WrongVerificationRequest, receipt.check(empty));
     input[0] = 'z';
     try std.testing.expectEqualStrings("ab", receipt.path[0]);
-    try std.testing.expectError(error.WrongVerificationRequest, receipt.check(request));
+    try expect.failure(error.WrongVerificationRequest, receipt.check(request));
 }
 
 test "F11 catalogue_untrusted_self_signed_and_verifier_error (receipts are bounded, and verification none never claims authentication)" {
@@ -22,6 +23,6 @@ test "F11 catalogue_untrusted_self_signed_and_verifier_error (receipts are bound
     try std.testing.expect(!receipt.authenticated);
     var capped = request;
     capped.limits.receipt_bytes = .fromRaw(2);
-    try std.testing.expectError(error.VerificationLimit, V.init(std.testing.allocator, capped, request.chain, true, .fromNanoseconds(2 * std.time.ns_per_s)));
-    try std.testing.expectError(error.VerificationLimit, V.init(std.testing.allocator, request, &.{}, true, .fromNanoseconds(2 * std.time.ns_per_s)));
+    try expect.failure(error.VerificationLimit, V.init(std.testing.allocator, capped, request.chain, true, .fromNanoseconds(2 * std.time.ns_per_s)));
+    try expect.failure(error.VerificationLimit, V.init(std.testing.allocator, request, &.{}, true, .fromNanoseconds(2 * std.time.ns_per_s)));
 }

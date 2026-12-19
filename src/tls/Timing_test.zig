@@ -3,6 +3,7 @@
 //! (`zig build timing`) found std's X25519 timed apart by its secret on an Apple M3 without the
 //! mode; these check the mode is on where cloak calls back into its caller mid-computation.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const Pair = @import("../testing/Pair.zig").Pair;
 const ServerPair = @import("../testing/ServerPair.zig").ServerPair;
@@ -27,8 +28,8 @@ test "F03 catalogue_compiler_preserves_secret_operations (a handshake's secret c
         defer pair.deinit();
         try pair.handshake();
         try std.testing.expect(seen.lines >= 5);
-        try std.testing.expectEqual(@as(usize, 0), seen.outside);
-        try std.testing.expectEqual(before, aegis.secret.Timing.active());
+        try expect.equal(@as(usize, 0), seen.outside);
+        try expect.equal(before, aegis.secret.Timing.active());
     }
     {
         var seen: Seen = .{};
@@ -36,7 +37,7 @@ test "F03 catalogue_compiler_preserves_secret_operations (a handshake's secret c
         defer pair.deinit();
         try pair.run();
         try std.testing.expect(seen.lines >= 5);
-        try std.testing.expectEqual(@as(usize, 0), seen.outside);
-        try std.testing.expectEqual(before, aegis.secret.Timing.active());
+        try expect.equal(@as(usize, 0), seen.outside);
+        try expect.equal(before, aegis.secret.Timing.active());
     }
 }

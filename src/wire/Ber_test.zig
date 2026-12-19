@@ -1,11 +1,12 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Ber = @import("Ber.zig");
 const Der = @import("Der.zig");
 
 fn expectDer(ber: []const u8, der: []const u8) !void {
     const out = try Ber.toDer(std.testing.allocator, ber, .{});
     defer std.testing.allocator.free(out);
-    try std.testing.expectEqualSlices(u8, der, out);
+    try expect.equalSlices(u8, der, out);
 }
 
 test "BER to DER keeps DER as it is" {
@@ -51,12 +52,12 @@ test "BER to DER refuses what BER does not allow" {
         "\x30\x05\x02\x01", // past the end
         "\x00\x00",
     };
-    for (bad) |input| try std.testing.expectError(error.InvalidDer, Ber.measure(input, .{}));
+    for (bad) |input| try expect.failure(error.InvalidDer, Ber.measure(input, .{}));
     var deep: [2 * 30 + 2 * 30]u8 = undefined;
     for (0..30) |i| deep[2 * i ..][0..2].* = "\x30\x80".*;
     for (0..30) |i| deep[60 + 2 * i ..][0..2].* = "\x00\x00".*;
-    try std.testing.expectError(error.DerLimit, Ber.measure(&deep, .{ .depth = 24 }));
-    try std.testing.expectError(error.DerLimit, Ber.measure("\x30\x06\x05\x00\x05\x00\x05\x00", .{ .elements = 3 }));
+    try expect.failure(error.DerLimit, Ber.measure(&deep, .{ .depth = 24 }));
+    try expect.failure(error.DerLimit, Ber.measure("\x30\x06\x05\x00\x05\x00\x05\x00", .{ .elements = 3 }));
 }
 
 test "fuzz BER normalisation is DER the strict reader takes, and stable" {
@@ -72,7 +73,7 @@ test "fuzz BER normalisation is DER the strict reader takes, and stable" {
             // Normalising DER changes nothing, and the result reads as DER element by element.
             const again = try Ber.toDer(std.testing.allocator, der, .{});
             defer std.testing.allocator.free(again);
-            try std.testing.expectEqualSlices(u8, der, again);
+            try expect.equalSlices(u8, der, again);
             var r: Der.Reader = .{ .bytes = der };
             while (!r.empty()) _ = try r.next();
         }

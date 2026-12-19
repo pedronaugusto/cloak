@@ -7,6 +7,7 @@
 //! time where the target decides it (x86_64 with BMI2 and ADX; an Apple OS), else at run time:
 //! on x86_64 ladar's answer for BMI2 and ADX, on AArch64 Linux the core's model, cached.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const builtin = @import("builtin");
 const aegis = @import("aegis");
 const ladar = @import("ladar");
@@ -81,14 +82,14 @@ test "s2n-bignum's cached choice holds either variant" {
     defer asked.state.store(saved, .monotonic);
     for ([_]Variant{ .plain, .alt }) |variant| {
         asked.remember(variant);
-        try std.testing.expectEqual(variant, asked.get());
+        try expect.equal(variant, asked.get());
     }
 }
 
 test "on x86_64 the plain routines run exactly where ladar finds BMI2 and ADX" {
     if (builtin.target.cpu.arch != .x86_64) return error.SkipZigTest;
-    try std.testing.expectEqual(ladar.has(.x86_bmi2_adx), plainRuns());
-    try std.testing.expectEqual(@as(Variant, if (ladar.has(.x86_bmi2_adx)) .plain else .alt), chosen());
+    try expect.equal(ladar.has(.x86_bmi2_adx), plainRuns());
+    try expect.equal(@as(Variant, if (ladar.has(.x86_bmi2_adx)) .plain else .alt), chosen());
 }
 
 /// AArch64 Linux: a core with a wide multiplier by its MIDR_EL1, which the kernel emulates

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const certificates = @import("../certificates.zig");
 const Session = @import("Session.zig");
@@ -32,17 +33,17 @@ test "C2 session streams plaintext both ways over std.Io and closes cleanly" {
     defer session.deinit();
     // A kept session is read from a later task's Io.
     session.rebind(std.testing.io);
-    try std.testing.expectEqualSlices(u8, "h2", session.info().?.alpn);
+    try expect.equalSlices(u8, "h2", session.info().?.alpn);
     try std.testing.expect(session.info().?.peer_authenticated);
     try session.writer().writeAll("GET / HTTP/1.1\r\n\r\n");
     try session.writer().flush();
-    try std.testing.expectEqualSlices(u8, "GET / HTTP/1.1\r\n\r\n", peer.received.items);
+    try expect.equalSlices(u8, "GET / HTTP/1.1\r\n\r\n", peer.received.items);
     try peer.send("HTTP/1.1 200 OK\r\n\r\n");
     var line: [32]u8 = undefined;
     const n = try session.reader().readSliceShort(line[0..19]);
-    try std.testing.expectEqualSlices(u8, "HTTP/1.1 200 OK\r\n\r\n", line[0..n]);
+    try expect.equalSlices(u8, "HTTP/1.1 200 OK\r\n\r\n", line[0..n]);
     try peer.closeNotify();
-    try std.testing.expectEqual(@as(usize, 0), try session.reader().readSliceShort(&line));
+    try expect.equal(@as(usize, 0), try session.reader().readSliceShort(&line));
     try session.finish();
     try std.testing.expect(peer.close_notify);
 }
@@ -90,12 +91,12 @@ test "C2 session treats a bare transport end as truncation unless allowed" {
         defer session.deinit();
         var line: [8]u8 = undefined;
         if (eof == .strict) {
-            try std.testing.expectError(error.ReadFailed, session.reader().readSliceShort(&line));
-            try std.testing.expectEqual(error.Truncated, session.failure().?);
+            try expect.failure(error.ReadFailed, session.reader().readSliceShort(&line));
+            try expect.equal(error.Truncated, session.failure().?);
             // A failed session erased what the handshake held: no parameters, and no crash.
-            try std.testing.expectEqual(null, session.info());
+            try expect.equal(null, session.info());
         } else {
-            try std.testing.expectEqual(@as(usize, 0), try session.reader().readSliceShort(&line));
+            try expect.equal(@as(usize, 0), try session.reader().readSliceShort(&line));
             // The end came without close_notify, and the caller can tell.
             try std.testing.expect(!session.closeNotified());
         }
@@ -139,18 +140,18 @@ test "C3 session accepts over std.Io, serves a request and closes cleanly" {
         .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
     });
     defer session.deinit();
-    try std.testing.expectEqualSlices(u8, "http/1.1", session.info().?.alpn);
+    try expect.equalSlices(u8, "http/1.1", session.info().?.alpn);
     try std.testing.expect(!session.info().?.peer_authenticated);
     try std.testing.expect(peer.certificate_verify_ok and peer.server_finished_ok);
     try peer.send("GET / HTTP/1.1\r\n\r\n");
     var line: [32]u8 = undefined;
     const n = try session.reader().readSliceShort(line[0..18]);
-    try std.testing.expectEqualSlices(u8, "GET / HTTP/1.1\r\n\r\n", line[0..n]);
+    try expect.equalSlices(u8, "GET / HTTP/1.1\r\n\r\n", line[0..n]);
     try session.writer().writeAll("HTTP/1.1 200 OK\r\n\r\n");
     try session.writer().flush();
-    try std.testing.expectEqualSlices(u8, "HTTP/1.1 200 OK\r\n\r\n", peer.received.items);
+    try expect.equalSlices(u8, "HTTP/1.1 200 OK\r\n\r\n", peer.received.items);
     try peer.closeNotify();
-    try std.testing.expectEqual(@as(usize, 0), try session.reader().readSliceShort(&line));
+    try expect.equal(@as(usize, 0), try session.reader().readSliceShort(&line));
     try session.finish();
     try std.testing.expect(peer.close_notify);
 }
@@ -172,17 +173,17 @@ test "C3 session sends the alert for a failed handshake before it returns" {
     var session: Session = undefined;
     var read_buffer: [64]u8 = undefined;
     var report: Session.Diagnostics = .{};
-    try std.testing.expectError(error.NoApplicationProtocol, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
+    try expect.failure(error.NoApplicationProtocol, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
         .credentials = &credentials,
         .alpn = &.{"h2"},
         .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
         .diagnostics = &report,
     }));
-    try std.testing.expectEqual(@as(?u8, 120), peer.plain_alert);
+    try expect.equal(@as(?u8, 120), peer.plain_alert);
     // The session is gone, and the report says what it saw.
-    try std.testing.expectEqual(@as(?Alert, .no_application_protocol), report.alert_sent);
-    try std.testing.expectEqual(@as(?Alert, null), report.alert_received);
-    try std.testing.expectEqual(@as(?Connection.Error, error.NoApplicationProtocol), report.reason);
+    try expect.equal(@as(?Alert, .no_application_protocol), report.alert_sent);
+    try expect.equal(@as(?Alert, null), report.alert_received);
+    try expect.equal(@as(?Connection.Error, error.NoApplicationProtocol), report.reason);
     try std.testing.expect(!report.certificate_requested);
 }
 
@@ -199,7 +200,7 @@ test "C3 session accept needs a signer for an identity without a key, and uses i
     transport.init(&peer, &transport_read, &.{});
     var session: Session = undefined;
     var read_buffer: [64]u8 = undefined;
-    try std.testing.expectError(error.SignerRequired, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
+    try expect.failure(error.SignerRequired, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
         .credentials = &credentials,
         .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
     }));
@@ -247,11 +248,11 @@ test "C10 session accept needs no signer for a credential that signs only throug
     // A key held elsewhere without one needs a signer; this one signs only through its credential,
     // so the session starts, and a client that does not take delegated credentials finds no
     // credential to answer it.
-    try std.testing.expectError(error.SignerRequired, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
+    try expect.failure(error.SignerRequired, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
         .credentials = &.{.{ .identity = identity, .delegated = delegated }},
         .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
     }));
-    try std.testing.expectError(error.NoSignatureScheme, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
+    try expect.failure(error.NoSignatureScheme, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
         .credentials = &.{.{ .identity = identity, .delegated = delegated, .delegated_only = true }},
         .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
     }));
@@ -276,7 +277,7 @@ test "C3 session accept reports a signer that fails as a failed handshake" {
         }
     };
     var signer: Session.Signer = .{ .sign = failing.sign };
-    try std.testing.expectError(error.SigningFailed, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
+    try expect.failure(error.SigningFailed, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
         .credentials = &credentials,
         .signer = &signer,
         .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
@@ -304,7 +305,7 @@ test "a signer that is canceled cancels the accept, and sends the peer nothing" 
         }
     };
     var signer: Session.Signer = .{ .sign = canceled.sign };
-    try std.testing.expectError(error.Canceled, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
+    try expect.failure(error.Canceled, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
         .credentials = &credentials,
         .signer = &signer,
         .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
@@ -325,8 +326,8 @@ test "a custom verifier that is canceled cancels the open, and sends the peer no
     var write_buffer: [256]u8 = undefined;
     var report: Session.Diagnostics = .{};
     const settings: Session.Options = .{ .identity = .{ .dns = "example.com" }, .trust = .{ .custom = &verifier.custom }, .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) }, .diagnostics = &report };
-    try std.testing.expectError(error.Canceled, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings));
-    try std.testing.expectEqual(@as(?Alert, null), report.alert_sent);
+    try expect.failure(error.Canceled, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings));
+    try expect.equal(@as(?Alert, null), report.alert_sent);
 }
 
 test "C2 session checks a snapshot of the system's policy with the system, and its own roots besides" {
@@ -355,8 +356,8 @@ test "C2 session checks a snapshot of the system's policy with the system, and i
         settings.diagnostics = &report;
         if (!trusted) {
             // The system does not know the test root.
-            try std.testing.expectError(error.VerificationRejected, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings));
-            try std.testing.expectEqual(@as(?Alert, .unknown_ca), report.alert_sent);
+            try expect.failure(error.VerificationRejected, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings));
+            try expect.equal(@as(?Alert, .unknown_ca), report.alert_sent);
             continue;
         }
         try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings);
@@ -383,10 +384,10 @@ test "C2 session reports a rejected server chain as the alert it sent" {
     var report: Session.Diagnostics = .{};
     var settings = options(stranger);
     settings.diagnostics = &report;
-    try std.testing.expectError(error.VerificationRejected, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, settings));
-    try std.testing.expectEqual(@as(?Alert, .unknown_ca), report.alert_sent);
-    try std.testing.expectEqual(@as(?Connection.Error, error.VerificationRejected), report.reason);
-    try std.testing.expectEqual(@as(?Session.VerifyError, error.NoTrustedPath), report.verification);
+    try expect.failure(error.VerificationRejected, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, settings));
+    try expect.equal(@as(?Alert, .unknown_ca), report.alert_sent);
+    try expect.equal(@as(?Connection.Error, error.VerificationRejected), report.reason);
+    try expect.equal(@as(?Session.VerifyError, error.NoTrustedPath), report.verification);
 }
 
 /// A caller's verifier with a policy of its own: it takes every chain, or refuses each with
@@ -434,11 +435,11 @@ test "C2 session takes a custom verifier's verdict, and reports a refusal by the
             defer session.deinit();
             try std.testing.expect(session.info().?.peer_authenticated);
         } else {
-            try std.testing.expectError(error.VerificationRejected, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings));
-            try std.testing.expectEqual(case.alert, report.alert_sent);
-            try std.testing.expectEqual(case.refusal, report.verification);
+            try expect.failure(error.VerificationRejected, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings));
+            try expect.equal(case.alert, report.alert_sent);
+            try expect.equal(case.refusal, report.verification);
         }
-        try std.testing.expectEqual(@as(usize, 1), verifier.calls);
+        try expect.equal(@as(usize, 1), verifier.calls);
     }
 }
 
@@ -471,7 +472,7 @@ test "a session hands its key log the session's own Io with every line" {
     try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings);
     defer session.deinit();
     try std.testing.expect(lines.with_io > 0);
-    try std.testing.expectEqual(@as(usize, 0), lines.without_io);
+    try expect.equal(@as(usize, 0), lines.without_io);
 }
 
 test "C10 session keeps the verifier's reason for a refused chain: Certificate Transparency" {
@@ -498,9 +499,9 @@ test "C10 session keeps the verifier's reason for a refused chain: Certificate T
     var settings = options(snapshot);
     settings.policy.transparency = &required;
     settings.diagnostics = &report;
-    try std.testing.expectError(error.VerificationRejected, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, settings));
-    try std.testing.expectEqual(@as(?Alert, .bad_certificate), report.alert_sent);
-    try std.testing.expectEqual(@as(?Session.VerifyError, error.MissingTransparency), report.verification);
+    try expect.failure(error.VerificationRejected, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, settings));
+    try expect.equal(@as(?Alert, .bad_certificate), report.alert_sent);
+    try expect.equal(@as(?Session.VerifyError, error.MissingTransparency), report.verification);
 }
 
 test "C10 session answers a post-handshake CertificateRequest from the reading task" {
@@ -527,13 +528,13 @@ test "C10 session answers a post-handshake CertificateRequest from the reading t
     settings.post_handshake_auth = true;
     try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings);
     defer session.deinit();
-    try std.testing.expectEqual(Connection.PostAuthOutcome{ .generation = 0, .authenticated = false }, session.postAuthentication().?);
+    try expect.equal(Connection.PostAuthOutcome{ .generation = 0, .authenticated = false }, session.postAuthentication().?);
     try peer.requestCertificate("session");
     try peer.send("after");
     var line: [8]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, "after", line[0..try session.reader().readSliceShort(line[0..5])]);
+    try expect.equalSlices(u8, "after", line[0..try session.reader().readSliceShort(line[0..5])]);
     try std.testing.expect(peer.post_finished_ok and peer.post_signature_ok and peer.alert == null);
-    try std.testing.expectEqual(Connection.PostAuthOutcome{ .generation = 1, .authenticated = true }, session.postAuthentication().?);
+    try expect.equal(Connection.PostAuthOutcome{ .generation = 1, .authenticated = true }, session.postAuthentication().?);
 }
 
 /// A transport whose reads fail the way a cancelled `std.Io` read does: `ReadFailed`, with the
@@ -578,13 +579,13 @@ test "a cancelled transport read ends open with Canceled, sends the peer nothing
     var report: Session.Diagnostics = .{};
     var settings = options(snapshot);
     settings.diagnostics = &report;
-    try std.testing.expectError(error.Canceled, session.open(gpa, std.testing.io, transport.readEnd(), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings));
-    try std.testing.expectEqual(@as(?anyerror, error.Canceled), transport.err);
-    try std.testing.expectEqual(@as(?Alert, null), report.alert_sent);
+    try expect.failure(error.Canceled, session.open(gpa, std.testing.io, transport.readEnd(), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings));
+    try expect.equal(@as(?anyerror, error.Canceled), transport.err);
+    try expect.equal(@as(?Alert, null), report.alert_sent);
     // A transport that records no cause: the failure stays ReadFailed.
     var plain: CancelledTransport = .{};
     plain.reader.buffer = &plain.buffer;
-    try std.testing.expectError(error.ReadFailed, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&plain.reader), aegis.io.WriteEnd.causeless(&plain.writer), &read_buffer, &write_buffer, options(snapshot)));
+    try expect.failure(error.ReadFailed, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&plain.reader), aegis.io.WriteEnd.causeless(&plain.writer), &read_buffer, &write_buffer, options(snapshot)));
     // The testing allocator reports anything open left behind.
 }
 
@@ -620,9 +621,9 @@ test "C10 session accept asks for a client certificate after the handshake and g
     // the client sends nothing more until then.
     try peer.send("GET /admin");
     var line: [16]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, "GET /admin", line[0..try session.reader().readSliceShort(line[0..10])]);
+    try expect.equalSlices(u8, "GET /admin", line[0..try session.reader().readSliceShort(line[0..10])]);
     const number = try session.requestCertificate();
-    try std.testing.expectEqual(@as(usize, 1), peer.requests.items.len);
+    try expect.equal(@as(usize, 1), peer.requests.items.len);
     try peer.answer(.{});
     const outcome = try session.awaitCertificate(number);
     try std.testing.expect(outcome.generation == number and outcome.authenticated);
@@ -630,11 +631,11 @@ test "C10 session accept asks for a client certificate after the handshake and g
     const next = try session.requestCertificate();
     try peer.send("early");
     try peer.answer(.{ .present = false });
-    try std.testing.expectEqual(Connection.PostAuthOutcome{ .generation = 2, .authenticated = false }, try session.awaitCertificate(next));
-    try std.testing.expectEqualSlices(u8, "early", line[0..try session.reader().readSliceShort(line[0..5])]);
+    try expect.equal(Connection.PostAuthOutcome{ .generation = 2, .authenticated = false }, try session.awaitCertificate(next));
+    try expect.equalSlices(u8, "early", line[0..try session.reader().readSliceShort(line[0..5])]);
     try session.writer().writeAll("HTTP/1.1 200 OK\r\n\r\n");
     try session.writer().flush();
-    try std.testing.expectEqualSlices(u8, "HTTP/1.1 200 OK\r\n\r\n", peer.received.items);
+    try expect.equalSlices(u8, "HTTP/1.1 200 OK\r\n\r\n", peer.received.items);
 }
 
 /// A transport that keeps what is written to it and ends its reads.
@@ -669,9 +670,9 @@ test "a handshake whose entropy draw is cancelled ends open with Canceled and se
     var session: Session = undefined;
     var read_buffer: [256]u8 = undefined;
     var write_buffer: [256]u8 = undefined;
-    try std.testing.expectError(error.Canceled, session.open(gpa, fault.io(), aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, options(snapshot)));
+    try expect.failure(error.Canceled, session.open(gpa, fault.io(), aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, options(snapshot)));
     // No alert, no ClientHello: the cancel is the caller's, not a failure owed to the peer.
-    try std.testing.expectEqual(@as(usize, 0), transport.written);
+    try expect.equal(@as(usize, 0), transport.written);
 }
 
 test "awaitCertificate cancelled waiting for the read lock is Canceled" {
@@ -699,6 +700,6 @@ test "awaitCertificate cancelled waiting for the read lock is Canceled" {
     // Another reader holds the lock: the wait for it is cancelled.
     var other = session.reading.tryAcquire().?;
     defer other.deinit(std.testing.io);
-    try std.testing.expectError(error.Canceled, session.awaitCertificate(1));
-    try std.testing.expectEqual(@as(?anyerror, null), session.failure());
+    try expect.failure(error.Canceled, session.awaitCertificate(1));
+    try expect.equal(@as(?anyerror, null), session.failure());
 }

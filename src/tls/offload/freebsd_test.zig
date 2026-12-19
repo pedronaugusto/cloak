@@ -5,6 +5,7 @@
 //! checking the other's bytes, sendfile among them, and each direction's record count
 //! against what the client sealed or opened. A kernel without ktls skips these.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const builtin = @import("builtin");
 const Duo = @import("../../testing/Duo.zig");
 const Connection = @import("../Connection.zig");
@@ -37,17 +38,17 @@ test "C9.1 a tls_enable carries the cipher's key, the IV its version takes and t
         var keys = keysOf(case.version, case.cipher, 0x0102030405060708);
         defer keys.deinit();
         const enable = ktls.TlsEnable.of(&keys).?;
-        try std.testing.expectEqual(case.algorithm, enable.cipher_algorithm);
-        try std.testing.expectEqual(case.key_len, enable.cipher_key_len);
-        try std.testing.expectEqual(case.iv_len, enable.iv_len);
-        try std.testing.expectEqual(@as(c_int, 0), enable.auth_algorithm);
-        try std.testing.expectEqual(@as(c_int, 0), enable.auth_key_len);
-        try std.testing.expectEqual(@as(c_int, 0), enable.flags);
-        try std.testing.expectEqual(@as(u8, 3), enable.tls_vmajor);
-        try std.testing.expectEqual(case.minor, enable.tls_vminor);
-        try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4, 5, 6, 7, 8 }, &enable.rec_seq);
-        try std.testing.expectEqualSlices(u8, keys.keyBytes(), enable.cipher_key[0..@intCast(enable.cipher_key_len)]);
-        try std.testing.expectEqualSlices(u8, keys.iv.expose()[0..@intCast(enable.iv_len)], enable.iv[0..@intCast(enable.iv_len)]);
+        try expect.equal(case.algorithm, enable.cipher_algorithm);
+        try expect.equal(case.key_len, enable.cipher_key_len);
+        try expect.equal(case.iv_len, enable.iv_len);
+        try expect.equal(@as(c_int, 0), enable.auth_algorithm);
+        try expect.equal(@as(c_int, 0), enable.auth_key_len);
+        try expect.equal(@as(c_int, 0), enable.flags);
+        try expect.equal(@as(u8, 3), enable.tls_vmajor);
+        try expect.equal(case.minor, enable.tls_vminor);
+        try expect.equalSlices(u8, &.{ 1, 2, 3, 4, 5, 6, 7, 8 }, &enable.rec_seq);
+        try expect.equalSlices(u8, keys.keyBytes(), enable.cipher_key[0..@intCast(enable.cipher_key_len)]);
+        try expect.equalSlices(u8, keys.iv.expose()[0..@intCast(enable.iv_len)], enable.iv[0..@intCast(enable.iv_len)]);
     }
     // FreeBSD has no CCM.
     var ccm = keysOf(.tls13, .aes_128_ccm, 0);
@@ -56,16 +57,16 @@ test "C9.1 a tls_enable carries the cipher's key, the IV its version takes and t
 }
 
 test "C9.1 the write direction's count from bytes: ceil(2n / 1025) full-size records" {
-    try std.testing.expectEqual(@as(u64, 0), Keys.equivalentRecords(0));
+    try expect.equal(@as(u64, 0), Keys.equivalentRecords(0));
     // A one-byte record costs 2 of σ + q, under one full record's 1025.
-    try std.testing.expectEqual(@as(u64, 1), Keys.equivalentRecords(1));
-    try std.testing.expectEqual(@as(u64, 1), Keys.equivalentRecords(512));
-    try std.testing.expectEqual(@as(u64, 2), Keys.equivalentRecords(513));
+    try expect.equal(@as(u64, 1), Keys.equivalentRecords(1));
+    try expect.equal(@as(u64, 1), Keys.equivalentRecords(512));
+    try expect.equal(@as(u64, 2), Keys.equivalentRecords(513));
     // A full-size record's bytes count as 32 records: the bound is sound for any framing.
-    try std.testing.expectEqual(@as(u64, 32), Keys.equivalentRecords(1 << 14));
+    try expect.equal(@as(u64, 32), Keys.equivalentRecords(1 << 14));
     // About 6.4 GB reach three quarters of 2^24.
-    try std.testing.expectEqual(@as(u64, 3 << 22), Keys.equivalentRecords((3 << 22) * 1025 / 2));
-    try std.testing.expectEqual(@as(u64, (2 * @as(u128, std.math.maxInt(u64)) + 1024) / 1025), Keys.equivalentRecords(std.math.maxInt(u64)));
+    try expect.equal(@as(u64, 3 << 22), Keys.equivalentRecords((3 << 22) * 1025 / 2));
+    try expect.equal(@as(u64, (2 * @as(u128, std.math.maxInt(u64)) + 1024) / 1025), Keys.equivalentRecords(std.math.maxInt(u64)));
 }
 
 test "C9.1 the kernel probe: what this FreeBSD kernel's record layer takes, keys once a direction" {
@@ -92,7 +93,7 @@ test "C9.1 a record size limit keeps FreeBSD's write direction in software" {
     keys.max_payload = 1024;
     // Refused before any socket call: the descriptor is never used.
     const socket: ktls.Socket = .{ .fd = -1 };
-    try std.testing.expectError(error.Unsupported, socket.install(.write, &keys));
+    try expect.failure(error.Unsupported, socket.install(.write, &keys));
 }
 
 fn check(rc: anytype) !usize {
@@ -278,13 +279,13 @@ fn connect(duo: *Duo, tcp: Tcp, socket: *ktls.Socket, sealed: ?*Sealed) !void {
     try clientSends(duo, tcp.client, "soft", sealed);
     var n = try check(c.read(tcp.server, &buffer, buffer.len));
     _ = try duo.server.receive(buffer[0..n]);
-    try std.testing.expectEqualSlices(u8, "soft", duo.server.readable());
+    try expect.equalSlices(u8, "soft", duo.server.readable());
     duo.server.consume(4);
     _ = try duo.server.send("soft back");
     try flush(&duo.server, tcp.server, null);
     n = try check(c.read(tcp.client, &buffer, buffer.len));
     _ = try duo.client.receive(buffer[0..n]);
-    try std.testing.expectEqualSlices(u8, "soft back", duo.client.readable());
+    try expect.equalSlices(u8, "soft back", duo.client.readable());
     duo.client.consume(9);
     try duo.server.offload(.read, &socket.installer);
     try duo.server.offload(.write, &socket.installer);
@@ -348,16 +349,16 @@ fn run(suite: Suite) !void {
         // The client's records, opened by the kernel: one a recvmsg, each whole.
         lengths.clearRetainingCapacity();
         try clientSends(duo, tcp.client, message[0..size], &sealed);
-        try std.testing.expectEqualSlices(u8, message[0..size], try serverReads(duo, tcp.server, size, &out, &lengths, &opened));
-        try std.testing.expectEqualSlices(usize, records(size), lengths.items);
+        try expect.equalSlices(u8, message[0..size], try serverReads(duo, tcp.server, size, &out, &lengths, &opened));
+        try expect.equalSlices(usize, records(size), lengths.items);
         // The kernel's records, sealed from a write of the server's plaintext and opened by the
         // client: within 2^14 bytes each, a full one at 2^14.
         lengths.clearRetainingCapacity();
         for (message[0..size]) |*b| b.* +%= 1;
         try writeAll(tcp.server, message[0..size]);
         handed += size;
-        try std.testing.expectEqualSlices(u8, message[0..size], try client_end.read(duo, size, &out, &lengths));
-        try std.testing.expectEqualSlices(usize, records(size), lengths.items);
+        try expect.equalSlices(u8, message[0..size], try client_end.read(duo, size, &out, &lengths));
+        try expect.equalSlices(usize, records(size), lengths.items);
         spent += cost(version, lengths.items);
     }
     // sendfile through the kernel's write keys: a file of more than two records, from the
@@ -378,7 +379,7 @@ fn run(suite: Suite) !void {
         }
         handed += content.len;
         lengths.clearRetainingCapacity();
-        try std.testing.expectEqualSlices(u8, &content, try client_end.read(duo, content.len, &out, &lengths));
+        try expect.equalSlices(u8, &content, try client_end.read(duo, content.len, &out, &lengths));
         try std.testing.expect(lengths.items.len >= 3);
         for (lengths.items) |k| try std.testing.expect(k <= 1 << 14);
         spent += cost(version, lengths.items);
@@ -386,15 +387,15 @@ fn run(suite: Suite) !void {
     // The read direction's count, one a recvmsg, is the peer's: every record it sealed under
     // these keys, and under TLS 1.2 GCM the number its last record carries.
     const read_records = read_start + opened;
-    try std.testing.expectEqual(read_records, @as(u64, @intFromBool(version == .tls12)) + sealed.records);
-    if (gcm12) try std.testing.expectEqual(read_records, sealed.last_nonce.? + 1);
+    try expect.equal(read_records, @as(u64, @intFromBool(version == .tls12)) + sealed.records);
+    if (gcm12) try expect.equal(read_records, sealed.last_nonce.? + 1);
     try duo.server.offloadRecords(.read, read_records);
     // The write direction's report from bytes bounds what the client opened, however the
     // kernel framed it: σ + q within 1025 a reported record.
     const reported = Keys.equivalentRecords(handed);
     try std.testing.expect(spent <= 1025 * reported);
     try duo.server.offloadRecords(.write, reported);
-    try std.testing.expectEqual(Connection.Phase.connected, duo.server.phase());
+    try expect.equal(Connection.Phase.connected, duo.server.phase());
     // The client's close_notify comes up as an alert record; the server's goes down as one.
     try duo.client.finish();
     try flush(&duo.client, tcp.client, null);
@@ -453,11 +454,11 @@ test "C9.1 a KeyUpdate under FreeBSD's kernel, which takes keys once: the peer's
         var opened: u64 = 0;
         _ = try serverReads(duo, tcp.server, 1, &out, &lengths, &opened);
         try std.testing.expect(duo.server.offloadPending(.read));
-        try std.testing.expectError(error.RekeyUnsupported, duo.server.offload(.read, &socket.installer));
-        try std.testing.expectEqual(Connection.Phase.failed, duo.server.phase());
-        try std.testing.expectEqual(error.NoKeyUpdate, duo.server.diagnostics().reason.?);
+        try expect.failure(error.RekeyUnsupported, duo.server.offload(.read, &socket.installer));
+        try expect.equal(Connection.Phase.failed, duo.server.phase());
+        try expect.equal(error.NoKeyUpdate, duo.server.diagnostics().reason.?);
         try serverControl(duo, tcp.server);
-        try std.testing.expectError(error.PeerAlert, client_end.read(duo, 1, &out, &lengths));
+        try expect.failure(error.PeerAlert, client_end.read(duo, 1, &out, &lengths));
     }
     // Its own: refused before anything goes out; the close goes out under the kernel's keys.
     {
@@ -468,8 +469,8 @@ test "C9.1 a KeyUpdate under FreeBSD's kernel, which takes keys once: the peer's
         var socket: ktls.Socket = .{ .fd = tcp.server };
         try connect(duo, tcp, &socket, null);
         var client_end: ClientEnd = .{ .fd = tcp.client, .overhead = 17 };
-        try std.testing.expectError(error.NoKeyUpdate, duo.server.keyUpdate(false));
-        try std.testing.expectEqual(Connection.Phase.connected, duo.server.phase());
+        try expect.failure(error.NoKeyUpdate, duo.server.keyUpdate(false));
+        try expect.equal(Connection.Phase.connected, duo.server.phase());
         try duo.server.finish();
         try serverControl(duo, tcp.server);
         _ = try client_end.read(duo, 1, &out, &lengths);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const Ecdh = @import("Ecdh.zig");
 const testdata = @import("testdata");
@@ -17,15 +18,15 @@ test "credential ecdh agrees with an independently derived P-256 secret" {
     const b_public = hex("049efdb00473f6ca26b5b631d5b802241f059acd7bfa616eed59c898922912e774fa7d9e7d1f30dcfdf26bb72da5d19a265d366da66ec4f89f78236f15ab4838ce");
     var derived: [65]u8 = undefined;
     try Ecdh.P256.publicKey(&a, &derived);
-    try std.testing.expectEqualSlices(u8, &a_public, &derived);
+    try expect.equalSlices(u8, &a_public, &derived);
     try Ecdh.P256.publicKey(&b, &derived);
-    try std.testing.expectEqualSlices(u8, &b_public, &derived);
+    try expect.equalSlices(u8, &b_public, &derived);
     var shared: [32]u8 = undefined;
     try Ecdh.P256.agree(&a, &b_public, &shared);
-    try std.testing.expectEqualSlices(u8, &hex("294ba8179046821b9ea1fecf9b8e5f82221e653c4c5fc38f69aa94ceb4f3ab7a"), &shared);
+    try expect.equalSlices(u8, &hex("294ba8179046821b9ea1fecf9b8e5f82221e653c4c5fc38f69aa94ceb4f3ab7a"), &shared);
     var other: [32]u8 = undefined;
     try Ecdh.P256.agree(&b, &a_public, &other);
-    try std.testing.expectEqualSlices(u8, &shared, &other);
+    try expect.equalSlices(u8, &shared, &other);
 }
 
 test "credential ecdh agrees with an independently derived P-384 secret" {
@@ -33,7 +34,7 @@ test "credential ecdh agrees with an independently derived P-384 secret" {
     const b_public = hex("04818786518e3930b8290892288d69810bf3210b51e8783dde118503ad175ae60292ed7e4aefa776c5819d53f71acc3d4d30e9077adcc83485284349dd1ddb3eab97828816489ee6ec12a139bda130fc1f35ce80ee0536793dcec0f8f5be149eff");
     var shared: [48]u8 = undefined;
     try Ecdh.P384.agree(&a, &b_public, &shared);
-    try std.testing.expectEqualSlices(u8, &hex("13005d1de266a9c1981a1bce0d31990ff3c30d27360683e1c590bc91d58ee5f219acf87436db8fb69284abbcb7d867df"), &shared);
+    try expect.equalSlices(u8, &hex("13005d1de266a9c1981a1bce0d31990ff3c30d27360683e1c590bc91d58ee5f219acf87436db8fb69284abbcb7d867df"), &shared);
 }
 
 test "credential ecdh matches std on random scalars and peers" {
@@ -56,14 +57,14 @@ fn differential(_: void, case: *shakedown.Case) !void {
         try group.publicKey(&a, &a_public);
         try group.publicKey(&b, &b_public);
         const reference = try curve.basePoint.mul(a, .big);
-        try std.testing.expectEqualSlices(u8, &reference.toUncompressedSec1(), &a_public);
+        try expect.equalSlices(u8, &reference.toUncompressedSec1(), &a_public);
         var one: [group.scalar_length]u8 = undefined;
         var two: [group.scalar_length]u8 = undefined;
         try group.agree(&a, &b_public, &one);
         try group.agree(&b, &a_public, &two);
-        try std.testing.expectEqualSlices(u8, &one, &two);
+        try expect.equalSlices(u8, &one, &two);
         const expected = (try curve.fromSec1(&b_public)).mulPublic(a, .big);
-        try std.testing.expectEqualSlices(u8, &(try expected).affineCoordinates().x.toBytes(.big), &one);
+        try expect.equalSlices(u8, &(try expected).affineCoordinates().x.toBytes(.big), &one);
     }
 }
 
@@ -71,9 +72,9 @@ test "credential ecdh rejects out of range scalars and invalid peers" {
     inline for (.{ Ecdh.P256, Ecdh.P384 }) |group| {
         var zero: [group.scalar_length]u8 = @splat(0);
         var out: [group.public_length]u8 = undefined;
-        try std.testing.expectError(error.InvalidScalar, group.publicKey(&zero, &out));
+        try expect.failure(error.InvalidScalar, group.publicKey(&zero, &out));
         var full: [group.scalar_length]u8 = @splat(0xff);
-        try std.testing.expectError(error.InvalidScalar, group.publicKey(&full, &out));
+        try expect.failure(error.InvalidScalar, group.publicKey(&full, &out));
         var one: [group.scalar_length]u8 = @splat(0);
         one[one.len - 1] = 1;
         var secret: [group.scalar_length]u8 = undefined;
@@ -81,15 +82,15 @@ test "credential ecdh rejects out of range scalars and invalid peers" {
         // Off-curve, wrong length, compressed and identity-shaped encodings.
         var bad = out;
         bad[bad.len - 1] ^= 1;
-        try std.testing.expectError(error.InvalidPublicKey, group.agree(&one, &bad, &secret));
-        try std.testing.expectError(error.InvalidPublicKey, group.agree(&one, out[0 .. out.len - 1], &secret));
+        try expect.failure(error.InvalidPublicKey, group.agree(&one, &bad, &secret));
+        try expect.failure(error.InvalidPublicKey, group.agree(&one, out[0 .. out.len - 1], &secret));
         var compressed = out;
         compressed[0] = 2;
-        try std.testing.expectError(error.InvalidPublicKey, group.agree(&one, compressed[0 .. 1 + group.scalar_length], &secret));
-        try std.testing.expectError(error.InvalidPublicKey, group.agree(&one, &[_]u8{0}, &secret));
+        try expect.failure(error.InvalidPublicKey, group.agree(&one, compressed[0 .. 1 + group.scalar_length], &secret));
+        try expect.failure(error.InvalidPublicKey, group.agree(&one, &[_]u8{0}, &secret));
         var infinity: [group.public_length]u8 = @splat(0);
         infinity[0] = 4;
-        try std.testing.expectError(error.InvalidPublicKey, group.agree(&one, &infinity, &secret));
+        try expect.failure(error.InvalidPublicKey, group.agree(&one, &infinity, &secret));
     }
 }
 
@@ -122,14 +123,14 @@ fn agreementCampaign(comptime Group: type, comptime file: []const u8) !void {
             try std.testing.expect(agreed);
             var expected: [Group.scalar_length]u8 = undefined;
             _ = try std.fmt.hexToBytes(&expected, vector.shared);
-            try std.testing.expectEqualSlices(u8, &expected, &shared);
+            try expect.equalSlices(u8, &expected, &shared);
         } else {
             if (agreed) std.debug.print("WYCHEPROOF {s} tcId={d} accepted a {s} point {any}\n", .{ file, vector.tcId, vector.result, vector.flags });
             try std.testing.expect(!agreed);
         }
         checked += 1;
     };
-    try std.testing.expectEqual(parsed.numberOfTests, checked);
+    try expect.equal(parsed.numberOfTests, checked);
 }
 
 test "Wycheproof P-256 ECDH on raw points: valid secrets agree, invalid-curve and malformed points are refused" {

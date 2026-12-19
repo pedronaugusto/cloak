@@ -2,6 +2,7 @@
 //! and trusts the leaf's key by its pin alone, both roles, TLS 1.3 and 1.2, nothing else of the
 //! chain checked; curl's pinned public key with peer verification off.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const certificates = @import("../certificates.zig");
 const Duo = @import("../testing/Duo.zig");
@@ -38,12 +39,12 @@ test "F141 catalogue_pin_without_authorities (a client trusts the server's pinne
         const duo = try connect(.{ .cert = cert, .client_leaf_pins = &pins, .identity = "unrelated.example", .time = later, .client_max = version });
         defer duo.deinit();
         const info = duo.client.info().?;
-        try std.testing.expectEqual(version, info.version);
+        try expect.equal(version, info.version);
         try std.testing.expect(info.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 1), info.pin);
-        try std.testing.expectEqual(@as(?u16, null), duo.server.info().?.pin);
+        try expect.equal(@as(?u16, 1), info.pin);
+        try expect.equal(@as(?u16, null), duo.server.info().?.pin);
         var out: [8]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, "leaf", try duo.echo(&duo.client, &duo.server, "leaf", &out));
+        try expect.equalSlices(u8, "leaf", try duo.echo(&duo.client, &duo.server, "leaf", &out));
     };
 }
 
@@ -52,14 +53,14 @@ test "F141 catalogue_pin_without_authorities (a leaf key no pin names is refused
         const pins = [_][32]u8{ other, Duo.pinOf(pki.p384) };
         const duo = try Duo.init(gpa, .{ .client_leaf_pins = &pins, .client_max = version });
         defer duo.deinit();
-        try std.testing.expectError(error.PinMismatch, duo.handshake());
-        try std.testing.expectEqual(.bad_certificate, duo.client.diagnostics().alert_sent.?);
+        try expect.failure(error.PinMismatch, duo.handshake());
+        try expect.equal(.bad_certificate, duo.client.diagnostics().alert_sent.?);
     }
     // The pin is the leaf's: the chain's root, pinned, names no leaf.
     const root = [_][32]u8{Duo.pinOf(pki.ca)};
     const duo = try Duo.init(gpa, .{ .client_leaf_pins = &root });
     defer duo.deinit();
-    try std.testing.expectError(error.PinMismatch, duo.handshake());
+    try expect.failure(error.PinMismatch, duo.handshake());
 }
 
 test "F141 catalogue_pin_without_authorities (a server trusts a client's pinned leaf key, required and optional, TLS 1.3 and 1.2; an unpinned one refused)" {
@@ -68,22 +69,22 @@ test "F141 catalogue_pin_without_authorities (a server trusts a client's pinned 
         const duo = try connect(.{ .client_auth = auth, .client_cert = true, .server_leaf_pins = &pins, .time = later, .client_max = version });
         defer duo.deinit();
         const server = duo.server.info().?;
-        try std.testing.expectEqual(version, server.version);
+        try expect.equal(version, server.version);
         try std.testing.expect(server.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 2), server.pin);
+        try expect.equal(@as(?u16, 2), server.pin);
     };
     for ([_]Version{ .tls13, .tls12 }) |version| {
         const wrong = [_][32]u8{other};
         const duo = try Duo.init(gpa, .{ .client_auth = .required, .client_cert = true, .server_leaf_pins = &wrong, .client_max = version });
         defer duo.deinit();
-        try std.testing.expectError(error.PinMismatch, duo.handshake());
-        try std.testing.expectEqual(.bad_certificate, duo.server.diagnostics().alert_sent.?);
+        try expect.failure(error.PinMismatch, duo.handshake());
+        try expect.equal(.bad_certificate, duo.server.diagnostics().alert_sent.?);
     }
     // Optional, and the client sends nothing: unauthenticated, no pin.
     const duo = try connect(.{ .client_auth = .optional, .server_leaf_pins = &pins });
     defer duo.deinit();
     try std.testing.expect(!duo.server.info().?.peer_authenticated);
-    try std.testing.expectEqual(@as(?u16, null), duo.server.info().?.pin);
+    try expect.equal(@as(?u16, null), duo.server.info().?.pin);
 }
 
 test "F141 catalogue_pin_without_authorities (resumption keeps the pin, under the same pins only)" {
@@ -105,10 +106,10 @@ test "F141 catalogue_pin_without_authorities (resumption keeps the pin, under th
         defer duo.deinit();
         const info = duo.client.info().?;
         try std.testing.expect(info.resumed and info.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 1), info.pin);
+        try expect.equal(@as(?u16, 1), info.pin);
         const server = duo.server.info().?;
         try std.testing.expect(server.resumed and server.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 0), server.pin);
+        try expect.equal(@as(?u16, 0), server.pin);
     }
     // Full verification is another namespace: a full handshake.
     {
@@ -146,12 +147,12 @@ test "F141 catalogue_pin_without_authorities (a raw key under the same pins is a
 
 test "F141 catalogue_pin_without_authorities (options the pins cannot keep are refused)" {
     const pins = [_][32]u8{Duo.pinOf(pki.p256)};
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_leaf_pins = &.{} }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_auth = .required, .server_leaf_pins = &.{} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_leaf_pins = &.{} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_auth = .required, .server_leaf_pins = &.{} }));
     // A pinned client key needs a certificate request to answer.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_leaf_pins = &pins }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_leaf_pins = &pins }));
     // Delegated credentials are full verification's.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_leaf_pins = &pins, .client_accept_delegated = true }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_leaf_pins = &pins, .client_accept_delegated = true }));
     // A session's pins beside the trust: the trust's are the only ones.
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();
@@ -159,16 +160,16 @@ test "F141 catalogue_pin_without_authorities (options the pins cannot keep are r
     var buffer: [64]u8 = undefined;
     var transport_out: std.Io.Writer = .fixed(&buffer);
     var session: Session = undefined;
-    try std.testing.expectError(error.InvalidOptions, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport_in), aegis.io.WriteEnd.causeless(&transport_out), &.{}, &.{}, .{
+    try expect.failure(error.InvalidOptions, session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport_in), aegis.io.WriteEnd.causeless(&transport_out), &.{}, &.{}, .{
         .identity = .none,
         .trust = .{ .leaf_keys = &pins },
         .pins = &pins,
     }));
-    try std.testing.expectEqual(@as(usize, 0), transport_out.end);
+    try expect.equal(@as(usize, 0), transport_out.end);
 }
 
 test "F141 catalogue_pin_without_authorities (the pin is the SubjectPublicKeyInfo's SHA-256, of a parsed leaf)" {
-    try std.testing.expectEqual(@as(u16, 0), try Possession.pinnedLeaf(pki.p256, &.{Duo.pinOf(pki.p256)}));
-    try std.testing.expectError(error.PinMismatch, Possession.pinnedLeaf(pki.p256, &.{Duo.pinOf(pki.p384)}));
-    try std.testing.expectError(error.InvalidCertificate, Possession.pinnedLeaf("not a certificate", &.{other}));
+    try expect.equal(@as(u16, 0), try Possession.pinnedLeaf(pki.p256, &.{Duo.pinOf(pki.p256)}));
+    try expect.failure(error.PinMismatch, Possession.pinnedLeaf(pki.p256, &.{Duo.pinOf(pki.p384)}));
+    try expect.failure(error.InvalidCertificate, Possession.pinnedLeaf("not a certificate", &.{other}));
 }

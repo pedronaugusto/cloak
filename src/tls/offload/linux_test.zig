@@ -5,6 +5,7 @@
 //! the "tls" module skips these, except under `zig build kernel-tls` (CLOAK_KERNEL_TLS=required,
 //! the hosted "kernel TLS" job, which loads the module first): there the probe fails instead.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../../testing/Duo.zig");
 const Connection = @import("../Connection.zig");
 const Suite = @import("../crypto/Suite.zig").Suite;
@@ -186,18 +187,18 @@ fn run(suite: Suite) !void {
         var buffer: [64]u8 = undefined;
         const n = try check(linux.read(tcp.server, &buffer, buffer.len));
         _ = try duo.server.receive(buffer[0..n]);
-        try std.testing.expectEqualSlices(u8, "soft", duo.server.readable());
+        try expect.equalSlices(u8, "soft", duo.server.readable());
         duo.server.consume(4);
     }
     try duo.server.offload(.read, &socket.installer);
     try duo.server.offload(.write, &socket.installer);
-    try std.testing.expectEqual(@as(u64, if (version == .tls12) 2 else 1), try socket.records(.read));
+    try expect.equal(@as(u64, if (version == .tls12) 2 else 1), try socket.records(.read));
     // Data both ways through the kernel.
     _ = try duo.client.send("hello kernel");
     try flushClient(&duo.client, tcp.client);
-    try std.testing.expectEqualSlices(u8, "hello kernel", try serverReads(duo, tcp.server, 12, &out));
+    try expect.equalSlices(u8, "hello kernel", try serverReads(duo, tcp.server, 12, &out));
     try writeAll(tcp.server, "hello software");
-    try std.testing.expectEqualSlices(u8, "hello software", try clientReads(duo, tcp.client, 14, &out));
+    try expect.equalSlices(u8, "hello software", try clientReads(duo, tcp.client, 14, &out));
     // sendfile through the kernel's write path: the file's bytes as they were when sent.
     {
         const fd: linux.fd_t = @intCast(try check(linux.memfd_create("cloak-ktls", 0)));
@@ -214,7 +215,7 @@ fn run(suite: Suite) !void {
         var changed: [40000]u8 = @splat(0xee);
         var at: usize = 0;
         while (at < changed.len) at += try check(linux.pwrite(fd, changed[at..].ptr, changed.len - at, @intCast(at)));
-        try std.testing.expectEqualSlices(u8, &content, try clientReads(duo, tcp.client, content.len, &out));
+        try expect.equalSlices(u8, &content, try clientReads(duo, tcp.client, content.len, &out));
     }
     try duo.server.offloadRecords(.write, try socket.records(.write));
     try duo.server.offloadRecords(.read, try socket.records(.read));
@@ -226,22 +227,22 @@ fn run(suite: Suite) !void {
         _ = try serverReads(duo, tcp.server, 1, &out);
         try std.testing.expect(duo.server.offloadPending(.read));
         if (!caps.rekeys(.read)) {
-            try std.testing.expectError(error.RekeyUnsupported, duo.server.offload(.read, &socket.installer));
-            try std.testing.expectEqual(error.NoKeyUpdate, duo.server.diagnostics().reason.?);
+            try expect.failure(error.RekeyUnsupported, duo.server.offload(.read, &socket.installer));
+            try expect.equal(error.NoKeyUpdate, duo.server.diagnostics().reason.?);
             // The fatal alert still goes out under the write keys the kernel holds.
             try serverControl(duo, &socket);
-            try std.testing.expectError(error.PeerAlert, clientReads(duo, tcp.client, 1, &out));
+            try expect.failure(error.PeerAlert, clientReads(duo, tcp.client, 1, &out));
             return;
         }
         try duo.server.offload(.read, &socket.installer);
-        try std.testing.expectEqual(@as(u64, 0), try socket.records(.read));
+        try expect.equal(@as(u64, 0), try socket.records(.read));
         try serverControl(duo, &socket);
-        try std.testing.expectEqual(@as(u64, 0), try socket.records(.write));
+        try expect.equal(@as(u64, 0), try socket.records(.write));
         _ = try duo.client.send("after the update");
         try flushClient(&duo.client, tcp.client);
-        try std.testing.expectEqualSlices(u8, "after the update", try serverReads(duo, tcp.server, 16, &out));
+        try expect.equalSlices(u8, "after the update", try serverReads(duo, tcp.server, 16, &out));
         try writeAll(tcp.server, "answered");
-        try std.testing.expectEqualSlices(u8, "answered", try clientReads(duo, tcp.client, 8, &out));
+        try expect.equalSlices(u8, "answered", try clientReads(duo, tcp.client, 8, &out));
     }
     // The client's close_notify comes up as a control record; the server's goes down as one.
     try duo.client.finish();
@@ -266,11 +267,11 @@ test "C9 a key update of the server's own through the Linux kernel: the next key
     var out: [64]u8 = undefined;
     try duo.server.offload(.write, &socket.installer);
     try writeAll(tcp.server, "before");
-    try std.testing.expectEqualSlices(u8, "before", try clientReads(duo, tcp.client, 6, &out));
+    try expect.equalSlices(u8, "before", try clientReads(duo, tcp.client, 6, &out));
     if (!caps.rekeys(.write)) {
         // A kernel before 6.14: the KeyUpdate is refused before it goes out, and the close goes
         // out under the keys the kernel holds.
-        try std.testing.expectError(error.NoKeyUpdate, duo.server.keyUpdate(false));
+        try expect.failure(error.NoKeyUpdate, duo.server.keyUpdate(false));
         try duo.server.finish();
         try serverControl(duo, &socket);
         try std.testing.expect(duo.server.phase() != .failed);
@@ -279,7 +280,7 @@ test "C9 a key update of the server's own through the Linux kernel: the next key
     try duo.server.keyUpdate(false);
     try serverControl(duo, &socket);
     try writeAll(tcp.server, "after");
-    try std.testing.expectEqualSlices(u8, "after", try clientReads(duo, tcp.client, 5, &out));
+    try expect.equalSlices(u8, "after", try clientReads(duo, tcp.client, 5, &out));
 }
 
 test "C9 the kernel probe: what this kernel's record layer takes" {
@@ -371,6 +372,6 @@ test "C7 record_size_limit through the Linux kernel: the kernel seals within the
             got += view.len;
             duo.client.consume(view.len);
         }
-        try std.testing.expectEqualSlices(u8, &message, out[0..got]);
+        try expect.equalSlices(u8, &message, out[0..got]);
     }
 }

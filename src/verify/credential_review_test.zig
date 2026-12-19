@@ -1,5 +1,6 @@
 //! Independent C1 credential review regression. The verifier ship owns only this test.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Rsa = @import("../credentials/Rsa.zig");
 const Sign = @import("../credentials/Sign.zig");
 const signature = @import("signature.zig");
@@ -14,7 +15,7 @@ test "credential review a key with composite factors releases no wrong signature
     defer std.crypto.secureZero(u8, std.mem.asBytes(&material));
     Rsa.parse(testdata.file("verify/fixtures/rsa-composite.der"), &material) catch |err| {
         // The kernel may refuse the shape outright; that releases nothing either.
-        return std.testing.expectEqual(error.UnsupportedKey, err);
+        return expect.equal(error.UnsupportedKey, err);
     };
     const public: Algorithm.PublicKey = .{ .rsa = .{ .modulus = material.n[0..material.size], .exponent = material.e[0..material.exponent_size] } };
     var released: usize = 0;
@@ -24,7 +25,7 @@ test "credential review a key with composite factors releases no wrong signature
         var noise: [Sign.rsa.noise_length]u8 = @splat(@truncate(i));
         var out: [Sign.max_signature]u8 = undefined;
         const made = Sign.rsa.pkcs1(std.crypto.hash.sha2.Sha256, &material.crt, &message, &noise, &out) catch |err| {
-            try std.testing.expectEqual(error.SigningFailed, err);
+            try expect.equal(error.SigningFailed, err);
             continue;
         };
         released += 1;
@@ -42,8 +43,8 @@ test "credential review owned Ed expansion matches RFC8032 public key" {
     EdKey.create(&seed, &key);
     var expected: [32]u8 = undefined;
     _ = try std.fmt.hexToBytes(&expected, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
-    try std.testing.expectEqualSlices(u8, &seed, key[0..32]);
-    try std.testing.expectEqualSlices(u8, &expected, key[32..64]);
+    try expect.equalSlices(u8, &seed, key[0..32]);
+    try expect.equalSlices(u8, &expected, key[32..64]);
 }
 
 test "credential review owned PBKDF2 long password all hashes and partial blocks" {

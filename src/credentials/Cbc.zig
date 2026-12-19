@@ -3,6 +3,7 @@
 //! temporaries live in one aegis `Secret`; `out` is the caller's secret owner, which erases it
 //! when decryption fails.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Secret = @import("aegis").Secret;
 pub const Error = error{ InvalidCiphertext, BadPassword };
 pub fn decrypt(key: []const u8, iv: [16]u8, encrypted: []const u8, out: []u8) Error![]u8 {
@@ -180,7 +181,7 @@ test "credential AES-CBC on the instructions and in fixed arithmetic agree" {
         }
         var a: [padded.len]u8 = undefined;
         var b: [padded.len]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, &message, try decrypt(&key, iv, &cipher, &a));
-        try std.testing.expectEqualSlices(u8, &message, try software(&key, iv, &cipher, &b));
+        try expect.equalSlices(u8, &message, try decrypt(&key, iv, &cipher, &a));
+        try expect.equalSlices(u8, &message, try software(&key, iv, &cipher, &b));
     }
 }

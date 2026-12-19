@@ -2,6 +2,7 @@
 //! any one changed byte of it, or another label, is the one refusal (`DecryptionFailed`, which
 //! says nothing of which check failed); and `out` is written only when the encoding holds.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const pkcs1 = @import("pkcs1.zig");
 
@@ -39,7 +40,7 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
     var em: [pkcs1.max_em]u8 = undefined;
     try pkcs1.encode(d.scheme, d.message, d.seed, em[0..d.k]);
     var out: [pkcs1.max_em]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, d.message, try pkcs1.decode(d.scheme, em[0..d.k], &out));
+    try expect.equalSlices(u8, d.message, try pkcs1.decode(d.scheme, em[0..d.k], &out));
 }
 
 test "OAEP property: one changed byte anywhere is the one refusal, and out is untouched" {
@@ -57,8 +58,8 @@ fn changedByte(_: void, case: *shakedown.Case) !void {
     const at = shakedown.gen.intRange(case.source, usize, 0, d.k - 1);
     em[at] ^= shakedown.gen.intRange(case.source, u8, 1, 255);
     var out: [pkcs1.max_em]u8 = @splat(0xc5);
-    try std.testing.expectError(error.DecryptionFailed, pkcs1.decode(d.scheme, em[0..d.k], &out));
-    for (out) |byte| try std.testing.expectEqual(@as(u8, 0xc5), byte);
+    try expect.failure(error.DecryptionFailed, pkcs1.decode(d.scheme, em[0..d.k], &out));
+    for (out) |byte| try expect.equal(@as(u8, 0xc5), byte);
 }
 
 test "OAEP property: an encoding under another label is the one refusal" {
@@ -77,6 +78,6 @@ fn otherLabel(_: void, case: *shakedown.Case) !void {
     var other = d.scheme;
     other.label = other_label[0 .. d.scheme.label.len + 1];
     var out: [pkcs1.max_em]u8 = @splat(0xc5);
-    try std.testing.expectError(error.DecryptionFailed, pkcs1.decode(other, em[0..d.k], &out));
-    for (out) |byte| try std.testing.expectEqual(@as(u8, 0xc5), byte);
+    try expect.failure(error.DecryptionFailed, pkcs1.decode(other, em[0..d.k], &out));
+    for (out) |byte| try expect.equal(@as(u8, 0xc5), byte);
 }

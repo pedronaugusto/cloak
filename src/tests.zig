@@ -1,5 +1,6 @@
 //! Package-wide test entry.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const certificates = @import("certificates.zig");
 test {
     @setRuntimeSafety(true);
@@ -45,6 +46,6 @@ test {
 test "the cipher kernels erase what the record kernels erase" {
     const Kernels = @import("tls/crypto/Kernels.zig");
     const aes = @import("crypto/aes.zig");
-    try std.testing.expectEqual(Kernels.record_depth, aes.record_depth);
-    try std.testing.expectEqual(Kernels.software_aes_depth, aes.software_depth);
+    try expect.equal(Kernels.record_depth, aes.record_depth);
+    try expect.equal(Kernels.software_aes_depth, aes.software_depth);
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const certificates = @import("../../certificates.zig");
 const P = @import("Possession.zig");
 const Hello = @import("Hello.zig");
@@ -19,21 +20,21 @@ test "C2 possession binds each scheme to the key type and curve it may use" {
     const ed = try key(pki.ed25519);
     const rsa = try key(pki.rsa);
     try std.testing.expect((try P.bind(.ecdsa_p256_sha256, p256)) == .ecdsa);
-    try std.testing.expectError(error.SchemeKeyMismatch, P.bind(.ecdsa_p256_sha256, p384));
-    try std.testing.expectError(error.SchemeKeyMismatch, P.bind(.ecdsa_p384_sha384, p256));
-    try std.testing.expectError(error.SchemeKeyMismatch, P.bind(.ecdsa_p256_sha256, ed));
+    try expect.failure(error.SchemeKeyMismatch, P.bind(.ecdsa_p256_sha256, p384));
+    try expect.failure(error.SchemeKeyMismatch, P.bind(.ecdsa_p384_sha384, p256));
+    try expect.failure(error.SchemeKeyMismatch, P.bind(.ecdsa_p256_sha256, ed));
     try std.testing.expect((try P.bind(.ecdsa_p384_sha384, p384)).ecdsa == .sha384);
     try std.testing.expect((try P.bind(.ed25519, ed)) == .ed25519);
-    try std.testing.expectError(error.SchemeKeyMismatch, P.bind(.ed25519, p256));
+    try expect.failure(error.SchemeKeyMismatch, P.bind(.ed25519, p256));
     inline for (.{ Hello.SignatureScheme.rsa_pss_rsae_sha256, .rsa_pss_rsae_sha384, .rsa_pss_rsae_sha512 }) |scheme| {
         const algorithm = try P.bind(scheme, rsa);
         try std.testing.expect(algorithm.pss.hash == algorithm.pss.mgf_hash);
-        try std.testing.expectError(error.SchemeKeyMismatch, P.bind(scheme, p256));
+        try expect.failure(error.SchemeKeyMismatch, P.bind(scheme, p256));
     }
     // rsa_pss_pss schemes need a key whose algorithm identifier is RSASSA-PSS.
-    try std.testing.expectError(error.SchemeKeyMismatch, P.bind(.rsa_pss_pss_sha256, rsa));
+    try expect.failure(error.SchemeKeyMismatch, P.bind(.rsa_pss_pss_sha256, rsa));
     const pss_only: certificates.certificate.PublicKey = .{ .rsa = .{ .modulus = rsa.rsa.modulus, .exponent = rsa.rsa.exponent, .pss_only = true } };
-    try std.testing.expectError(error.SchemeKeyMismatch, P.bind(.rsa_pss_rsae_sha256, pss_only));
+    try expect.failure(error.SchemeKeyMismatch, P.bind(.rsa_pss_rsae_sha256, pss_only));
     try std.testing.expect((try P.bind(.rsa_pss_pss_sha256, pss_only)).pss.salt_length == 32);
 }
 
@@ -43,15 +44,15 @@ test "C2 possession verifies RSA-PSS and rejects PKCS#1 and unoffered schemes" {
     var damaged: [256]u8 = undefined;
     @memcpy(&damaged, signature);
     damaged[100] ^= 1;
-    try std.testing.expectError(error.BadSignature, P.verify(0x0804, &Hello.schemes, pki.rsa, content, &damaged));
-    try std.testing.expectError(error.BadSignature, P.verify(0x0804, &Hello.schemes, pki.rsa, "other content", signature));
+    try expect.failure(error.BadSignature, P.verify(0x0804, &Hello.schemes, pki.rsa, content, &damaged));
+    try expect.failure(error.BadSignature, P.verify(0x0804, &Hello.schemes, pki.rsa, "other content", signature));
     // SHA-384 PSS parameters do not accept a SHA-256 signature.
-    try std.testing.expectError(error.BadSignature, P.verify(0x0805, &Hello.schemes, pki.rsa, content, signature));
+    try expect.failure(error.BadSignature, P.verify(0x0805, &Hello.schemes, pki.rsa, content, signature));
     // PKCS#1 v1.5 (0x0401) is not a TLS 1.3 scheme: not in the table, never accepted.
-    try std.testing.expectError(error.UnofferedScheme, P.verify(0x0401, &Hello.schemes, pki.rsa, content, testdata.file("testing/pki/rsa-pkcs1-sha256.sig")));
+    try expect.failure(error.UnofferedScheme, P.verify(0x0401, &Hello.schemes, pki.rsa, content, testdata.file("testing/pki/rsa-pkcs1-sha256.sig")));
     // A scheme the caller did not offer is refused even when the signature is good.
-    try std.testing.expectError(error.UnofferedScheme, P.verify(0x0804, &.{.ed25519}, pki.rsa, content, signature));
-    try std.testing.expectError(error.UnofferedScheme, P.verify(0xdead, &Hello.schemes, pki.rsa, content, signature));
+    try expect.failure(error.UnofferedScheme, P.verify(0x0804, &.{.ed25519}, pki.rsa, content, signature));
+    try expect.failure(error.UnofferedScheme, P.verify(0xdead, &Hello.schemes, pki.rsa, content, signature));
 }
 
 test "C2 possession verifies ECDSA and Ed25519 signatures made independently" {
@@ -60,15 +61,15 @@ test "C2 possession verifies ECDSA and Ed25519 signatures made independently" {
     var der: [Ecdsa.Signature.der_encoded_length_max]u8 = undefined;
     const sig = (try kp.sign(content, null)).toDer(&der);
     try P.verify(0x0403, &Hello.schemes, pki.p256, content, sig);
-    try std.testing.expectError(error.BadSignature, P.verify(0x0403, &Hello.schemes, pki.p256, "tampered", sig));
-    try std.testing.expectError(error.SchemeKeyMismatch, P.verify(0x0503, &Hello.schemes, pki.p256, content, sig));
+    try expect.failure(error.BadSignature, P.verify(0x0403, &Hello.schemes, pki.p256, "tampered", sig));
+    try expect.failure(error.SchemeKeyMismatch, P.verify(0x0503, &Hello.schemes, pki.p256, content, sig));
     const ed = try std.crypto.sign.Ed25519.KeyPair.generateDeterministic(pki.ed25519_secret[0..32].*);
     const ed_sig = (try ed.sign(content, null)).toBytes();
     try P.verify(0x0807, &Hello.schemes, pki.ed25519, content, &ed_sig);
     var bad = ed_sig;
     bad[3] ^= 0x80;
-    try std.testing.expectError(error.BadSignature, P.verify(0x0807, &Hello.schemes, pki.ed25519, content, &bad));
-    try std.testing.expectError(error.BadSignature, P.verify(0x0807, &Hello.schemes, pki.ed25519, content, ed_sig[0..63]));
+    try expect.failure(error.BadSignature, P.verify(0x0807, &Hello.schemes, pki.ed25519, content, &bad));
+    try expect.failure(error.BadSignature, P.verify(0x0807, &Hello.schemes, pki.ed25519, content, ed_sig[0..63]));
 }
 
 test "C2 possession chooses the client scheme from the key and the server's list" {
@@ -80,30 +81,30 @@ test "C2 possession chooses the client scheme from the key and the server's list
         @memcpy(buf[4..][0..body.len], &body);
         break :blk buf[0 .. 4 + body.len];
     });
-    try std.testing.expectEqual(Hello.SignatureScheme.ecdsa_p256_sha256, P.choose(try key(pki.p256), &.{}, request).?);
+    try expect.equal(Hello.SignatureScheme.ecdsa_p256_sha256, P.choose(try key(pki.p256), &.{}, request).?);
     try std.testing.expect(P.choose(try key(pki.p384), &.{}, request) == null);
-    try std.testing.expectEqual(Hello.SignatureScheme.ed25519, P.choose(try key(pki.ed25519), &.{}, request).?);
-    try std.testing.expectEqual(Hello.SignatureScheme.rsa_pss_rsae_sha256, P.choose(try key(pki.rsa), &.{}, request).?);
+    try expect.equal(Hello.SignatureScheme.ed25519, P.choose(try key(pki.ed25519), &.{}, request).?);
+    try expect.equal(Hello.SignatureScheme.rsa_pss_rsae_sha256, P.choose(try key(pki.rsa), &.{}, request).?);
 }
 
 test "C4 a key restricted to PSS parameters signs only under the schemes they name" {
     const rsa = try key(pki.rsa);
     // RSASSA-PSS with SHA-384, MGF1-SHA-384 and a 48-byte salt.
     const sha384: certificates.certificate.PublicKey = .{ .rsa = .{ .modulus = rsa.rsa.modulus, .exponent = rsa.rsa.exponent, .pss_only = true, .pss = .{ .hash = .sha384, .mgf_hash = .sha384, .salt_length = 48 } } };
-    try std.testing.expectError(error.SchemeKeyMismatch, P.bind(.rsa_pss_pss_sha256, sha384));
+    try expect.failure(error.SchemeKeyMismatch, P.bind(.rsa_pss_pss_sha256, sha384));
     try std.testing.expect((try P.bind(.rsa_pss_pss_sha384, sha384)).pss.salt_length == 48);
-    try std.testing.expectError(error.SchemeKeyMismatch, P.bind(.rsa_pss_pss_sha512, sha384));
+    try expect.failure(error.SchemeKeyMismatch, P.bind(.rsa_pss_pss_sha512, sha384));
     // A salt minimum longer than a hash rules that hash's scheme out.
     const long_salt: certificates.certificate.PublicKey = .{ .rsa = .{ .modulus = rsa.rsa.modulus, .exponent = rsa.rsa.exponent, .pss_only = true, .pss = .{ .hash = .sha256, .mgf_hash = .sha256, .salt_length = 48 } } };
-    try std.testing.expectError(error.SchemeKeyMismatch, P.bind(.rsa_pss_pss_sha256, long_salt));
+    try expect.failure(error.SchemeKeyMismatch, P.bind(.rsa_pss_pss_sha256, long_salt));
     const Accepts = struct {
         pub fn accepts(_: @This(), scheme: u16) bool {
             return scheme == 0x0809 or scheme == 0x080a or scheme == 0x080b;
         }
     };
-    try std.testing.expectEqual(Hello.SignatureScheme.rsa_pss_pss_sha384, P.choose(sha384, &.{}, Accepts{}).?);
-    try std.testing.expectEqual(Hello.SignatureScheme.rsa_pss_pss_sha384, P.chooseServer12(sha384, &.{}, Accepts{}).?);
-    try std.testing.expectEqual(Hello.SignatureScheme.rsa_pss_pss_sha384, P.chooseClient12(sha384, &.{}, Accepts{}).?);
+    try expect.equal(Hello.SignatureScheme.rsa_pss_pss_sha384, P.choose(sha384, &.{}, Accepts{}).?);
+    try expect.equal(Hello.SignatureScheme.rsa_pss_pss_sha384, P.chooseServer12(sha384, &.{}, Accepts{}).?);
+    try expect.equal(Hello.SignatureScheme.rsa_pss_pss_sha384, P.chooseClient12(sha384, &.{}, Accepts{}).?);
     try std.testing.expect(P.choose(long_salt, &.{}, Accepts{}) == null);
 }
 
@@ -126,12 +127,12 @@ test "F142 catalogue_tls12_ecdsa_scheme_names_hash_not_curve (every TLS 1.2 sche
         for (Hello.schemes12) |scheme| {
             const only: Only = .{ .id = @backingInt(scheme) };
             if (P.chooseServer12(public, &.{}, only)) |chosen| {
-                try std.testing.expectEqual(scheme, chosen);
+                try expect.equal(scheme, chosen);
                 const signature = try P.sign12(identity, chosen, content, fresh, &out);
                 try P.verifyMessage12(@backingInt(chosen), &.{chosen}, public, content, signature);
             }
             if (P.chooseClient12(public, &.{}, only)) |chosen| {
-                try std.testing.expectEqual(scheme, chosen);
+                try expect.equal(scheme, chosen);
                 if (chosen == .ed25519) {
                     // Ed25519 signs the handshake messages themselves (RFC 8422 section 5.10).
                     const signature = try P.sign12(identity, chosen, content, fresh, &out);
@@ -149,9 +150,9 @@ test "F142 catalogue_tls12_ecdsa_scheme_names_hash_not_curve (every TLS 1.2 sche
     // The pairs that were missing, by name: each curve under the other's hash, both roles.
     const p256 = try key(pki.p256);
     const p384 = try key(pki.p384);
-    try std.testing.expectEqual(Hello.SignatureScheme.ecdsa_p256_sha256, P.chooseClient12(p384, &.{}, Only{ .id = 0x0403 }).?);
-    try std.testing.expectEqual(Hello.SignatureScheme.ecdsa_p384_sha384, P.chooseClient12(p256, &.{}, Only{ .id = 0x0503 }).?);
-    try std.testing.expectEqual(Hello.SignatureScheme.ecdsa_p256_sha256, P.chooseServer12(p384, &.{}, Only{ .id = 0x0403 }).?);
+    try expect.equal(Hello.SignatureScheme.ecdsa_p256_sha256, P.chooseClient12(p384, &.{}, Only{ .id = 0x0403 }).?);
+    try expect.equal(Hello.SignatureScheme.ecdsa_p384_sha384, P.chooseClient12(p256, &.{}, Only{ .id = 0x0503 }).?);
+    try expect.equal(Hello.SignatureScheme.ecdsa_p256_sha256, P.chooseServer12(p384, &.{}, Only{ .id = 0x0403 }).?);
     // TLS 1.3 binds the curve (RFC 8446 section 4.2.3): no such pair.
     try std.testing.expect(P.choose(p384, &.{}, Only{ .id = 0x0403 }) == null);
     try std.testing.expect(P.choose(p256, &.{}, Only{ .id = 0x0503 }) == null);
@@ -168,13 +169,13 @@ test "C2 a credential's own schemes restrict and reorder cloak's, and never add 
     const own = [_]Hello.SignatureScheme{ .rsa_pkcs1_sha256, .ecdsa_p256_sha256, .rsa_pss_rsae_sha512, .rsa_pss_rsae_sha384 };
     // TLS 1.3 never signs PKCS#1 v1.5, so the first of the list it can make; cloak's own order
     // would take SHA-256.
-    try std.testing.expectEqual(Hello.SignatureScheme.rsa_pss_rsae_sha512, P.choose(rsa, &own, All{}).?);
-    try std.testing.expectEqual(Hello.SignatureScheme.rsa_pss_rsae_sha256, P.choose(rsa, &.{}, All{}).?);
+    try expect.equal(Hello.SignatureScheme.rsa_pss_rsae_sha512, P.choose(rsa, &own, All{}).?);
+    try expect.equal(Hello.SignatureScheme.rsa_pss_rsae_sha256, P.choose(rsa, &.{}, All{}).?);
     // TLS 1.2 takes the list's first; a client's CertificateVerify hashes with SHA-256 or
     // SHA-384 only, so it passes over SHA-512.
-    try std.testing.expectEqual(Hello.SignatureScheme.rsa_pkcs1_sha256, P.chooseServer12(rsa, &own, All{}).?);
+    try expect.equal(Hello.SignatureScheme.rsa_pkcs1_sha256, P.chooseServer12(rsa, &own, All{}).?);
     const pss = [_]Hello.SignatureScheme{ .rsa_pss_rsae_sha512, .rsa_pss_rsae_sha384 };
-    try std.testing.expectEqual(Hello.SignatureScheme.rsa_pss_rsae_sha384, P.chooseClient12(rsa, &pss, All{}).?);
+    try expect.equal(Hello.SignatureScheme.rsa_pss_rsae_sha384, P.chooseClient12(rsa, &pss, All{}).?);
     // A list the key cannot make leaves it no scheme, as does one the peer does not take.
     try std.testing.expect(P.choose(p256, &.{ .rsa_pss_rsae_sha256, .ecdsa_p384_sha384 }, All{}) == null);
     try std.testing.expect(P.choose(rsa, &.{.rsa_pss_rsae_sha384}, Only{ .id = 0x0804 }) == null);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const inputs = @import("../../testing/inputs.zig");
 const E = @import("Extensions.zig");
@@ -10,17 +11,17 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist" {
         std.mem.writeInt(u16, bytes[4..6], id, .big);
         var ext: E = .{ .reader = .{ .bytes = &bytes } };
         try std.testing.expect((try ext.next()).?.id == id);
-        try std.testing.expectError(error.DuplicateExtension, ext.next());
+        try expect.failure(error.DuplicateExtension, ext.next());
     }
 }
 test "F27 catalogue_heartbeat_and_nested_length_overread" {
     var reader: R = .{ .bytes = "\xff\xffx" };
-    try std.testing.expectError(error.InvalidLength, reader.vector(u16));
+    try expect.failure(error.InvalidLength, reader.vector(u16));
     var ext: E = .{ .reader = .{ .bytes = "\x00\x33\xff\xffx" } };
-    try std.testing.expectError(error.InvalidLength, ext.next());
+    try expect.failure(error.InvalidLength, ext.next());
     var exact: R = .{ .bytes = "\x00\x01xtrailing" };
-    try std.testing.expectEqualSlices(u8, "x", (try exact.vector(u16)).bytes);
-    try std.testing.expectError(error.InvalidLength, exact.finish());
+    try expect.equalSlices(u8, "x", (try exact.vector(u16)).bytes);
+    try expect.failure(error.InvalidLength, exact.finish());
 }
 test "C2 extension parser property bounded hostile bytes" {
     try shakedown.check(std.testing.allocator, {}, property, .{ .cases = 4096, .seed = 0xc2ee });
@@ -71,15 +72,15 @@ fn count(bytes: []const u8) !usize {
 test "F101 catalogue_extension_count_unbounded_unique (any number of extensions is read; a repeat anywhere is refused)" {
     var bytes: [65532]u8 = undefined;
     // tlsfuzzer's test-tls13-large-number-of-extensions sends up to 4,096 more; a block holds 16,383.
-    for ([_]usize{ 63, 64, 65, 1024, 4096, 16383 }) |n| try std.testing.expectEqual(n, try count(block(&bytes, n, 0x8000)));
+    for ([_]usize{ 63, 64, 65, 1024, 4096, 16383 }) |n| try expect.equal(n, try count(block(&bytes, n, 0x8000)));
     // A repeat of an early ID late, of a late ID later, across the bit set's passes, and of IDs
     // a pass's 12 low bits share but whose high bits differ (not repeats).
     for ([_][2]usize{ .{ 3, 70 }, .{ 10, 5000 }, .{ 100, 16000 }, .{ 0, 63 }, .{ 0, 64 } }) |pair| {
         const b = block(&bytes, 16383, 0);
         std.mem.writeInt(u16, b[pair[1] * 4 ..][0..2], @intCast(pair[0]), .big);
-        try std.testing.expectError(error.DuplicateExtension, count(b));
+        try expect.failure(error.DuplicateExtension, count(b));
     }
     const spread = block(&bytes, 100, 0);
     for (0..100) |i| std.mem.writeInt(u16, spread[i * 4 ..][0..2], @intCast(((i % 16) << 12) | (0x123 + i / 16)), .big);
-    try std.testing.expectEqual(@as(usize, 100), try count(spread));
+    try expect.equal(@as(usize, 100), try count(spread));
 }

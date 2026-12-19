@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const SessionCache = @import("SessionCache.zig");
 
 fn fields(key: *const [32]u8, ticket: []const u8, expires: i64) SessionCache.Fields {
@@ -14,16 +15,16 @@ test "C5 session cache: newest first, used once, expired dropped, bounded per ke
     _ = cache.store(fields(&a, "two", 100));
     _ = cache.store(fields(&a, "three", 100));
     _ = cache.store(fields(&b, "other", 100));
-    try std.testing.expectEqual(@as(usize, 3), cache.count());
+    try expect.equal(@as(usize, 3), cache.count());
     var taken = cache.take(&a, .tls13, 50).?;
-    try std.testing.expectEqualSlices(u8, "three", taken.entry.ticket);
+    try expect.equalSlices(u8, "three", taken.entry.ticket);
     taken.release();
     taken = cache.take(&a, .tls13, 50).?;
-    try std.testing.expectEqualSlices(u8, "two", taken.entry.ticket);
+    try expect.equalSlices(u8, "two", taken.entry.ticket);
     taken.release();
     try std.testing.expect(cache.take(&a, .tls13, 50) == null);
     try std.testing.expect(cache.take(&b, .tls13, 100) == null); // expired, and dropped
-    try std.testing.expectEqual(@as(usize, 0), cache.count());
+    try expect.equal(@as(usize, 0), cache.count());
 }
 
 test "C5 a session cache whose store sequence is spent keeps no more tickets" {
@@ -37,10 +38,10 @@ test "C5 a session cache whose store sequence is spent keeps no more tickets" {
         guard.value().sequence = std.math.maxInt(u64);
     }
     _ = cache.store(fields(&a, "two", 100));
-    try std.testing.expectEqual(@as(usize, 1), cache.count());
+    try expect.equal(@as(usize, 1), cache.count());
     var taken = cache.take(&a, .tls13, 50).?;
     defer taken.release();
-    try std.testing.expectEqualSlices(u8, "one", taken.entry.ticket);
+    try expect.equalSlices(u8, "one", taken.entry.ticket);
 }
 
 test "C5 session cache bounds entries and bytes and clears" {
@@ -51,7 +52,7 @@ test "C5 session cache bounds entries and bytes and clears" {
         key[0] = @intCast(i);
         _ = cache.store(fields(&key, "ticket", 100));
     }
-    try std.testing.expectEqual(@as(usize, 3), cache.count());
+    try expect.equal(@as(usize, 3), cache.count());
     key[0] = 0;
     try std.testing.expect(cache.take(&key, .tls13, 0) == null);
     key[0] = 9;
@@ -61,10 +62,10 @@ test "C5 session cache bounds entries and bytes and clears" {
     var long: [SessionCache.max_ticket + 1]u8 = @splat(1);
     try std.testing.expect(!cache.store(fields(&key, &long, 100)));
     cache.clear();
-    try std.testing.expectEqual(@as(usize, 0), cache.count());
+    try expect.equal(@as(usize, 0), cache.count());
     var small = try SessionCache.init(std.testing.allocator, .{ .max_bytes = .fromRaw(@sizeOf(SessionCache.Entry) + 100) });
     defer small.deinit();
     _ = small.store(fields(&key, &(@as([60]u8, @splat(2))), 100));
     _ = small.store(fields(&key, &(@as([60]u8, @splat(3))), 100));
-    try std.testing.expectEqual(@as(usize, 1), small.count());
+    try expect.equal(@as(usize, 1), small.count());
 }

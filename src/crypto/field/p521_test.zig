@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const p521 = @import("p521.zig");
 const Fiat = p521.Field(.fiat);
 
@@ -36,30 +37,30 @@ fn checkAgainstIntegers(comptime F: type, random: std.Random) !void {
         const b: u521 = if (pair) e[i % e.len] else random.int(u521) % p;
         const x = try F.fromBytes(&encode(a));
         const y = try F.fromBytes(&encode(b));
-        try std.testing.expectEqual(@as(u528, a), decode(x.toBytes()));
-        try std.testing.expectEqual(@as(u528, @intCast((@as(u1042, a) * b) % p)), decode(x.mul(&y).toBytes()));
-        try std.testing.expectEqual(@as(u528, @intCast((@as(u1042, a) * a) % p)), decode(x.sqr().toBytes()));
-        try std.testing.expectEqual(@as(u528, @intCast((@as(u522, a) + b) % p)), decode(x.add(&y).toBytes()));
-        try std.testing.expectEqual(@as(u528, @intCast((@as(u522, a) + p - b) % p)), decode(x.sub(&y).toBytes()));
-        try std.testing.expectEqual(@as(u528, @intCast((p - @as(u522, a)) % p)), decode(x.neg().toBytes()));
-        try std.testing.expectEqual(a == 0, x.isZero());
-        try std.testing.expectEqual(a == b, x.eql(&y));
+        try expect.equal(@as(u528, a), decode(x.toBytes()));
+        try expect.equal(@as(u528, @intCast((@as(u1042, a) * b) % p)), decode(x.mul(&y).toBytes()));
+        try expect.equal(@as(u528, @intCast((@as(u1042, a) * a) % p)), decode(x.sqr().toBytes()));
+        try expect.equal(@as(u528, @intCast((@as(u522, a) + b) % p)), decode(x.add(&y).toBytes()));
+        try expect.equal(@as(u528, @intCast((@as(u522, a) + p - b) % p)), decode(x.sub(&y).toBytes()));
+        try expect.equal(@as(u528, @intCast((p - @as(u522, a)) % p)), decode(x.neg().toBytes()));
+        try expect.equal(a == 0, x.isZero());
+        try expect.equal(a == b, x.eql(&y));
         if (i % 16 == 0 or pair) {
             const inverse = x.invert();
             if (a == 0) {
                 try std.testing.expect(inverse.isZero());
             } else {
-                try std.testing.expectEqual(@as(u528, 1), decode(x.mul(&inverse).toBytes()));
+                try expect.equal(@as(u528, 1), decode(x.mul(&inverse).toBytes()));
             }
         }
     }
 }
 
 fn checkEncodings(comptime F: type) !void {
-    try std.testing.expectError(error.NonCanonical, F.fromBytes(&encode(p)));
-    try std.testing.expectError(error.NonCanonical, F.fromBytes(&encode(@as(u528, p) + 1)));
-    try std.testing.expectError(error.NonCanonical, F.fromBytes(&encode(1 << 522)));
-    try std.testing.expectError(error.NonCanonical, F.fromBytes(&encode(std.math.maxInt(u528))));
+    try expect.failure(error.NonCanonical, F.fromBytes(&encode(p)));
+    try expect.failure(error.NonCanonical, F.fromBytes(&encode(@as(u528, p) + 1)));
+    try expect.failure(error.NonCanonical, F.fromBytes(&encode(1 << 522)));
+    try expect.failure(error.NonCanonical, F.fromBytes(&encode(std.math.maxInt(u528))));
     _ = try F.fromBytes(&encode(p - 1));
     try std.testing.expect(F.one.mul(&F.one).eql(&F.one));
     try std.testing.expect(F.zero.isZero());
@@ -90,12 +91,12 @@ fn checkAgree(comptime S: type, random: std.Random) !void {
         const fb = try Fiat.fromBytes(&encode(b));
         const x = try S.fromBytes(&encode(a));
         const y = try S.fromBytes(&encode(b));
-        try std.testing.expectEqual(decode(fa.mul(&fb).toBytes()), decode(x.mul(&y).toBytes()));
-        try std.testing.expectEqual(decode(fa.sqr().toBytes()), decode(x.sqr().toBytes()));
-        try std.testing.expectEqual(decode(fa.add(&fb).toBytes()), decode(x.add(&y).toBytes()));
-        try std.testing.expectEqual(decode(fa.sub(&fb).toBytes()), decode(x.sub(&y).toBytes()));
-        try std.testing.expectEqual(decode(fa.neg().toBytes()), decode(x.neg().toBytes()));
-        if (i % 16 == 0 or pair) try std.testing.expectEqual(decode(fa.invert().toBytes()), decode(x.invert().toBytes()));
+        try expect.equal(decode(fa.mul(&fb).toBytes()), decode(x.mul(&y).toBytes()));
+        try expect.equal(decode(fa.sqr().toBytes()), decode(x.sqr().toBytes()));
+        try expect.equal(decode(fa.add(&fb).toBytes()), decode(x.add(&y).toBytes()));
+        try expect.equal(decode(fa.sub(&fb).toBytes()), decode(x.sub(&y).toBytes()));
+        try expect.equal(decode(fa.neg().toBytes()), decode(x.neg().toBytes()));
+        if (i % 16 == 0 or pair) try expect.equal(decode(fa.invert().toBytes()), decode(x.invert().toBytes()));
     }
 }
 

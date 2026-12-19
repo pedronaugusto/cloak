@@ -2,6 +2,7 @@
 //! association and to the stateless cookie check end nothing they should not, release nothing
 //! unauthenticated and stay within their bounds.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const inputs = @import("../../testing/inputs.zig");
 const Pair = @import("../../testing/DatagramPair.zig");
@@ -67,11 +68,11 @@ fn fuzzEstablished(_: void, case: *shakedown.Case) !void {
         // Only the genuine record, once, is ever read.
         if (pair.server.dtls.read()) |plain| {
             try std.testing.expect(same);
-            try std.testing.expectEqualSlices(u8, "genuine", plain);
+            try expect.equalSlices(u8, "genuine", plain);
         }
     }
     try std.testing.expect(pair.server.dtls.failure() == null);
-    try std.testing.expectEqual(Datagram.Phase.connected, pair.server.dtls.phase());
+    try expect.equal(Datagram.Phase.connected, pair.server.dtls.phase());
 }
 
 test "C8 fuzz the cookie check: bounded answers, no admission without a cookie" {

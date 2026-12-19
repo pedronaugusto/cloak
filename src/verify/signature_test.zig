@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const S = @import("signature.zig");
 const testdata = @import("testdata");
 test "public Ed25519 signature verifies possession and rejects changed messages" {
@@ -8,7 +9,7 @@ test "public Ed25519 signature verifies possession and rejects changed messages"
     const sig = try key.sign("certificate", null);
     const bytes = sig.toBytes();
     try S.verify(.{ .ed25519 = &pk }, .ed25519, "certificate", &bytes);
-    try std.testing.expectError(error.InvalidSignature, S.verify(.{ .ed25519 = &pk }, .ed25519, "other", &bytes));
+    try expect.failure(error.InvalidSignature, S.verify(.{ .ed25519 = &pk }, .ed25519, "other", &bytes));
 }
 
 test "F09 catalogue_rsa_signature_full_encoding (modern public certificate signature vectors including full PSS padding)" {
@@ -16,7 +17,7 @@ test "F09 catalogue_rsa_signature_full_encoding (modern public certificate signa
     inline for (.{ "p256", "p384", "ed25519", "rsa2048", "rsa3072", "rsa4096", "rsa2048-pss0", "rsa2048-pss32", "rsa2048-pss48", "rsa3072-pss0", "rsa3072-pss32", "rsa3072-pss48", "rsa4096-pss0", "rsa4096-pss32", "rsa4096-pss48" }) |name| {
         const cert = try C.parse(testdata.file("verify/fixtures/vectors/" ++ name ++ ".der"), .{});
         try S.verify(cert.public_key, cert.signature_algorithm, cert.tbs, cert.signature);
-        try std.testing.expectError(error.InvalidSignature, S.verify(cert.public_key, cert.signature_algorithm, "altered", cert.signature));
+        try expect.failure(error.InvalidSignature, S.verify(cert.public_key, cert.signature_algorithm, "altered", cert.signature));
     }
 }
 
@@ -30,9 +31,9 @@ test "F08 catalogue_signature_workspace_and_rsa_size (oversized and resized sign
         var longer: [513]u8 = undefined;
         longer[0] = 0;
         @memcpy(longer[1..], cert.signature);
-        try std.testing.expectError(error.InvalidSignature, S.verify(cert.public_key, cert.signature_algorithm, cert.tbs, &longer));
-        try std.testing.expectError(error.InvalidSignature, S.verify(cert.public_key, cert.signature_algorithm, cert.tbs, cert.signature[1..]));
-        try std.testing.expectError(error.InvalidSignature, S.verify(cert.public_key, cert.signature_algorithm, cert.tbs, &huge));
+        try expect.failure(error.InvalidSignature, S.verify(cert.public_key, cert.signature_algorithm, cert.tbs, &longer));
+        try expect.failure(error.InvalidSignature, S.verify(cert.public_key, cert.signature_algorithm, cert.tbs, cert.signature[1..]));
+        try expect.failure(error.InvalidSignature, S.verify(cert.public_key, cert.signature_algorithm, cert.tbs, &huge));
     }
     // An ECDSA signature far larger than any curve's, well formed as DER.
     const p256 = try C.parse(testdata.file("verify/fixtures/vectors/p256.der"), .{});
@@ -44,13 +45,13 @@ test "F08 catalogue_signature_workspace_and_rsa_size (oversized and resized sign
         huge[at..][0..4].* = .{ 0x02, 0x82, @truncate(half >> 8), @truncate(half) };
         huge[at + 4] = 0x01;
     }
-    try std.testing.expectError(error.InvalidSignature, S.verify(p256.public_key, p256.signature_algorithm, p256.tbs, huge[0 .. 4 + 2 * (half + 4)]));
+    try expect.failure(error.InvalidSignature, S.verify(p256.public_key, p256.signature_algorithm, p256.tbs, huge[0 .. 4 + 2 * (half + 4)]));
 }
 
 test "a message's digest is refused for the algorithms that sign the message itself" {
     var out: [S.max_digest]u8 = undefined;
-    try std.testing.expectError(error.UnsupportedAlgorithm, S.digestOf(.ed25519, "message", &out));
-    try std.testing.expectError(error.UnsupportedAlgorithm, S.digestOf(.{ .mldsa = .mldsa65 }, "message", &out));
-    try std.testing.expectError(error.UnsupportedAlgorithm, S.digestOf(.{ .unsupported = "\x2a\x03" }, "message", &out));
-    try std.testing.expectEqual(@as(usize, 48), (try S.digestOf(.{ .ecdsa = .sha384 }, "message", &out)).len);
+    try expect.failure(error.UnsupportedAlgorithm, S.digestOf(.ed25519, "message", &out));
+    try expect.failure(error.UnsupportedAlgorithm, S.digestOf(.{ .mldsa = .mldsa65 }, "message", &out));
+    try expect.failure(error.UnsupportedAlgorithm, S.digestOf(.{ .unsupported = "\x2a\x03" }, "message", &out));
+    try expect.equal(@as(usize, 48), (try S.digestOf(.{ .ecdsa = .sha384 }, "message", &out)).len);
 }

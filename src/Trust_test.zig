@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const tasks = @import("shakedown").tasks;
 const V = @import("verify.zig");
 const shakedown = @import("shakedown");
@@ -10,18 +11,18 @@ test "F11 catalogue_untrusted_self_signed_and_verifier_error (an empty portable 
     @setRuntimeSafety(true);
     var trust = Trust.init(std.testing.allocator);
     defer trust.deinit();
-    try std.testing.expectError(error.NoTrustAnchors, trust.freeze());
+    try expect.failure(error.NoTrustAnchors, trust.freeze());
 }
 
 test "trust bounded and malformed PEM stays empty" {
     @setRuntimeSafety(true);
     var trust = Trust.init(std.testing.allocator);
     defer trust.deinit();
-    try std.testing.expectError(error.TrustLimit, trust.addPem("0123456789", .{ .file_bytes = .fromRaw(4) }));
-    try std.testing.expectError(error.InvalidPem, trust.addPem("", .{}));
-    try std.testing.expectError(error.InvalidPem, trust.addPem("garbage", .{}));
-    try std.testing.expectError(error.InvalidPem, trust.addPem("-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----", .{}));
-    try std.testing.expectError(error.NoTrustAnchors, trust.freeze());
+    try expect.failure(error.TrustLimit, trust.addPem("0123456789", .{ .file_bytes = .fromRaw(4) }));
+    try expect.failure(error.InvalidPem, trust.addPem("", .{}));
+    try expect.failure(error.InvalidPem, trust.addPem("garbage", .{}));
+    try expect.failure(error.InvalidPem, trust.addPem("-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----", .{}));
+    try expect.failure(error.NoTrustAnchors, trust.freeze());
 }
 
 test "trust snapshot reload retains independent owned state" {
@@ -43,9 +44,9 @@ fn snapshotLifetime(gpa: std.mem.Allocator) !void {
     trust.system = .windows;
     const next = try trust.freeze();
     defer next.deinit();
-    try std.testing.expectEqual(Trust.System.macos, held.systemPolicy());
-    try std.testing.expectEqual(Trust.System.windows, next.systemPolicy());
-    try std.testing.expectEqual(try first.generation().successor(), next.generation());
+    try expect.equal(Trust.System.macos, held.systemPolicy());
+    try expect.equal(Trust.System.windows, next.systemPolicy());
+    try expect.equal(try first.generation().successor(), next.generation());
 }
 
 test "trust byte identical dedup transactional PEM and immutable input ownership" {
@@ -56,13 +57,13 @@ test "trust byte identical dedup transactional PEM and immutable input ownership
     var der: [testdata.file("credentials/testdata/p256.cert.der").len]u8 = testdata.file("credentials/testdata/p256.cert.der").*;
     try trust.addDer(&der, .{});
     try trust.addPem(pem, .{});
-    try std.testing.expectEqual(@as(usize, 1), trust.roots.items.len);
-    try std.testing.expectError(error.InvalidPem, trust.addPem(pem ++ "junk", .{}));
-    try std.testing.expectEqual(@as(usize, 1), trust.roots.items.len);
+    try expect.equal(@as(usize, 1), trust.roots.items.len);
+    try expect.failure(error.InvalidPem, trust.addPem(pem ++ "junk", .{}));
+    try expect.equal(@as(usize, 1), trust.roots.items.len);
     @memset(&der, 0);
     const snapshot = try trust.freeze();
     defer snapshot.deinit();
-    try std.testing.expectEqualSlices(u8, testdata.file("credentials/testdata/p256.cert.der"), snapshot.anchors()[0]);
+    try expect.equalSlices(u8, testdata.file("credentials/testdata/p256.cert.der"), snapshot.anchors()[0]);
 }
 
 test "trust file bounds errors cancellation and deadline preserve prior state" {
@@ -72,11 +73,11 @@ test "trust file bounds errors cancellation and deadline preserve prior state" {
     try trust.addPem(testdata.file("credentials/testdata/p256.cert.pem"), .{});
     const path = "testdata/credentials/testdata/p256.cert.pem";
     try trust.addFile(std.testing.io, path, .{});
-    try std.testing.expectError(error.StreamTooLong, trust.addFile(std.testing.io, path, .{ .limits = .{ .file_bytes = .fromRaw(8) } }));
+    try expect.failure(error.StreamTooLong, trust.addFile(std.testing.io, path, .{ .limits = .{ .file_bytes = .fromRaw(8) } }));
     var clock = shakedown.Clock.init(std.testing.io, .{ .monotonic = .fromNanoseconds(100) });
     const io = clock.io();
-    try std.testing.expectError(error.Timeout, trust.addFile(io, path, .{ .timeout = .{ .deadline = .{ .raw = .fromNanoseconds(99), .clock = .awake } } }));
-    try std.testing.expectEqual(@as(usize, 1), trust.roots.items.len);
+    try expect.failure(error.Timeout, trust.addFile(io, path, .{ .timeout = .{ .deadline = .{ .raw = .fromNanoseconds(99), .clock = .awake } } }));
+    try expect.equal(@as(usize, 1), trust.roots.items.len);
 }
 
 test "trust FaultIo open read cancellation and finite stalled read rollback" {
@@ -89,8 +90,8 @@ test "trust FaultIo open read cancellation and finite stalled read rollback" {
         var trust = Trust.init(std.testing.allocator);
         defer trust.deinit();
         try trust.addPem(testdata.file("credentials/testdata/p256.cert.pem"), .{});
-        try std.testing.expectError(error.Canceled, trust.addFile(fault.io(), path, .{}));
-        try std.testing.expectEqual(@as(usize, 1), trust.roots.items.len);
+        try expect.failure(error.Canceled, trust.addFile(fault.io(), path, .{}));
+        try expect.equal(@as(usize, 1), trust.roots.items.len);
     }
     var clock = shakedown.Clock.init(std.testing.io, .{});
     var started: Started = .{};
@@ -111,8 +112,8 @@ test "trust FaultIo open read cancellation and finite stalled read rollback" {
         return err;
     };
     clock.advance(.fromMilliseconds(1));
-    try std.testing.expectError(error.Timeout, work.await(std.testing.io));
-    try std.testing.expectEqual(@as(usize, 1), trust.roots.items.len);
+    try expect.failure(error.Timeout, work.await(std.testing.io));
+    try expect.equal(@as(usize, 1), trust.roots.items.len);
 }
 
 /// The stalled read's start, signalled from the fault's hook.
@@ -134,8 +135,8 @@ test "trust native system policy keeps explicit anchors besides it" {
     try trust.addDer(testdata.file("credentials/testdata/p256.cert.der"), .{});
     const snapshot = try trust.freeze();
     defer snapshot.deinit();
-    try std.testing.expectEqual(Trust.System.macos, snapshot.systemPolicy());
-    try std.testing.expectEqual(@as(usize, 1), snapshot.anchors().len);
+    try expect.equal(Trust.System.macos, snapshot.systemPolicy());
+    try expect.equal(@as(usize, 1), snapshot.anchors().len);
 }
 
 test "trust Linux system bundle freezes into the indexed explicit store" {
@@ -147,7 +148,7 @@ test "trust Linux system bundle freezes into the indexed explicit store" {
     const snapshot = try trust.freeze();
     defer snapshot.deinit();
     try std.testing.expect(snapshot.anchors().len > 0);
-    try std.testing.expectEqual(Trust.System.portable, snapshot.systemPolicy());
+    try expect.equal(Trust.System.portable, snapshot.systemPolicy());
 }
 
 test "F25 catalogue_trust_snapshot_extension_race_and_time (workers keep one immutable snapshot while the builder reloads and releases its owner)" {
@@ -174,7 +175,7 @@ test "F25 catalogue_trust_snapshot_extension_race_and_time (workers keep one imm
     try trust.addDer(testdata.file("verify/fixtures/vectors/p384.der"), .{});
     const next = try trust.freeze();
     defer next.deinit();
-    try std.testing.expectEqual(try first.?.generation().successor(), next.generation());
+    try expect.equal(try first.?.generation().successor(), next.generation());
     first.?.deinit();
     first = null;
     gate.set(io);
@@ -219,23 +220,23 @@ fn systemBundleAllocation(gpa: std.mem.Allocator, comptime load: anytype) !void 
     defer trust.deinit();
     try trust.addDer(testdata.file("verify/fixtures/work/work-root.der"), .{});
     try expectImportError(trust.addPem(testdata.file("trust/fixtures/system-mixed.pem"), .{}), error.InvalidTime);
-    try std.testing.expectEqual(@as(usize, 1), trust.roots.items.len);
+    try expect.equal(@as(usize, 1), trust.roots.items.len);
     try load(&trust, std.testing.io, &.{"testdata/trust/fixtures/system-mixed.pem"}, .{});
-    try std.testing.expectEqual(@as(usize, 1), trust.roots.items.len);
-    try std.testing.expectEqualSlices(u8, testdata.file("verify/fixtures/work/work-root.der"), trust.roots.items[0]);
+    try expect.equal(@as(usize, 1), trust.roots.items.len);
+    try expect.equalSlices(u8, testdata.file("verify/fixtures/work/work-root.der"), trust.roots.items[0]);
     try expectImportError(load(&trust, std.testing.io, &.{"testdata/trust/fixtures/system-mixed.pem"}, .{ .certificate_bytes = .fromRaw(8) }), error.TrustLimit);
-    try std.testing.expectEqual(@as(usize, 1), trust.roots.items.len);
+    try expect.equal(@as(usize, 1), trust.roots.items.len);
     try expectImportError(load(&trust, std.testing.io, &.{"testdata/trust/fixtures/system-mixed.pem"}, .{ .roots = .fromRaw(1) }), error.TrustLimit);
     var malformed = Trust.init(gpa);
     defer malformed.deinit();
     try expectImportError(load(&malformed, std.testing.io, &.{"testdata/trust/fixtures/system-malformed.pem"}, .{}), error.InvalidPem);
-    try std.testing.expectError(error.NoTrustAnchors, malformed.freeze());
+    try expect.failure(error.NoTrustAnchors, malformed.freeze());
     try expectImportError(load(&malformed, std.testing.io, &.{"testdata/trust/fixtures/system-mixed.pem"}, .{ .bytes = .fromRaw(8) }), error.TrustLimit);
-    try std.testing.expectError(error.NoTrustAnchors, malformed.freeze());
+    try expect.failure(error.NoTrustAnchors, malformed.freeze());
     var empty = Trust.init(gpa);
     defer empty.deinit();
     try load(&empty, std.testing.io, &.{"testdata/trust/fixtures/system-unusable.pem"}, .{});
-    try std.testing.expectError(error.NoTrustAnchors, empty.freeze());
+    try expect.failure(error.NoTrustAnchors, empty.freeze());
 }
 
 fn expectImportError(result: anyerror!void, expected: anyerror) !void {

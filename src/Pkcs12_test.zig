@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const cloak = @import("root.zig");
 const Pkcs12 = @import("Pkcs12.zig");
 const PrivateKey = @import("PrivateKey.zig");
@@ -72,7 +73,7 @@ const fixtures = [_]Fixture{
 fn expectSameKey(a: PrivateKey, b: PrivateKey, kind: Kind) !void {
     var ka: [PrivateKey.max_public_key_info]u8 = undefined;
     var kb: [PrivateKey.max_public_key_info]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, b.publicKeyInfo(&kb), a.publicKeyInfo(&ka));
+    try expect.equalSlices(u8, b.publicKeyInfo(&kb), a.publicKeyInfo(&ka));
     const algorithm: certificate.Algorithm.Signature = switch (kind) {
         .p256 => .{ .ecdsa = .sha256 },
         .p384 => .{ .ecdsa = .sha384 },
@@ -82,7 +83,7 @@ fn expectSameKey(a: PrivateKey, b: PrivateKey, kind: Kind) !void {
     var noise: [PrivateKey.max_noise]u8 = @splat(7);
     var sa: [PrivateKey.max_signature]u8 = undefined;
     var sb: [PrivateKey.max_signature]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, try b.sign(algorithm, "m", noise[0..b.noiseLength()], &sb), try a.sign(algorithm, "m", noise[0..a.noiseLength()], &sa));
+    try expect.equalSlices(u8, try b.sign(algorithm, "m", noise[0..b.noiseLength()], &sb), try a.sign(algorithm, "m", noise[0..a.noiseLength()], &sa));
 }
 
 test "credential PKCS#12 reads every writer's file into the key and its chain, leaf first" {
@@ -95,9 +96,9 @@ test "credential PKCS#12 reads every writer's file into the key and its chain, l
             .full => &.{ leafOf(f.kind), inter, root },
             .leaf => &.{leafOf(f.kind)},
         };
-        try std.testing.expectEqual(expected.len, p12.chain().len);
-        try std.testing.expectEqual(expected.len, p12.certificates.len);
-        for (expected, p12.chain()) |want, got| try std.testing.expectEqualSlices(u8, want, got);
+        try expect.equal(expected.len, p12.chain().len);
+        try expect.equal(expected.len, p12.certificates.len);
+        for (expected, p12.chain()) |want, got| try expect.equalSlices(u8, want, got);
         const reference = try PrivateKey.parse(gpa, keyOf(f.kind), .{});
         defer reference.deinit();
         try expectSameKey(p12.key.?, reference, f.kind);
@@ -113,23 +114,23 @@ test "credential PKCS#12 trust stores give their certificates in file order and 
         const p12 = try Pkcs12.parse(gpa, bytes, .{ .passphrase = password });
         defer p12.deinit();
         try std.testing.expect(p12.key == null);
-        try std.testing.expectEqual(0, p12.chain().len);
-        try std.testing.expectEqual(2, p12.certificates.len);
-        try std.testing.expectEqualSlices(u8, root, p12.certificates[0]);
-        try std.testing.expectEqualSlices(u8, inter, p12.certificates[1]);
+        try expect.equal(0, p12.chain().len);
+        try expect.equal(2, p12.certificates.len);
+        try expect.equalSlices(u8, root, p12.certificates[0]);
+        try expect.equalSlices(u8, inter, p12.certificates[1]);
     }
 }
 
 test "credential PKCS#12 refuses a wrong, missing or tampered password before decrypting" {
     const gpa = std.testing.allocator;
     const bytes = testdata.file(dir ++ "p256.iter1.p12");
-    try std.testing.expectError(error.BadPassword, Pkcs12.parse(gpa, bytes, .{ .passphrase = "wrong" }));
-    try std.testing.expectError(error.PasswordRequired, Pkcs12.parse(gpa, bytes, .{}));
-    try std.testing.expectError(error.BadPassword, Pkcs12.parse(gpa, testdata.file(dir ++ "p256.unicode.legacy.p12"), .{ .passphrase = "passwrd" }));
+    try expect.failure(error.BadPassword, Pkcs12.parse(gpa, bytes, .{ .passphrase = "wrong" }));
+    try expect.failure(error.PasswordRequired, Pkcs12.parse(gpa, bytes, .{}));
+    try expect.failure(error.BadPassword, Pkcs12.parse(gpa, testdata.file(dir ++ "p256.unicode.legacy.p12"), .{ .passphrase = "passwrd" }));
     // Bytes that are not UTF-8 have no BMP form for the appendix B MAC, and key PBMAC1 to a MAC
     // that does not verify: neither opens the file.
-    try std.testing.expectError(error.InvalidPassword, Pkcs12.parse(gpa, bytes, .{ .passphrase = "\xff\xfe" }));
-    try std.testing.expectError(error.BadPassword, Pkcs12.parse(gpa, testdata.file(dir ++ "p256.pbmac1.p12"), .{ .passphrase = "\xff\xfe" }));
+    try expect.failure(error.InvalidPassword, Pkcs12.parse(gpa, bytes, .{ .passphrase = "\xff\xfe" }));
+    try expect.failure(error.BadPassword, Pkcs12.parse(gpa, testdata.file(dir ++ "p256.pbmac1.p12"), .{ .passphrase = "\xff\xfe" }));
     // Any byte of the authenticated safe changed fails the MAC, whatever it was.
     var tampered = bytes.*;
     for ([_]usize{ 64, tampered.len / 2, tampered.len - 120 }) |at| {
@@ -144,22 +145,22 @@ test "credential PKCS#12 refuses a wrong, missing or tampered password before de
 
 test "credential PKCS#12 refuses a file without a MAC unless the caller takes it unauthenticated" {
     const gpa = std.testing.allocator;
-    try std.testing.expectError(error.Unauthenticated, Pkcs12.parse(gpa, testdata.file(dir ++ "p256.nomac.p12"), .{ .passphrase = password }));
-    try std.testing.expectError(error.Unauthenticated, Pkcs12.parse(gpa, testdata.file(dir ++ "go.passwordless.p12"), .{}));
+    try expect.failure(error.Unauthenticated, Pkcs12.parse(gpa, testdata.file(dir ++ "p256.nomac.p12"), .{ .passphrase = password }));
+    try expect.failure(error.Unauthenticated, Pkcs12.parse(gpa, testdata.file(dir ++ "go.passwordless.p12"), .{}));
 }
 
 test "credential PKCS#12 bounds hostile files before the work" {
     const gpa = std.testing.allocator;
     const bytes = testdata.file(dir ++ "p256.iter2048.p12");
-    try std.testing.expectError(error.KdfLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .iterations = .fromRaw(2047) } }));
+    try expect.failure(error.KdfLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .iterations = .fromRaw(2047) } }));
     // A password past the bound is refused before the MAC's KDF reads it.
     const long: [4097]u8 = @splat('p');
-    try std.testing.expectError(error.KdfLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = &long }));
-    try std.testing.expectError(error.KdfLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .password_bytes = .fromRaw(password.len - 1) } }));
-    try std.testing.expectError(error.KdfLimit, Pkcs12.parse(gpa, testdata.file(dir ++ "p256.pbmac1.p12"), .{ .passphrase = &long }));
-    try std.testing.expectError(error.InputLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .bytes = .fromRaw(1000) } }));
-    try std.testing.expectError(error.CertificateLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .certificates = 2 }));
-    try std.testing.expectError(error.BagLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .bags = .fromRaw(3) } }));
+    try expect.failure(error.KdfLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = &long }));
+    try expect.failure(error.KdfLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .password_bytes = .fromRaw(password.len - 1) } }));
+    try expect.failure(error.KdfLimit, Pkcs12.parse(gpa, testdata.file(dir ++ "p256.pbmac1.p12"), .{ .passphrase = &long }));
+    try expect.failure(error.InputLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .bytes = .fromRaw(1000) } }));
+    try expect.failure(error.CertificateLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .certificates = 2 }));
+    try expect.failure(error.BagLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .bags = .fromRaw(3) } }));
 }
 
 test "credential PKCS#12 keys under PKCS#12 PBE read as encrypted PKCS#8 too" {
@@ -170,7 +171,7 @@ test "credential PKCS#12 keys under PKCS#12 PBE read as encrypted PKCS#8 too" {
         const key = try PrivateKey.parse(gpa, pem, .{ .passphrase = password });
         defer key.deinit();
         try expectSameKey(key, reference, .p256);
-        try std.testing.expectError(error.BadPassword, PrivateKey.parse(gpa, pem, .{ .passphrase = "wrong" }));
+        try expect.failure(error.BadPassword, PrivateKey.parse(gpa, pem, .{ .passphrase = "wrong" }));
     }
 }
 

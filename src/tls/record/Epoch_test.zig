@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const aegis = @import("aegis");
 const R = @import("Epoch.zig");
@@ -19,8 +20,8 @@ test "F35 catalogue_record_outer_type_and_wire_aad" {
             var changed = wire;
             changed[i] ^= 1;
             var out: [128]u8 = @splat(0xa5);
-            try std.testing.expectError(error.BadRecord, rx.open(changed[0..sealed.len], &out));
-            try std.testing.expectError(error.Closed, rx.open(sealed, &out));
+            try expect.failure(error.BadRecord, rx.open(changed[0..sealed.len], &out));
+            try expect.failure(error.Closed, rx.open(sealed, &out));
             // A refused record leaves no plaintext: each AEAD checks the tag before it decrypts,
             // and CCM, which must decrypt first, puts the ciphertext back.
             if (i >= 5) try std.testing.expect(std.mem.find(u8, &out, "record payload") == null);
@@ -38,14 +39,14 @@ test "F36 catalogue_bad_tag_no_plaintext_or_alias_damage" {
     var wire: [128]u8 = @splat(0x55);
     @memcpy(wire[5..10], "hello");
     const before = wire;
-    try std.testing.expectError(error.PartialOverlap, tx.seal(.application, wire[4..9], 0, &wire));
-    try std.testing.expectEqualSlices(u8, &before, &wire);
+    try expect.failure(error.PartialOverlap, tx.seal(.application, wire[4..9], 0, &wire));
+    try expect.equalSlices(u8, &before, &wire);
     const sealed = try tx.seal(.application, wire[5..10], 0, &wire);
     const committed = wire;
-    try std.testing.expectError(error.PartialOverlap, rx.open(sealed, wire[6..]));
-    try std.testing.expectEqualSlices(u8, &committed, &wire);
+    try expect.failure(error.PartialOverlap, rx.open(sealed, wire[6..]));
+    try expect.equalSlices(u8, &committed, &wire);
     const plain = try rx.open(sealed, wire[5..]);
-    try std.testing.expectEqualSlices(u8, "hello", plain.bytes);
+    try expect.equalSlices(u8, "hello", plain.bytes);
 }
 test "F34 catalogue_nonce_uniqueness_partial_retry_and_wrap" {
     inline for (std.enums.values(S.Suite13)) |suite| {
@@ -54,22 +55,22 @@ test "F34 catalogue_nonce_uniqueness_partial_retry_and_wrap" {
         try tx.init(&@splat(1), &@splat(2), .{ .records = 2, .bytes = 30 });
         defer tx.deinit();
         var wire: [64]u8 = @splat(0xa5);
-        try std.testing.expectError(error.BufferTooSmall, tx.seal(.application, "same", 0, wire[0..20]));
-        try std.testing.expectEqual(@as(u64, 0), tx.sequence.raw());
+        try expect.failure(error.BufferTooSmall, tx.seal(.application, "same", 0, wire[0..20]));
+        try expect.equal(@as(u64, 0), tx.sequence.raw());
         const first = (try tx.seal(.application, "same", 0, &wire)).len;
         const committed = wire;
         _ = try tx.seal(.application, "same", 0, &wire);
         try std.testing.expect(!std.mem.eql(u8, committed[0..first], wire[0..first]));
-        try std.testing.expectError(error.RecordLimit, tx.seal(.application, "same", 0, &wire));
-        try std.testing.expectError(error.Closed, tx.seal(.application, "same", 0, &wire));
-        try std.testing.expectEqualSlices(u8, &@as([S.Aead(suite).key_length]u8, @splat(0)), tx.key.expose());
+        try expect.failure(error.RecordLimit, tx.seal(.application, "same", 0, &wire));
+        try expect.failure(error.Closed, tx.seal(.application, "same", 0, &wire));
+        try expect.equalSlices(u8, &@as([S.Aead(suite).key_length]u8, @splat(0)), tx.key.expose());
         var bytes: E = undefined;
         try bytes.init(&@splat(1), &@splat(2), .{ .bytes = 5 });
         defer bytes.deinit();
         _ = try bytes.seal(.application, "same", 0, &wire);
-        try std.testing.expectError(error.RecordLimit, bytes.seal(.application, "", 0, &wire));
+        try expect.failure(error.RecordLimit, bytes.seal(.application, "", 0, &wire));
         var invalid: E = undefined;
-        try std.testing.expectError(error.InvalidLimits, invalid.init(&@splat(0), &@splat(0), .{ .records = (1 << 24) + 1 }));
+        try expect.failure(error.InvalidLimits, invalid.init(&@splat(0), &@splat(0), .{ .records = (1 << 24) + 1 }));
     }
 }
 test "C2 record padding empty application and authenticated inner rejection" {
@@ -84,15 +85,15 @@ test "C2 record padding empty application and authenticated inner rejection" {
         var wire: [64]u8 = undefined;
         var out: [64]u8 = undefined;
         const plain = try rx.open(try tx.seal(.application, "", 9, &wire), &out);
-        try std.testing.expectEqual(.application, plain.content);
-        try std.testing.expectEqual(@as(usize, 0), plain.bytes.len);
+        try expect.equal(.application, plain.content);
+        try expect.equal(@as(usize, 0), plain.bytes.len);
         const A = S.Aead(suite);
         var invalid: [22]u8 = .{ 23, 3, 3, 0, 17 } ++ @as([17]u8, @splat(0));
         A.encrypt(invalid[5..6], invalid[6..][0..16], &.{24}, invalid[0..5], rx.iv.expose().*, rx.key.expose().*);
         var bad: E = undefined;
         try bad.init(&@splat(1), &@splat(2), .{});
         defer bad.deinit();
-        try std.testing.expectError(error.UnexpectedRecord, bad.open(&invalid, &out));
+        try expect.failure(error.UnexpectedRecord, bad.open(&invalid, &out));
     }
 }
 test "C2 record property roundtrip all suite boundaries" {
@@ -115,7 +116,7 @@ fn roundtrip(_: void, case: *shakedown.Case) !void {
         var out: [R.max_inner + 2]u8 = @splat(0xa5);
         const sealed = try tx.seal(.application, payload[0..len], padding, wire[1 .. wire.len - 1]);
         const plain = try rx.open(sealed, out[1 .. out.len - 1]);
-        try std.testing.expectEqualSlices(u8, payload[0..len], plain.bytes);
+        try expect.equalSlices(u8, payload[0..len], plain.bytes);
         try std.testing.expect(wire[0] == 0xa5 and wire[wire.len - 1] == 0xa5 and out[0] == 0xa5 and out[out.len - 1] == 0xa5);
     }
 }
@@ -147,9 +148,9 @@ fn tampered(_: void, case: *shakedown.Case) !void {
         const next = try tx.seal(.application, "after", 0, &after);
         sealed[at % sealed.len] ^= flip;
         var out: [R.max_inner]u8 = @splat(0);
-        try std.testing.expectError(error.BadRecord, rx.open(sealed, &out));
+        try expect.failure(error.BadRecord, rx.open(sealed, &out));
         try std.testing.expect(std.mem.find(u8, &out, payload[0..len]) == null);
-        try std.testing.expectError(error.Closed, rx.open(next, &out));
+        try expect.failure(error.Closed, rx.open(next, &out));
     }
 }
 
@@ -172,12 +173,12 @@ test "C2 KeyUpdate old-key commitment then directional reset" {
         const old_key = tx.key.expose().*;
         const update = try tx.seal(.handshake, "\x18\x00\x00\x01\x00", 0, &wire);
         // Receiver must still authenticate this with the old directional key.
-        try std.testing.expectEqualSlices(u8, "\x18\x00\x00\x01\x00", (try rx.open(update, &out)).bytes);
+        try expect.equalSlices(u8, "\x18\x00\x00\x01\x00", (try rx.open(update, &out)).bytes);
         try tx.update();
         try rx.update();
-        try std.testing.expectEqual(@as(u64, 0), tx.sequence.raw());
-        try std.testing.expectEqual(@as(u64, 0), rx.sequence.raw());
+        try expect.equal(@as(u64, 0), tx.sequence.raw());
+        try expect.equal(@as(u64, 0), rx.sequence.raw());
         try std.testing.expect(!std.mem.eql(u8, &old_key, tx.key.expose()));
-        try std.testing.expectEqualSlices(u8, "after", (try rx.open(try tx.seal(.application, "after", 0, &wire), &out)).bytes);
+        try expect.equalSlices(u8, "after", (try rx.open(try tx.seal(.application, "after", 0, &wire), &out)).bytes);
     }
 }

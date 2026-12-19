@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Work = @import("Work.zig");
 const constraints = @import("constraints.zig");
 const C = @import("../certificate.zig");
@@ -23,7 +24,7 @@ test "F16 catalogue_wildcard_constraint_intersection_and_case (wildcard constrai
     };
     try constraints.check(&.{ leaf, ca }, &.{}, &work);
     ca.extensions[ca.extension_count - 1].value = "\x30\x15\xa1\x13\x30\x11\x82\x0ffoo.example.com";
-    try std.testing.expectError(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
+    try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
 }
 
 test "F15 catalogue_constraints_across_all_cas (an excluded-only predecessor cannot disable later permitted subtrees)" {
@@ -37,7 +38,7 @@ test "F15 catalogue_constraints_across_all_cas (an excluded-only predecessor can
     upper.extension_count += 1;
     try constraints.check(&.{ leaf, lower, upper }, &.{}, &work);
     lower.extensions[lower.extension_count - 1].value = "\x30\x11\xa0\x0f\x30\x0d\x82\x0binvalid.com";
-    try std.testing.expectError(error.NameConstraintViolation, constraints.check(&.{ leaf, lower, upper }, &.{}, &work));
+    try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, lower, upper }, &.{}, &work));
 }
 
 test "F14 catalogue_verification_flood_charges_every_branch (constraint work: visits and byte scans charged to the exact boundary, rejected paths never refunded)" {
@@ -48,8 +49,8 @@ test "F14 catalogue_verification_flood_charges_every_branch (constraint work: vi
     try std.testing.expect(cost > 1);
     var exact: Work = .{ .remaining = cost };
     try constraints.check(&path, &.{}, &exact);
-    try std.testing.expectEqual(@as(usize, 0), exact.remaining);
-    try std.testing.expectError(error.VerificationLimit, constraints.check(&path, &.{}, &exact));
+    try expect.equal(@as(usize, 0), exact.remaining);
+    try expect.failure(error.VerificationLimit, constraints.check(&path, &.{}, &exact));
     var short: Work = .{ .remaining = cost - 1 };
-    try std.testing.expectError(error.VerificationLimit, constraints.check(&path, &.{}, &short));
+    try expect.failure(error.VerificationLimit, constraints.check(&path, &.{}, &short));
 }

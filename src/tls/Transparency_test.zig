@@ -3,6 +3,7 @@
 //! in the ServerHello), asked for only under a policy that requires them, and resumption held to
 //! the log list's life (F88).
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const certificates = @import("../certificates.zig");
 const Duo = @import("../testing/Duo.zig");
 const Hello = @import("handshake/Hello.zig");
@@ -36,7 +37,7 @@ test "C10 Certificate Transparency: SCTs embedded in the certificate, or deliver
             const duo = try connect(.{ .cert = .ct_leaf, .client_max = version, .client_transparency = &required });
             defer duo.deinit();
             try std.testing.expect(duo.client.info().?.peer_authenticated);
-            try std.testing.expectEqual(version, duo.client.info().?.version);
+            try expect.equal(version, duo.client.info().?.version);
         }
         // Delivered: the TLS 1.3 leaf's entry, the TLS 1.2 ServerHello.
         {
@@ -48,7 +49,7 @@ test "C10 Certificate Transparency: SCTs embedded in the certificate, or deliver
         {
             const duo = try Duo.init(gpa, .{ .cert = .ct_plain, .client_max = version, .client_transparency = &required });
             defer duo.deinit();
-            try std.testing.expectError(error.VerificationRejected, duo.handshake());
+            try expect.failure(error.VerificationRejected, duo.handshake());
         }
         // A server holding SCTs sends them only when asked: the client would refuse them unasked.
         {
@@ -61,12 +62,12 @@ test "C10 Certificate Transparency: SCTs embedded in the certificate, or deliver
 
 test "C10 Certificate Transparency: options that cannot hold are refused" {
     // A policy that cannot decide.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_transparency = &.{} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_transparency = &.{} }));
     // SCTs for a credential with no certificate, malformed, or too long.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_raw = .only, .server_scts = pki.ct_plain_scts }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .cert = .ct_plain, .server_scts = pki.ct_plain_scts[0 .. pki.ct_plain_scts.len - 1] }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_raw = .only, .server_scts = pki.ct_plain_scts }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .cert = .ct_plain, .server_scts = pki.ct_plain_scts[0 .. pki.ct_plain_scts.len - 1] }));
     const long: [@import("handshake/Server.zig").Credential.max_scts + 1]u8 = @splat(0);
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .cert = .ct_plain, .server_scts = &long }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .cert = .ct_plain, .server_scts = &long }));
 }
 
 test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (the handshake: SCTs only where asked, on the leaf alone)" {
@@ -85,12 +86,12 @@ test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (the handshake
     var message: [1024]u8 = undefined;
     const list = pki.ct_plain_scts;
     const leaf_only = try Messages.buildCertificate(&message, "", &.{ "leaf", "ca" }, .{ .scts = list });
-    try std.testing.expectError(error.UnsolicitedExtension, Messages.certificate(leaf_only, 16, 65536, &out, .{}));
-    try std.testing.expectError(error.UnsolicitedExtension, Messages.certificate(leaf_only, 16, 65536, &out, .{ .delegated = true }));
-    try std.testing.expectEqualSlices(u8, list, (try Messages.certificate(leaf_only, 16, 65536, &out, .{ .scts = true })).leaf.scts.?);
+    try expect.failure(error.UnsolicitedExtension, Messages.certificate(leaf_only, 16, 65536, &out, .{}));
+    try expect.failure(error.UnsolicitedExtension, Messages.certificate(leaf_only, 16, 65536, &out, .{ .delegated = true }));
+    try expect.equalSlices(u8, list, (try Messages.certificate(leaf_only, 16, 65536, &out, .{ .scts = true })).leaf.scts.?);
     // One entry whose SCT extension is empty.
     const empty = [_]u8{ 11, 0, 0, 14, 0, 0, 0, 10, 0, 0, 1, 'a', 0, 4, 0, 18, 0, 0 };
-    try std.testing.expectError(error.DecodeError, Messages.certificate(&empty, 16, 65536, &out, .{ .scts = true }));
+    try expect.failure(error.DecodeError, Messages.certificate(&empty, 16, 65536, &out, .{ .scts = true }));
 }
 
 test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (resumption: no ticket outlives the log list or crosses policies)" {
@@ -123,7 +124,7 @@ test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (resumption: n
         later.time = pki.time + 3 * hour;
         const duo = try Duo.init(gpa, later);
         defer duo.deinit();
-        try std.testing.expectError(error.VerificationRejected, duo.handshake());
+        try expect.failure(error.VerificationRejected, duo.handshake());
     }
     {
         // A new log list is another policy: its sessions start afresh.
@@ -151,7 +152,7 @@ test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (resumption: n
         later.time = pki.time + hour;
         const strict = try Duo.init(gpa, later);
         defer strict.deinit();
-        try std.testing.expectError(error.VerificationRejected, strict.handshake());
+        try expect.failure(error.VerificationRejected, strict.handshake());
     }
 }
 
@@ -185,13 +186,13 @@ test "F155 catalogue_ct_sct_list_framing_checked_on_receipt" {
     var message: [1024]u8 = undefined;
     for (bad) |list| {
         const certificate = try Messages.buildCertificate(&message, "", &.{"leaf"}, .{ .scts = list });
-        try std.testing.expectError(error.DecodeError, Messages.certificate(certificate, 16, 65536, &out, .{ .scts = true }));
+        try expect.failure(error.DecodeError, Messages.certificate(certificate, 16, 65536, &out, .{ .scts = true }));
         const hello = serverHello12(&message, list);
-        try std.testing.expectError(error.DecodeError, Hello.server(hello, "", &.{}, .{ .max_version = .tls12, .request_scts = true }, .{}));
+        try expect.failure(error.DecodeError, Hello.server(hello, "", &.{}, .{ .max_version = .tls12, .request_scts = true }, .{}));
     }
     // A well-formed list is taken as it is.
     const good = serverHello12(&message, pki.ct_plain_scts);
-    try std.testing.expectEqualSlices(u8, pki.ct_plain_scts, (try Hello.server(good, "", &.{}, .{ .max_version = .tls12, .request_scts = true }, .{})).tls12.scts.?);
+    try expect.equalSlices(u8, pki.ct_plain_scts, (try Hello.server(good, "", &.{}, .{ .max_version = .tls12, .request_scts = true }, .{})).tls12.scts.?);
 }
 
 test "F156 catalogue_extensions_on_intermediates_ignored" {
@@ -203,9 +204,9 @@ test "F156 catalogue_extensions_on_intermediates_ignored" {
     // "a" bare, "b" carrying an SCT extension.
     const second = [_]u8{ 11, 0, 0, 22, 0, 0, 0, 18, 0, 0, 1, 'a', 0, 0, 0, 0, 1, 'b', 0, 6, 0, 18, 0, 2, 0xaa, 0xbb };
     const parsed = try Messages.certificate(&second, 16, 65536, &out, .{ .scts = true });
-    try std.testing.expectEqual(2, parsed.count);
-    try std.testing.expectEqual(null, parsed.leaf.scts);
+    try expect.equal(2, parsed.count);
+    try expect.equal(null, parsed.leaf.scts);
     // A delegated credential on "b" is still refused.
     const delegated = [_]u8{ 11, 0, 0, 22, 0, 0, 0, 18, 0, 0, 1, 'a', 0, 0, 0, 0, 1, 'b', 0, 6, 0, 34, 0, 2, 0xaa, 0xbb };
-    try std.testing.expectError(error.IllegalParameter, Messages.certificate(&delegated, 16, 65536, &out, .{ .delegated = true }));
+    try expect.failure(error.IllegalParameter, Messages.certificate(&delegated, 16, 65536, &out, .{ .delegated = true }));
 }

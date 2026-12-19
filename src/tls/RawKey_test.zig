@@ -1,6 +1,7 @@
 //! Raw public keys (RFC 7250) end to end, cloak client against cloak server and against the
 //! scripted server, and the failure catalogue's raw-key half of F89.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const certificates = @import("../certificates.zig");
 const Duo = @import("../testing/Duo.zig");
 const Pair = @import("../testing/Pair.zig").Pair;
@@ -39,7 +40,7 @@ fn exportsMatch(duo: *Duo) !void {
     var b: [32]u8 = undefined;
     try duo.client.exportKeyingMaterial(&a, "cloak raw", "");
     try duo.server.exportKeyingMaterial(&b, "cloak raw", "");
-    try std.testing.expectEqualSlices(u8, &a, &b);
+    try expect.equalSlices(u8, &a, &b);
 }
 
 test "C10 raw public keys: a client trusts the server's pinned key, every key type, no certificate" {
@@ -50,12 +51,12 @@ test "C10 raw public keys: a client trusts the server's pinned key, every key ty
         defer duo.deinit();
         const info = duo.client.info().?;
         try std.testing.expect(info.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 1), info.pin);
-        try std.testing.expectEqual(.tls13, info.version);
-        try std.testing.expectEqual(@as(?u16, null), duo.server.info().?.pin);
+        try expect.equal(@as(?u16, 1), info.pin);
+        try expect.equal(.tls13, info.version);
+        try expect.equal(@as(?u16, null), duo.server.info().?.pin);
         try exportsMatch(duo);
         var out: [8]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, "raw", try duo.echo(&duo.client, &duo.server, "raw", &out));
+        try expect.equalSlices(u8, "raw", try duo.echo(&duo.client, &duo.server, "raw", &out));
     }
 }
 
@@ -64,7 +65,7 @@ test "C10 raw public keys: a server holding both forms presents what each client
     {
         const duo = try connect(.{ .server_raw = .both, .client_raw_pins = &pins });
         defer duo.deinit();
-        try std.testing.expectEqual(@as(?u16, 0), duo.client.info().?.pin);
+        try expect.equal(@as(?u16, 0), duo.client.info().?.pin);
     }
     {
         // A client that did not ask gets the certificate, verified as ever, TLS 1.2 included.
@@ -76,7 +77,7 @@ test "C10 raw public keys: a server holding both forms presents what each client
     {
         const duo = try connect(.{ .server_raw = .both, .client_max = .tls12 });
         defer duo.deinit();
-        try std.testing.expectEqual(.tls12, duo.client.info().?.version);
+        try expect.equal(.tls12, duo.client.info().?.version);
     }
 }
 
@@ -87,31 +88,31 @@ test "C10 raw public keys: client authentication by a pinned key, required and o
         defer duo.deinit();
         const server = duo.server.info().?;
         try std.testing.expect(server.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 2), server.pin);
+        try expect.equal(@as(?u16, 2), server.pin);
         try std.testing.expect(duo.client.info().?.pin == null);
     }
     // Both ways at once.
     const server_pins = [_][32]u8{Duo.pinOf(pki.p256)};
     const duo = try connect(.{ .server_raw = .only, .client_raw_pins = &server_pins, .client_auth = .required, .client_cert = true, .client_raw = true, .server_raw_pins = &pins });
     defer duo.deinit();
-    try std.testing.expectEqual(@as(?u16, 0), duo.client.info().?.pin);
-    try std.testing.expectEqual(@as(?u16, 2), duo.server.info().?.pin);
+    try expect.equal(@as(?u16, 0), duo.client.info().?.pin);
+    try expect.equal(@as(?u16, 2), duo.server.info().?.pin);
 }
 
 test "C10 raw public keys: options a pinned key cannot keep are refused" {
     const pins = [_][32]u8{Duo.pinOf(pki.p256)};
     // No pins, or too many.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_raw_pins = &.{} }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_auth = .required, .server_raw_pins = &.{} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_raw_pins = &.{} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_auth = .required, .server_raw_pins = &.{} }));
     // A pinned client key needs a certificate request to answer.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_raw_pins = &pins }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_raw_pins = &pins }));
     // A rejected ECH attempt authenticates a public name, which a pinned key has none of.
     var pair = Hpke.deriveKeyPair(&(@as([32]u8, @splat(9))));
     defer pair.deinit();
     var config_buf: [128]u8 = undefined;
     var list_buf: [140]u8 = undefined;
     const list = try Ech.writeList(&list_buf, &.{try Ech.writeConfig(&config_buf, .{ .id = 1, .public_key = pair.public, .public_name = "public.example", .max_name_length = 24 })});
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_raw_pins = &pins, .client_ech = .{ .config_list = list } }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_raw_pins = &pins, .client_ech = .{ .config_list = list } }));
 }
 
 test "C10 raw public keys: post-quantum authentication by a pinned ML-DSA key" {
@@ -125,7 +126,7 @@ test "C10 raw public keys: post-quantum authentication by a pinned ML-DSA key" {
     const classical = [_][32]u8{Duo.pinOf(pki.p256)};
     const duo = try Duo.init(gpa, .{ .server_raw = .only, .client_raw_pins = &classical, .client_require_pq_auth = true });
     defer duo.deinit();
-    try std.testing.expectError(error.NoSignatureScheme, duo.handshake());
+    try expect.failure(error.NoSignatureScheme, duo.handshake());
 }
 
 test "C10 raw public keys: resumption keeps the key's pin and its own namespace" {
@@ -147,10 +148,10 @@ test "C10 raw public keys: resumption keeps the key's pin and its own namespace"
         defer duo.deinit();
         const info = duo.client.info().?;
         try std.testing.expect(info.resumed and info.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 1), info.pin);
+        try expect.equal(@as(?u16, 1), info.pin);
         const server = duo.server.info().?;
         try std.testing.expect(server.resumed and server.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 0), server.pin);
+        try expect.equal(@as(?u16, 0), server.pin);
     }
 }
 
@@ -161,47 +162,47 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (raw keys: a c
         const pins = [_][32]u8{Duo.pinOf(pki.p256)};
         const pair = try Pair(.aes_128_gcm_sha256).init(gpa, .{}, .{ .raw_pins = &pins });
         defer pair.deinit();
-        try std.testing.expectError(error.UnsupportedCertificate, pair.handshake());
-        try std.testing.expectEqual(.unsupported_certificate, pair.conn.diagnostics().alert_sent.?);
-        try std.testing.expectEqual(@as(usize, 0), pair.verified);
+        try expect.failure(error.UnsupportedCertificate, pair.handshake());
+        try expect.equal(.unsupported_certificate, pair.conn.diagnostics().alert_sent.?);
+        try expect.equal(@as(usize, 0), pair.verified);
     }
     // A client that asks for the raw key alone, of a server with certificates alone.
     {
         const pins = [_][32]u8{Duo.pinOf(pki.p256)};
         const duo = try Duo.init(gpa, .{ .client_raw_pins = &pins });
         defer duo.deinit();
-        try std.testing.expectError(error.UnsupportedCertificate, duo.handshake());
-        try std.testing.expectEqual(.unsupported_certificate, duo.server.diagnostics().alert_sent.?);
+        try expect.failure(error.UnsupportedCertificate, duo.handshake());
+        try expect.equal(.unsupported_certificate, duo.server.diagnostics().alert_sent.?);
     }
     // A client that did not ask, of a server with a raw key alone: no certificate to give.
     {
         const duo = try Duo.init(gpa, .{ .server_raw = .only });
         defer duo.deinit();
-        try std.testing.expectError(error.UnsupportedCertificate, duo.handshake());
-        try std.testing.expectEqual(.unsupported_certificate, duo.server.diagnostics().alert_sent.?);
+        try expect.failure(error.UnsupportedCertificate, duo.handshake());
+        try expect.equal(.unsupported_certificate, duo.server.diagnostics().alert_sent.?);
     }
     // A key no pin names.
     {
         const pins = [_][32]u8{ other, Duo.pinOf(pki.p384) };
         const duo = try Duo.init(gpa, .{ .server_raw = .only, .client_raw_pins = &pins });
         defer duo.deinit();
-        try std.testing.expectError(error.PinMismatch, duo.handshake());
-        try std.testing.expectEqual(.bad_certificate, duo.client.diagnostics().alert_sent.?);
+        try expect.failure(error.PinMismatch, duo.handshake());
+        try expect.equal(.bad_certificate, duo.client.diagnostics().alert_sent.?);
     }
     // A client certificate where the server pins a raw key: the client listed no raw key type.
     {
         const pins = [_][32]u8{Duo.pinOf(pki.client)};
         const duo = try Duo.init(gpa, .{ .client_auth = .required, .client_cert = true, .server_raw_pins = &pins });
         defer duo.deinit();
-        try std.testing.expectError(error.UnsupportedCertificate, duo.handshake());
-        try std.testing.expectEqual(.unsupported_certificate, duo.server.diagnostics().alert_sent.?);
+        try expect.failure(error.UnsupportedCertificate, duo.handshake());
+        try expect.equal(.unsupported_certificate, duo.server.diagnostics().alert_sent.?);
     }
     // A client raw key where the server verifies certificates: the server does not select the
     // type, so the client sends no certificate, which a required policy refuses.
     {
         const duo = try Duo.init(gpa, .{ .client_auth = .required, .client_cert = true, .client_raw = true });
         defer duo.deinit();
-        try std.testing.expectError(error.CertificateRequired, duo.handshake());
+        try expect.failure(error.CertificateRequired, duo.handshake());
     }
     // A session resumed under one trust never resumes under the other: the cache key and the
     // ticket's policy hold which.
@@ -225,21 +226,21 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (raw keys: a c
     // The pinned key itself, as a Certificate carries it: one entry, a SubjectPublicKeyInfo.
     const spki = (try certificates.certificate.parse(pki.p256, .{})).spki;
     const pins = [_][32]u8{ other, Duo.pinOf(pki.p256) };
-    try std.testing.expectEqual(@as(u16, 1), try Possession.pinnedKey(&.{spki}, &pins));
-    try std.testing.expectError(error.IllegalParameter, Possession.pinnedKey(&.{ spki, spki }, &pins));
-    try std.testing.expectError(error.InvalidCertificate, Possession.pinnedKey(&.{pki.p256}, &pins));
-    try std.testing.expectError(error.PinMismatch, Possession.pinnedKey(&.{spki}, &.{other}));
+    try expect.equal(@as(u16, 1), try Possession.pinnedKey(&.{spki}, &pins));
+    try expect.failure(error.IllegalParameter, Possession.pinnedKey(&.{ spki, spki }, &pins));
+    try expect.failure(error.InvalidCertificate, Possession.pinnedKey(&.{pki.p256}, &pins));
+    try expect.failure(error.PinMismatch, Possession.pinnedKey(&.{spki}, &.{other}));
 }
 
 test "C10 raw public keys: EncryptedExtensions answers only what was offered, with one type" {
     const raw: Hello.Options = .{ .raw_server_key = true };
     const answer = [_]u8{ 8, 0, 0, 7, 0, 5, 0, 20, 0, 1, 2 };
     try std.testing.expect((try Hello.encrypted(&answer, raw, false)).raw_server_key);
-    try std.testing.expectError(error.UnsolicitedExtension, Hello.encrypted(&answer, .{}, false));
+    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(&answer, .{}, false));
     const x509 = [_]u8{ 8, 0, 0, 7, 0, 5, 0, 20, 0, 1, 0 };
-    try std.testing.expectError(error.UnofferedSelection, Hello.encrypted(&x509, raw, false));
+    try expect.failure(error.UnofferedSelection, Hello.encrypted(&x509, raw, false));
     const two = [_]u8{ 8, 0, 0, 8, 0, 6, 0, 20, 0, 2, 2, 2 };
-    try std.testing.expectError(error.DecodeError, Hello.encrypted(&two, raw, false));
+    try expect.failure(error.DecodeError, Hello.encrypted(&two, raw, false));
     // A client holding both forms takes either answer to client_certificate_type; one holding
     // raw keys alone takes X.509 nowhere.
     const client_raw = [_]u8{ 8, 0, 0, 7, 0, 5, 0, 19, 0, 1, 2 };
@@ -248,10 +249,10 @@ test "C10 raw public keys: EncryptedExtensions answers only what was offered, wi
         try std.testing.expect((try Hello.encrypted(&client_raw, .{ .client_types = both }, false)).raw_client_key);
         try std.testing.expect(!(try Hello.encrypted(&client_x509, .{ .client_types = both }, false)).raw_client_key);
     }
-    try std.testing.expectError(error.UnofferedSelection, Hello.encrypted(&client_x509, .{ .client_types = .raw }, false));
-    try std.testing.expectError(error.UnsolicitedExtension, Hello.encrypted(&client_raw, .{}, false));
-    try std.testing.expectEqualSlices(u8, &.{ 2, 0 }, Hello.ClientTypes.raw_then_x509.list());
-    try std.testing.expectEqualSlices(u8, &.{ 0, 2 }, Hello.ClientTypes.x509_then_raw.list());
+    try expect.failure(error.UnofferedSelection, Hello.encrypted(&client_x509, .{ .client_types = .raw }, false));
+    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(&client_raw, .{}, false));
+    try expect.equalSlices(u8, &.{ 2, 0 }, Hello.ClientTypes.raw_then_x509.list());
+    try expect.equalSlices(u8, &.{ 0, 2 }, Hello.ClientTypes.x509_then_raw.list());
 }
 
 test "C10 raw public keys over TLS 1.2: a client trusts the server's pinned key, every key type TLS 1.2 signs with" {
@@ -260,24 +261,24 @@ test "C10 raw public keys over TLS 1.2: a client trusts the server's pinned key,
         const duo = try connect(.{ .cert = cert, .server_raw = .only, .client_raw_pins = &pins, .client_max = .tls12, .identity = "unrelated.example" });
         defer duo.deinit();
         const info = duo.client.info().?;
-        try std.testing.expectEqual(.tls12, info.version);
+        try expect.equal(.tls12, info.version);
         try std.testing.expect(info.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 1), info.pin);
+        try expect.equal(@as(?u16, 1), info.pin);
         try exportsMatch(duo);
         var out: [8]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, "raw", try duo.echo(&duo.client, &duo.server, "raw", &out));
+        try expect.equalSlices(u8, "raw", try duo.echo(&duo.client, &duo.server, "raw", &out));
     }
     // A client offering both versions to a TLS 1.2 server, which answers in its ServerHello.
     const pins = [_][32]u8{Duo.pinOf(pki.p256)};
     const duo = try connect(.{ .server_raw = .both, .client_raw_pins = &pins, .server_max = .tls12 });
     defer duo.deinit();
-    try std.testing.expectEqual(.tls12, duo.client.info().?.version);
-    try std.testing.expectEqual(@as(?u16, 0), duo.client.info().?.pin);
+    try expect.equal(.tls12, duo.client.info().?.version);
+    try expect.equal(@as(?u16, 0), duo.client.info().?.pin);
     // An ML-DSA key has no TLS 1.2 suite.
     const mldsa = [_][32]u8{Duo.pinOf(pki.mldsa65)};
     const refused = try Duo.init(gpa, .{ .cert = .mldsa65, .server_raw = .only, .client_raw_pins = &mldsa, .client_max = .tls12 });
     defer refused.deinit();
-    try std.testing.expectError(error.NoSharedSuite, refused.handshake());
+    try expect.failure(error.NoSharedSuite, refused.handshake());
 }
 
 test "C10 raw public keys over TLS 1.2: client authentication by a pinned key, and both ways" {
@@ -286,15 +287,15 @@ test "C10 raw public keys over TLS 1.2: client authentication by a pinned key, a
         const duo = try connect(.{ .client_auth = auth, .client_cert = true, .client_raw = true, .server_raw_pins = &pins, .client_max = .tls12 });
         defer duo.deinit();
         const server = duo.server.info().?;
-        try std.testing.expectEqual(.tls12, server.version);
+        try expect.equal(.tls12, server.version);
         try std.testing.expect(server.peer_authenticated);
-        try std.testing.expectEqual(@as(?u16, 2), server.pin);
+        try expect.equal(@as(?u16, 2), server.pin);
     }
     const server_pins = [_][32]u8{Duo.pinOf(pki.p256)};
     const duo = try connect(.{ .server_raw = .only, .client_raw_pins = &server_pins, .client_auth = .required, .client_cert = true, .client_raw = true, .server_raw_pins = &pins, .client_max = .tls12 });
     defer duo.deinit();
-    try std.testing.expectEqual(@as(?u16, 0), duo.client.info().?.pin);
-    try std.testing.expectEqual(@as(?u16, 2), duo.server.info().?.pin);
+    try expect.equal(@as(?u16, 0), duo.client.info().?.pin);
+    try expect.equal(@as(?u16, 2), duo.server.info().?.pin);
     try exportsMatch(duo);
 }
 
@@ -316,11 +317,11 @@ test "C10 raw public keys over TLS 1.2: a session ticket keeps both pins" {
     defer duo.deinit();
     const info = duo.client.info().?;
     try std.testing.expect(info.resumed and info.peer_authenticated);
-    try std.testing.expectEqual(.tls12, info.version);
-    try std.testing.expectEqual(@as(?u16, 1), info.pin);
+    try expect.equal(.tls12, info.version);
+    try expect.equal(@as(?u16, 1), info.pin);
     const server = duo.server.info().?;
     try std.testing.expect(server.resumed and server.peer_authenticated);
-    try std.testing.expectEqual(@as(?u16, 0), server.pin);
+    try expect.equal(@as(?u16, 0), server.pin);
 }
 
 /// The server's first TLS 1.2 flight without its server_certificate_type answer: the record,
@@ -362,47 +363,47 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (raw keys over
         defer gpa.free(flight);
         duo.server.acknowledge(flight.len);
         const len = withoutTypeAnswer(flight);
-        try std.testing.expectError(error.UnsupportedCertificate, deliver(duo, flight[0..len]));
-        try std.testing.expectEqual(.unsupported_certificate, duo.client.diagnostics().alert_sent.?);
+        try expect.failure(error.UnsupportedCertificate, deliver(duo, flight[0..len]));
+        try expect.equal(.unsupported_certificate, duo.client.diagnostics().alert_sent.?);
     }
     // A server with certificates alone, a client that takes a raw key alone.
     {
         const duo = try Duo.init(gpa, .{ .client_raw_pins = &pins, .client_max = .tls12 });
         defer duo.deinit();
-        try std.testing.expectError(error.UnsupportedCertificate, duo.handshake());
-        try std.testing.expectEqual(.unsupported_certificate, duo.server.diagnostics().alert_sent.?);
+        try expect.failure(error.UnsupportedCertificate, duo.handshake());
+        try expect.equal(.unsupported_certificate, duo.server.diagnostics().alert_sent.?);
     }
     // A key no pin names.
     {
         const wrong = [_][32]u8{ other, Duo.pinOf(pki.p384) };
         const duo = try Duo.init(gpa, .{ .server_raw = .only, .client_raw_pins = &wrong, .client_max = .tls12 });
         defer duo.deinit();
-        try std.testing.expectError(error.PinMismatch, duo.handshake());
-        try std.testing.expectEqual(.bad_certificate, duo.client.diagnostics().alert_sent.?);
+        try expect.failure(error.PinMismatch, duo.handshake());
+        try expect.equal(.bad_certificate, duo.client.diagnostics().alert_sent.?);
     }
     // A client certificate where the server pins a raw key.
     {
         const client_pins = [_][32]u8{Duo.pinOf(pki.client)};
         const duo = try Duo.init(gpa, .{ .client_auth = .required, .client_cert = true, .server_raw_pins = &client_pins, .client_max = .tls12 });
         defer duo.deinit();
-        try std.testing.expectError(error.UnsupportedCertificate, duo.handshake());
+        try expect.failure(error.UnsupportedCertificate, duo.handshake());
     }
     // A client raw key where the server verifies certificates: an empty answer, refused.
     {
         const duo = try Duo.init(gpa, .{ .client_auth = .required, .client_cert = true, .client_raw = true, .client_max = .tls12 });
         defer duo.deinit();
-        try std.testing.expectError(error.NoClientCertificate, duo.handshake());
+        try expect.failure(error.NoClientCertificate, duo.handshake());
     }
     // A TLS 1.2 raw-key Certificate is the key alone: no list around it.
     const spki = (try certificates.certificate.parse(pki.p256, .{})).spki;
     var buf: [256]u8 = undefined;
     const message = try Messages12.buildRawKey(&buf, spki);
-    try std.testing.expectEqual(4 + 3 + spki.len, message.len);
-    try std.testing.expectEqualSlices(u8, spki, try Messages12.rawKey(message));
+    try expect.equal(4 + 3 + spki.len, message.len);
+    try expect.equalSlices(u8, spki, try Messages12.rawKey(message));
     var empty: [8]u8 = undefined;
-    try std.testing.expectEqual(@as(usize, 0), (try Messages12.rawKey(try Messages12.buildRawKey(&empty, ""))).len);
+    try expect.equal(@as(usize, 0), (try Messages12.rawKey(try Messages12.buildRawKey(&empty, ""))).len);
     message[6] +%= 1;
-    try std.testing.expectError(error.InvalidLength, Messages12.rawKey(message));
+    try expect.failure(error.InvalidLength, Messages12.rawKey(message));
 }
 
 fn deliver(duo: *Duo, bytes: []const u8) !void {
@@ -424,10 +425,10 @@ test "C10 raw public keys over TLS 1.2: a ServerHello answers only what was offe
     const raw: Hello.Options = .{ .raw_server_key = true, .max_version = .tls12, .suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} };
     const answer = try Hello.buildServer12(&buf, .stream, &random, "", .ecdhe_ecdsa_aes_128_gcm_sha256, "", .{ .server_name = false, .renegotiation_info = true, .point_formats = false, .server_certificate_type = .raw_public_key });
     try std.testing.expect((try Hello.server(answer, "", &.{}, raw, .{})).tls12.raw_server_key);
-    try std.testing.expectError(error.UnsolicitedExtension, Hello.server(answer, "", &.{}, .{ .max_version = .tls12, .suites = raw.suites }, .{}));
+    try expect.failure(error.UnsolicitedExtension, Hello.server(answer, "", &.{}, .{ .max_version = .tls12, .suites = raw.suites }, .{}));
     var buf2: [256]u8 = undefined;
     const x509 = try Hello.buildServer12(&buf2, .stream, &random, "", .ecdhe_ecdsa_aes_128_gcm_sha256, "", .{ .server_name = false, .renegotiation_info = true, .point_formats = false, .server_certificate_type = .x509 });
-    try std.testing.expectError(error.UnofferedSelection, Hello.server(x509, "", &.{}, raw, .{}));
+    try expect.failure(error.UnofferedSelection, Hello.server(x509, "", &.{}, raw, .{}));
 }
 
 /// An NSS key log sink.
@@ -483,7 +484,7 @@ fn typeAnswer13(flight: []const u8, log: []const u8) !?u8 {
         const plain = try epoch.open(record, &out);
         const message = plain.bytes;
         // EncryptedExtensions comes first under the handshake keys.
-        try std.testing.expectEqual(@as(u8, 8), message[0]);
+        try expect.equal(@as(u8, 8), message[0]);
         const block = message[6..][0..std.mem.readInt(u16, message[4..6], .big)];
         return if (extensionIn(block, Hello.server_certificate_type)) |body| body[0] else null;
     }
@@ -518,7 +519,7 @@ test "F143 catalogue_resumed_server_certificate_type (a resumption answers serve
             try duo.handshakeUntilServerFlight();
             const flight = duo.server.output();
             const answer = if (tls12) typeAnswer12(flight) else try typeAnswer13(flight, lines.text.items);
-            try std.testing.expectEqual(@as(?u8, @backingInt(Hello.CertificateType.raw_public_key)), answer);
+            try expect.equal(@as(?u8, @backingInt(Hello.CertificateType.raw_public_key)), answer);
             try duo.handshake();
             try std.testing.expect(duo.server.info().?.resumed and duo.client.info().?.resumed);
         }
@@ -545,6 +546,6 @@ test "F143 catalogue_resumed_server_certificate_type (a resumption answers serve
         const duo = try connect(raw_client);
         defer duo.deinit();
         try std.testing.expect(!duo.server.info().?.resumed);
-        try std.testing.expectEqual(@as(?u16, 0), duo.client.info().?.pin);
+        try expect.equal(@as(?u16, 0), duo.client.info().?.pin);
     }
 }

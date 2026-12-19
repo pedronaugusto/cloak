@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Montgomery = @import("Montgomery.zig");
 
 const p = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff;
@@ -35,30 +36,30 @@ fn check(comptime F: type, comptime modulus: comptime_int, random: std.Random) !
         if (i == 3) b = 1;
         const x = F.fromInt(fromInt(F.n, a));
         const y = F.fromInt(fromInt(F.n, b));
-        try std.testing.expectEqual(a, toInt(T, x.toInt()));
+        try expect.equal(a, toInt(T, x.toInt()));
         const product: T = @intCast((@as(Wide, a) * b) % modulus);
-        try std.testing.expectEqual(product, toInt(T, x.mul(y).toInt()));
-        try std.testing.expectEqual(@as(T, @intCast((@as(Wide, a) * a) % modulus)), toInt(T, x.sqr().toInt()));
-        try std.testing.expectEqual(@as(T, @intCast((@as(Wide, a) + b) % modulus)), toInt(T, x.add(y).toInt()));
-        try std.testing.expectEqual(@as(T, @intCast((@as(Wide, a) + modulus - b) % modulus)), toInt(T, x.sub(y).toInt()));
-        try std.testing.expectEqual(@as(T, @intCast((modulus - a) % modulus)), toInt(T, x.neg().toInt()));
-        if (a != 0) try std.testing.expectEqual(@as(T, 1), toInt(T, x.mul(x.powModulusMinusTwo()).toInt()));
-        try std.testing.expectEqual(a == 0, x.isZeroMask() == std.math.maxInt(u64));
-        try std.testing.expectEqual(a == b, x.eqlMask(y) == std.math.maxInt(u64));
+        try expect.equal(product, toInt(T, x.mul(y).toInt()));
+        try expect.equal(@as(T, @intCast((@as(Wide, a) * a) % modulus)), toInt(T, x.sqr().toInt()));
+        try expect.equal(@as(T, @intCast((@as(Wide, a) + b) % modulus)), toInt(T, x.add(y).toInt()));
+        try expect.equal(@as(T, @intCast((@as(Wide, a) + modulus - b) % modulus)), toInt(T, x.sub(y).toInt()));
+        try expect.equal(@as(T, @intCast((modulus - a) % modulus)), toInt(T, x.neg().toInt()));
+        if (a != 0) try expect.equal(@as(T, 1), toInt(T, x.mul(x.powModulusMinusTwo()).toInt()));
+        try expect.equal(a == 0, x.isZeroMask() == std.math.maxInt(u64));
+        try expect.equal(a == b, x.eqlMask(y) == std.math.maxInt(u64));
         var bytes: [F.encoded_length]u8 = undefined;
         std.mem.writeInt(@Int(.unsigned, 8 * F.encoded_length), &bytes, @intCast(a), .big);
         try std.testing.expect((try F.fromBytes(&bytes)).eql(x));
-        try std.testing.expectEqualSlices(u8, &bytes, &x.toBytes());
+        try expect.equalSlices(u8, &bytes, &x.toBytes());
         // Any n-limb value reduces.
         const raw = random.int(T);
-        try std.testing.expectEqual(raw % modulus, toInt(T, F.reduce(fromInt(F.n, raw)).toInt()));
+        try expect.equal(raw % modulus, toInt(T, F.reduce(fromInt(F.n, raw)).toInt()));
     }
     var max: [F.encoded_length]u8 = undefined;
     std.mem.writeInt(@Int(.unsigned, 8 * F.encoded_length), &max, modulus, .big);
-    try std.testing.expectError(error.NonCanonical, F.fromBytes(&max));
+    try expect.failure(error.NonCanonical, F.fromBytes(&max));
     @memset(&max, 0xff);
-    try std.testing.expectError(error.NonCanonical, F.fromBytes(&max));
-    try std.testing.expectEqual(@as(T, std.math.maxInt(T) % modulus), toInt(T, F.reduce(fromInt(F.n, @as(T, std.math.maxInt(T)))).toInt()));
+    try expect.failure(error.NonCanonical, F.fromBytes(&max));
+    try expect.equal(@as(T, std.math.maxInt(T) % modulus), toInt(T, F.reduce(fromInt(F.n, @as(T, std.math.maxInt(T)))).toInt()));
 }
 
 test "the generic Montgomery field on P-256's prime and order matches big-integer arithmetic" {

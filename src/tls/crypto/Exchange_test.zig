@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const Exchange = @import("Exchange.zig");
 const Group = @import("Group.zig").Group;
@@ -20,9 +21,9 @@ test "C2 exchange X25519 agrees with an independent peer and rejects a low-order
     var agreed = try share.agree(&server.public_key);
     defer agreed.deinit();
     const expected = try X25519.scalarmult(server.secret_key, share.wire()[0..32].*);
-    try std.testing.expectEqualSlices(u8, &expected, agreed.bytes());
-    try std.testing.expectError(error.WeakKey, share.agree(&@as([32]u8, @splat(0))));
-    try std.testing.expectError(error.InvalidShare, share.agree(server.public_key[0..31]));
+    try expect.equalSlices(u8, &expected, agreed.bytes());
+    try expect.failure(error.WeakKey, share.agree(&@as([32]u8, @splat(0))));
+    try expect.failure(error.InvalidShare, share.agree(server.public_key[0..31]));
 }
 
 test "F43 catalogue_hybrid_share_order_and_implicit_rejection (the hybrid share and secret follow the ML-KEM-first layout; a damaged ciphertext is implicitly rejected; swapped components never agree)" {
@@ -30,7 +31,7 @@ test "F43 catalogue_hybrid_share_order_and_implicit_rejection (the hybrid share 
     fill(&entropy, 5);
     var share = try Exchange.Share.init(.x25519_mlkem768, &entropy);
     defer share.deinit();
-    try std.testing.expectEqual(@as(usize, 1216), share.wire().len);
+    try expect.equal(@as(usize, 1216), share.wire().len);
     const ek = try MlKem.PublicKey.fromBytes(share.wire()[0..MlKem.PublicKey.encoded_length]);
     const encapsulated = ek.encapsDeterministic(&@as([MlKem.encaps_seed_length]u8, @splat(7)));
     const server = X25519.KeyPair.generateDeterministic(@splat(11));
@@ -39,10 +40,10 @@ test "F43 catalogue_hybrid_share_order_and_implicit_rejection (the hybrid share 
     reply[1088..].* = server.public_key;
     var agreed = try share.agree(&reply);
     defer agreed.deinit();
-    try std.testing.expectEqual(@as(usize, 64), agreed.bytes().len);
-    try std.testing.expectEqualSlices(u8, &encapsulated.shared_secret, agreed.bytes()[0..32]);
+    try expect.equal(@as(usize, 64), agreed.bytes().len);
+    try expect.equalSlices(u8, &encapsulated.shared_secret, agreed.bytes()[0..32]);
     const x = try X25519.scalarmult(server.secret_key, share.wire()[1184..][0..32].*);
-    try std.testing.expectEqualSlices(u8, &x, agreed.bytes()[32..]);
+    try expect.equalSlices(u8, &x, agreed.bytes()[32..]);
     // A damaged ciphertext is implicitly rejected: success with an unrelated key.
     var damaged = reply;
     damaged[17] ^= 0x40;
@@ -57,7 +58,7 @@ test "F43 catalogue_hybrid_share_order_and_implicit_rejection (the hybrid share 
     if (swapped_agreed) |*value| {
         defer value.deinit();
         try std.testing.expect(!std.mem.eql(u8, value.bytes()[0..32], agreed.bytes()[0..32]));
-    } else |err| try std.testing.expectEqual(error.WeakKey, err);
+    } else |err| try expect.equal(error.WeakKey, err);
 }
 
 test "C2 exchange P-256 and P-384 agree with std and reject invalid points" {
@@ -74,19 +75,19 @@ test "C2 exchange P-256 and P-384 agree with std and reject invalid points" {
         defer agreed.deinit();
         var expected: [pair[1].scalar_length]u8 = undefined;
         try pair[1].agree(&peer_scalar, share.wire(), &expected);
-        try std.testing.expectEqualSlices(u8, &expected, agreed.bytes());
+        try expect.equalSlices(u8, &expected, agreed.bytes());
         var off_curve = peer_public;
         off_curve[off_curve.len - 1] ^= 4;
-        try std.testing.expectError(error.InvalidShare, share.agree(&off_curve));
-        try std.testing.expectError(error.InvalidShare, share.agree(peer_public[0 .. peer_public.len - 1]));
+        try expect.failure(error.InvalidShare, share.agree(&off_curve));
+        try expect.failure(error.InvalidShare, share.agree(peer_public[0 .. peer_public.len - 1]));
     }
 }
 
 test "C2 exchange entropy length and scalar range are checked" {
-    try std.testing.expectError(error.InvalidEntropy, Exchange.Share.init(.x25519, &@as([31]u8, @splat(1))));
-    try std.testing.expectError(error.InvalidEntropy, Exchange.Share.init(.p256, &@as([32]u8, @splat(0))));
-    try std.testing.expectError(error.InvalidEntropy, Exchange.Share.init(.p256, &@as([32]u8, @splat(0xff))));
-    try std.testing.expectError(error.InvalidEntropy, Exchange.Share.init(.p384, &@as([48]u8, @splat(0xff))));
+    try expect.failure(error.InvalidEntropy, Exchange.Share.init(.x25519, &@as([31]u8, @splat(1))));
+    try expect.failure(error.InvalidEntropy, Exchange.Share.init(.p256, &@as([32]u8, @splat(0))));
+    try expect.failure(error.InvalidEntropy, Exchange.Share.init(.p256, &@as([32]u8, @splat(0xff))));
+    try expect.failure(error.InvalidEntropy, Exchange.Share.init(.p384, &@as([48]u8, @splat(0xff))));
 }
 
 test "C2 exchange erases the private half" {
@@ -111,7 +112,7 @@ fn symmetric(_: void, case: *shakedown.Case) !void {
     var agreed = try share.agree(&server.public_key);
     defer agreed.deinit();
     const expected = try X25519.scalarmult(server.secret_key, share.wire()[0..32].*);
-    try std.testing.expectEqualSlices(u8, &expected, agreed.bytes());
+    try expect.equalSlices(u8, &expected, agreed.bytes());
 }
 
 test "C2 exchange server response agrees with the client share for every group" {
@@ -126,31 +127,31 @@ test "C2 exchange server response agrees with the client share for every group" 
         defer response.deinit();
         var agreed = try client.agree(response.wire());
         defer agreed.deinit();
-        try std.testing.expectEqualSlices(u8, response.agreed.bytes(), agreed.bytes());
+        try expect.equalSlices(u8, response.agreed.bytes(), agreed.bytes());
         // A share of the wrong length, or off the curve, never yields a secret.
-        try std.testing.expectError(error.InvalidShare, Exchange.respond(group, client.wire()[1..], &server_entropy));
-        try std.testing.expectError(error.InvalidEntropy, Exchange.respond(group, client.wire(), server_entropy[1..]));
+        try expect.failure(error.InvalidShare, Exchange.respond(group, client.wire()[1..], &server_entropy));
+        try expect.failure(error.InvalidEntropy, Exchange.respond(group, client.wire(), server_entropy[1..]));
     }
 }
 
 test "F43 catalogue_hybrid_share_order_and_implicit_rejection (a server refuses small-order, off-curve and non-canonical ML-KEM client shares)" {
     var entropy: [32]u8 = undefined;
     fill(&entropy, 5);
-    try std.testing.expectError(error.WeakKey, Exchange.respond(.x25519, &@as([32]u8, @splat(0)), &entropy));
+    try expect.failure(error.WeakKey, Exchange.respond(.x25519, &@as([32]u8, @splat(0)), &entropy));
     var curve_entropy: [32]u8 = undefined;
     fill(&curve_entropy, 6);
     var off_curve: [65]u8 = @splat(1);
     off_curve[0] = 4;
-    try std.testing.expectError(error.InvalidShare, Exchange.respond(.p256, &off_curve, &curve_entropy));
+    try expect.failure(error.InvalidShare, Exchange.respond(.p256, &off_curve, &curve_entropy));
     var zero_scalar: [32]u8 = @splat(0);
     var good_share: [65]u8 = undefined;
     try ecdh.P256.publicKey(&curve_entropy, &good_share);
-    try std.testing.expectError(error.InvalidEntropy, Exchange.respond(.p256, &good_share, &zero_scalar));
+    try expect.failure(error.InvalidEntropy, Exchange.respond(.p256, &good_share, &zero_scalar));
     // A hybrid share whose ML-KEM key is not canonical.
     var kem_entropy: [64]u8 = undefined;
     fill(&kem_entropy, 7);
     var bad_hybrid: [1216]u8 = @splat(0xff);
-    try std.testing.expectError(error.InvalidShare, Exchange.respond(.x25519_mlkem768, &bad_hybrid, &kem_entropy));
+    try expect.failure(error.InvalidShare, Exchange.respond(.x25519_mlkem768, &bad_hybrid, &kem_entropy));
 }
 
 const MlKem1024 = std.crypto.kem.ml_kem.MLKem1024;
@@ -162,11 +163,11 @@ fn nistLayout(comptime group: Group, comptime G: type, comptime K: type) !void {
     defer share.deinit();
     // The client's key_exchange: the uncompressed ECDH point, then the ML-KEM encapsulation key.
     const wire = share.wire();
-    try std.testing.expectEqual(G.public_length + K.PublicKey.encoded_length, wire.len);
-    try std.testing.expectEqual(@as(u8, 4), wire[0]);
+    try expect.equal(G.public_length + K.PublicKey.encoded_length, wire.len);
+    try expect.equal(@as(u8, 4), wire[0]);
     var point: [G.public_length]u8 = undefined;
     try G.publicKey(entropy[0..G.scalar_length], &point);
-    try std.testing.expectEqualSlices(u8, &point, wire[0..G.public_length]);
+    try expect.equalSlices(u8, &point, wire[0..G.public_length]);
     const ek = try K.PublicKey.fromBytes(wire[G.public_length..][0..K.PublicKey.encoded_length]);
     // An independent server: its point, then the ciphertext; the secret is ECDH's then ML-KEM's.
     var server_scalar: [G.scalar_length]u8 = undefined;
@@ -180,7 +181,7 @@ fn nistLayout(comptime group: Group, comptime G: type, comptime K: type) !void {
     var expected: [G.scalar_length + K.shared_length]u8 = undefined;
     try G.agree(&server_scalar, wire[0..G.public_length], expected[0..G.scalar_length]);
     expected[G.scalar_length..].* = sealed.shared_secret;
-    try std.testing.expectEqualSlices(u8, &expected, agreed.bytes());
+    try expect.equalSlices(u8, &expected, agreed.bytes());
     // The server side of the same exchange agrees with the client.
     var respond_entropy: [Exchange.respondEntropyLength(group)]u8 = undefined;
     fill(&respond_entropy, 23);
@@ -188,7 +189,7 @@ fn nistLayout(comptime group: Group, comptime G: type, comptime K: type) !void {
     defer response.deinit();
     var mirrored = try share.agree(response.wire());
     defer mirrored.deinit();
-    try std.testing.expectEqualSlices(u8, response.agreed.bytes(), mirrored.bytes());
+    try expect.equalSlices(u8, response.agreed.bytes(), mirrored.bytes());
 }
 
 test "C10 exchange SecP256r1MLKEM768 and SecP384r1MLKEM1024 put the ECDH value first, in the share and the secret" {
@@ -207,19 +208,19 @@ test "F91 catalogue_pq_group_specific_layout_and_auth_policy (group layouts)" {
     @memcpy(swapped[0..1184], x_share.wire()[0..1184]);
     var respond_entropy: [Exchange.respondEntropyLength(.secp256r1_mlkem768)]u8 = undefined;
     fill(&respond_entropy, 31);
-    try std.testing.expectError(error.InvalidShare, Exchange.respond(.secp256r1_mlkem768, &swapped, &respond_entropy));
+    try expect.failure(error.InvalidShare, Exchange.respond(.secp256r1_mlkem768, &swapped, &respond_entropy));
     // Each group's own lengths, either side: one byte off is refused.
     var p_entropy: [Exchange.entropyLength(.secp256r1_mlkem768)]u8 = undefined;
     fill(&p_entropy, 37);
     var p_share = try Exchange.Share.init(.secp256r1_mlkem768, &p_entropy);
     defer p_share.deinit();
-    try std.testing.expectError(error.InvalidShare, Exchange.respond(.secp256r1_mlkem768, p_share.wire()[0 .. p_share.wire().len - 1], &respond_entropy));
+    try expect.failure(error.InvalidShare, Exchange.respond(.secp256r1_mlkem768, p_share.wire()[0 .. p_share.wire().len - 1], &respond_entropy));
     var short: [Group.secp256r1_mlkem768.serverShareLength().? - 1]u8 = @splat(4);
-    try std.testing.expectError(error.InvalidShare, p_share.agree(&short));
+    try expect.failure(error.InvalidShare, p_share.agree(&short));
     // A point off the curve in the ECDH half is refused before ML-KEM runs.
     var reply: [Group.secp256r1_mlkem768.serverShareLength().?]u8 = @splat(0);
     reply[0] = 4;
-    try std.testing.expectError(error.InvalidShare, p_share.agree(&reply));
+    try expect.failure(error.InvalidShare, p_share.agree(&reply));
     for (std.enums.values(Group)) |group| try std.testing.expect(Exchange.max_share >= group.clientShareLength().? and Exchange.max_share >= group.serverShareLength().?);
 }
 
@@ -230,15 +231,15 @@ fn pureLayout(comptime group: Group, comptime K: type) !void {
     defer share.deinit();
     // The client's key_exchange is the encapsulation key alone, from the seed (FIPS 203 d || z).
     const wire = share.wire();
-    try std.testing.expectEqual(K.PublicKey.encoded_length, wire.len);
+    try expect.equal(K.PublicKey.encoded_length, wire.len);
     const pair = try K.KeyPair.generateDeterministic(entropy[0..K.seed_length].*);
-    try std.testing.expectEqualSlices(u8, &pair.public_key.toBytes(), wire);
+    try expect.equalSlices(u8, &pair.public_key.toBytes(), wire);
     // An independent server: the ciphertext alone; the secret is ML-KEM's alone.
     const ek = try K.PublicKey.fromBytes(wire[0..K.PublicKey.encoded_length]);
     const sealed = ek.encapsDeterministic(&@as([K.encaps_seed_length]u8, @splat(43)));
     var agreed = try share.agree(&sealed.ciphertext);
     defer agreed.deinit();
-    try std.testing.expectEqualSlices(u8, &sealed.shared_secret, agreed.bytes());
+    try expect.equalSlices(u8, &sealed.shared_secret, agreed.bytes());
     // A damaged ciphertext is implicitly rejected: a secret, not the agreed one, and no error.
     var damaged = sealed.ciphertext;
     damaged[3] ^= 1;
@@ -248,22 +249,22 @@ fn pureLayout(comptime group: Group, comptime K: type) !void {
     // The server side: its ciphertext and secret agree with the client's.
     var respond_entropy: [Exchange.respondEntropyLength(group)]u8 = undefined;
     fill(&respond_entropy, 47);
-    try std.testing.expectEqual(K.encaps_seed_length, respond_entropy.len);
+    try expect.equal(K.encaps_seed_length, respond_entropy.len);
     var response = try Exchange.respond(group, wire, &respond_entropy);
     defer response.deinit();
-    try std.testing.expectEqual(K.ciphertext_length, response.wire().len);
-    try std.testing.expectEqualSlices(u8, &ek.encapsDeterministic(&respond_entropy).ciphertext, response.wire());
+    try expect.equal(K.ciphertext_length, response.wire().len);
+    try expect.equalSlices(u8, &ek.encapsDeterministic(&respond_entropy).ciphertext, response.wire());
     var mirrored = try share.agree(response.wire());
     defer mirrored.deinit();
-    try std.testing.expectEqualSlices(u8, response.agreed.bytes(), mirrored.bytes());
+    try expect.equalSlices(u8, response.agreed.bytes(), mirrored.bytes());
     // Lengths are each group's own, either side.
-    try std.testing.expectError(error.InvalidShare, share.agree(sealed.ciphertext[1..]));
-    try std.testing.expectError(error.InvalidShare, Exchange.respond(group, wire[1..], &respond_entropy));
+    try expect.failure(error.InvalidShare, share.agree(sealed.ciphertext[1..]));
+    try expect.failure(error.InvalidShare, Exchange.respond(group, wire[1..], &respond_entropy));
     // The server checks the encapsulation key (FIPS 203 7.2): a coefficient at or above q is refused.
     var bad: [K.PublicKey.encoded_length]u8 = wire[0..K.PublicKey.encoded_length].*;
     bad[0] = 0xff;
     bad[1] |= 0x0f;
-    try std.testing.expectError(error.InvalidShare, Exchange.respond(group, &bad, &respond_entropy));
+    try expect.failure(error.InvalidShare, Exchange.respond(group, &bad, &respond_entropy));
 }
 
 test "C10 exchange MLKEM768 and MLKEM1024: the encapsulation key, the ciphertext and the secret alone" {
@@ -285,11 +286,11 @@ test "F91 catalogue_pq_group_specific_layout_and_auth_policy (pure ML-KEM is not
     defer hybrid.deinit();
     var respond_entropy: [Exchange.respondEntropyLength(.mlkem768)]u8 = undefined;
     fill(&respond_entropy, 59);
-    try std.testing.expectError(error.InvalidShare, Exchange.respond(.mlkem768, hybrid.wire(), &respond_entropy));
+    try expect.failure(error.InvalidShare, Exchange.respond(.mlkem768, hybrid.wire(), &respond_entropy));
     // MLKEM768's ciphertext (1,088 bytes) is not MLKEM1024's (1,568).
     var pure_entropy: [Exchange.entropyLength(.mlkem1024)]u8 = undefined;
     fill(&pure_entropy, 61);
     var pure = try Exchange.Share.init(.mlkem1024, &pure_entropy);
     defer pure.deinit();
-    try std.testing.expectError(error.InvalidShare, pure.agree(&@as([1088]u8, @splat(5))));
+    try expect.failure(error.InvalidShare, pure.agree(&@as([1088]u8, @splat(5))));
 }

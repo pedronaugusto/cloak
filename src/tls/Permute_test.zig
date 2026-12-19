@@ -2,6 +2,7 @@
 //! completes against cloak's server in each shape a hello takes, a second hello after a retry
 //! request, an ECH pair and resumption included; the codec's half is in handshake/Hello_test.zig.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const certificates = @import("../certificates.zig");
 const types = certificates.types;
 const Duo = @import("../testing/Duo.zig");
@@ -25,12 +26,12 @@ test "C2 permute_extensions: a permuted hello completes in TLS 1.3, TLS 1.2 and 
         for ([_]suites.Version{ .tls13, .tls12 }) |version| {
             const duo = try connect(.{ .seed = seed, .client_permute = true, .client_grease = grease, .server_max = version });
             defer duo.deinit();
-            try std.testing.expectEqual(version, duo.client.info().?.version);
+            try expect.equal(version, duo.client.info().?.version);
         }
         // The second hello keeps the first's order, so the server's check that it matches holds.
         const duo = try connect(.{ .seed = seed, .client_permute = true, .client_grease = grease, .server_groups = &.{.p384} });
         defer duo.deinit();
-        try std.testing.expectEqual(.p384, duo.client.info().?.group);
+        try expect.equal(.p384, duo.client.info().?.group);
     };
 }
 
@@ -73,7 +74,7 @@ test "C8 permute_extensions over DTLS: the cookie still leads the hello a statel
         const pair = try DatagramPair.init(gpa, .{ .seed = seed, .client_permute = true, .client_suites = list, .server_suites = list });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(@as(usize, 1), pair.cookie_answers);
+        try expect.equal(@as(usize, 1), pair.cookie_answers);
     };
 }
 

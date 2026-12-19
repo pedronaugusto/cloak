@@ -3,6 +3,7 @@
 //! 1.27.1's crypto/hpke testdata (rfc9180.json), whose ciphertexts are checked through 1,000
 //! sealed messages accumulated into SHAKE128, as Go's own test does.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const Hpke = @import("Hpke.zig");
 
@@ -16,20 +17,20 @@ test "C6 HPKE matches RFC 9180 A.1.1: key derivation, encapsulation, key schedul
     const info = hex("4f6465206f6e2061204772656369616e2055726e");
     var e = Hpke.deriveKeyPair(&hex("7268600d403fce431561aef583ee1613527cff655c1343f29812e66706df3234"));
     defer e.deinit();
-    try std.testing.expectEqualSlices(u8, &hex("52c4a758a802cd8b936eceea314432798d5baf2d7e9235dc084ab1b9cfa2f736"), e.secret.expose());
-    try std.testing.expectEqualSlices(u8, &hex("37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431"), &e.public);
+    try expect.equalSlices(u8, &hex("52c4a758a802cd8b936eceea314432798d5baf2d7e9235dc084ab1b9cfa2f736"), e.secret.expose());
+    try expect.equalSlices(u8, &hex("37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431"), &e.public);
     var r = Hpke.deriveKeyPair(&hex("6db9df30aa07dd42ee5e8181afdb977e538f5e1fec8a06223f33f7013e525037"));
     defer r.deinit();
-    try std.testing.expectEqualSlices(u8, &hex("4612c550263fc8ad58375df3f557aac531d26850903e55a9f23f21d8534e8ac8"), r.secret.expose());
-    try std.testing.expectEqualSlices(u8, &hex("3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d"), &r.public);
+    try expect.equalSlices(u8, &hex("4612c550263fc8ad58375df3f557aac531d26850903e55a9f23f21d8534e8ac8"), r.secret.expose());
+    try expect.equalSlices(u8, &hex("3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d"), &r.public);
 
     const suite: Hpke.Suite = .{ .kdf = .hkdf_sha256, .aead = .aes_128_gcm };
     var enc: [Hpke.enc_length]u8 = undefined;
     var sender = try Hpke.setupSender(suite, &r.public, &info, &hex("7268600d403fce431561aef583ee1613527cff655c1343f29812e66706df3234"), &enc);
     defer sender.deinit();
-    try std.testing.expectEqualSlices(u8, &hex("37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431"), &enc);
-    try std.testing.expectEqualSlices(u8, &hex("4531685d41d65f03dc48f6b8302c05b0"), sender.key.expose()[0..16]);
-    try std.testing.expectEqualSlices(u8, &hex("56d890e5accaaf011cff4b7d"), sender.base_nonce.expose());
+    try expect.equalSlices(u8, &hex("37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431"), &enc);
+    try expect.equalSlices(u8, &hex("4531685d41d65f03dc48f6b8302c05b0"), sender.key.expose()[0..16]);
+    try expect.equalSlices(u8, &hex("56d890e5accaaf011cff4b7d"), sender.base_nonce.expose());
     var recipient = try Hpke.setupRecipient(suite, &enc, r.secret.expose(), &info);
     defer recipient.deinit();
 
@@ -47,11 +48,11 @@ test "C6 HPKE matches RFC 9180 A.1.1: key derivation, encapsulation, key schedul
         recipient.seq = case.seq;
         var ct: [pt.len + Hpke.tag_length]u8 = undefined;
         try sender.seal(&ct, case.aad, &pt);
-        try std.testing.expectEqualSlices(u8, case.ct, &ct);
+        try expect.equalSlices(u8, case.ct, &ct);
         var back: [pt.len]u8 = undefined;
         try recipient.open(&back, case.aad, &ct);
-        try std.testing.expectEqualSlices(u8, &pt, &back);
-        try std.testing.expectEqual(case.seq + 1, recipient.seq);
+        try expect.equalSlices(u8, &pt, &back);
+        try expect.equal(case.seq + 1, recipient.seq);
     }
 }
 
@@ -79,14 +80,14 @@ test "C6 HPKE matches the base-mode vectors of every supported AEAD over 1,000 m
         const info = unhex(&b[0], v.info);
         var r = Hpke.deriveKeyPair(unhex(&b[1], v.ikm_r));
         defer r.deinit();
-        try std.testing.expectEqualSlices(u8, unhex(&b[2], v.pk_r), &r.public);
+        try expect.equalSlices(u8, unhex(&b[2], v.pk_r), &r.public);
         // X25519 keys are clamped when used; the derived bytes are the vector's as printed.
-        try std.testing.expectEqualSlices(u8, unhex(&b[3], v.sk_r), r.secret.expose());
+        try expect.equalSlices(u8, unhex(&b[3], v.sk_r), r.secret.expose());
         const suite: Hpke.Suite = .{ .kdf = .hkdf_sha256, .aead = v.aead };
         var enc: [Hpke.enc_length]u8 = undefined;
         var sender = try Hpke.setupSender(suite, &r.public, info, unhex(&b[4], v.ikm_e), &enc);
         defer sender.deinit();
-        try std.testing.expectEqualSlices(u8, unhex(&b[5], v.enc), &enc);
+        try expect.equalSlices(u8, unhex(&b[5], v.enc), &enc);
         var recipient = try Hpke.setupRecipient(suite, &enc, r.secret.expose(), info);
         defer recipient.deinit();
         var source = std.crypto.hash.sha3.Shake128.init(.{});
@@ -101,12 +102,12 @@ test "C6 HPKE matches the base-mode vectors of every supported AEAD over 1,000 m
             sink.update(ct[0 .. pt.len + Hpke.tag_length]);
             var back: [255]u8 = undefined;
             try recipient.open(back[0..pt.len], aad, ct[0 .. pt.len + Hpke.tag_length]);
-            try std.testing.expectEqualSlices(u8, pt, back[0..pt.len]);
+            try expect.equalSlices(u8, pt, back[0..pt.len]);
         }
         var accumulated: [16]u8 = undefined;
         sink.squeeze(&accumulated);
         var want: [16]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, unhex(&want, v.accumulated), &accumulated);
+        try expect.equalSlices(u8, unhex(&want, v.accumulated), &accumulated);
     }
 }
 
@@ -126,8 +127,8 @@ test "C6 HPKE seals and opens its last sequence number and none after (RFC 9180 
     var out: [5]u8 = undefined;
     try recipient.open(&out, "aad", &ct);
     try std.testing.expectEqualStrings("hello", &out);
-    try std.testing.expectError(error.MessageLimit, sender.seal(&ct, "aad", "hello"));
-    try std.testing.expectError(error.MessageLimit, recipient.open(&out, "aad", &ct));
+    try expect.failure(error.MessageLimit, sender.seal(&ct, "aad", "hello"));
+    try expect.failure(error.MessageLimit, recipient.open(&out, "aad", &ct));
 }
 
 test "C6 HPKE refuses what it must: a forged ciphertext, a wrong AAD, an odd suite, the zero point" {
@@ -142,29 +143,29 @@ test "C6 HPKE refuses what it must: a forged ciphertext, a wrong AAD, an odd sui
     var ct: [5 + Hpke.tag_length]u8 = undefined;
     try sender.seal(&ct, "aad", "hello");
     var out: [5]u8 = undefined;
-    try std.testing.expectError(error.AuthenticationFailed, recipient.open(&out, "aaD", &ct));
+    try expect.failure(error.AuthenticationFailed, recipient.open(&out, "aaD", &ct));
     // A failed open leaves the sequence number where it was: the genuine message still opens.
-    try std.testing.expectEqual(0, recipient.seq);
+    try expect.equal(0, recipient.seq);
     ct[0] ^= 1;
-    try std.testing.expectError(error.AuthenticationFailed, recipient.open(&out, "aad", &ct));
+    try expect.failure(error.AuthenticationFailed, recipient.open(&out, "aad", &ct));
     ct[0] ^= 1;
     try recipient.open(&out, "aad", &ct);
     try std.testing.expectEqualStrings("hello", &out);
     // The next message needs the next nonce: a replay of the first fails.
-    try std.testing.expectError(error.AuthenticationFailed, recipient.open(&out, "aad", &ct));
+    try expect.failure(error.AuthenticationFailed, recipient.open(&out, "aad", &ct));
     // Another info is another key.
     var other = try Hpke.setupRecipient(suite, &enc, r.secret.expose(), "inf0");
     defer other.deinit();
-    try std.testing.expectError(error.AuthenticationFailed, other.open(&out, "aad", &ct));
-    try std.testing.expectError(error.UnsupportedSuite, Hpke.setupRecipient(.{ .kdf = @fromBackingInt(@intCast(2)), .aead = .aes_128_gcm }, &enc, r.secret.expose(), ""));
-    try std.testing.expectError(error.UnsupportedSuite, Hpke.setupRecipient(.{ .kdf = .hkdf_sha256, .aead = @fromBackingInt(@intCast(0xffff)) }, &enc, r.secret.expose(), ""));
-    try std.testing.expectError(error.InvalidKey, Hpke.setupRecipient(suite, &(@as([32]u8, @splat(0))), r.secret.expose(), ""));
-    try std.testing.expectError(error.InvalidKey, Hpke.setupRecipient(suite, enc[0..31], r.secret.expose(), ""));
-    try std.testing.expectError(error.InvalidKey, Hpke.setupSender(suite, &(@as([32]u8, @splat(0))), "", &(@as([32]u8, @splat(9))), &enc));
+    try expect.failure(error.AuthenticationFailed, other.open(&out, "aad", &ct));
+    try expect.failure(error.UnsupportedSuite, Hpke.setupRecipient(.{ .kdf = @fromBackingInt(@intCast(2)), .aead = .aes_128_gcm }, &enc, r.secret.expose(), ""));
+    try expect.failure(error.UnsupportedSuite, Hpke.setupRecipient(.{ .kdf = .hkdf_sha256, .aead = @fromBackingInt(@intCast(0xffff)) }, &enc, r.secret.expose(), ""));
+    try expect.failure(error.InvalidKey, Hpke.setupRecipient(suite, &(@as([32]u8, @splat(0))), r.secret.expose(), ""));
+    try expect.failure(error.InvalidKey, Hpke.setupRecipient(suite, enc[0..31], r.secret.expose(), ""));
+    try expect.failure(error.InvalidKey, Hpke.setupSender(suite, &(@as([32]u8, @splat(0))), "", &(@as([32]u8, @splat(9))), &enc));
     // An erased context seals and opens nothing.
     var spent = try Hpke.setupSender(suite, &r.public, "", &(@as([32]u8, @splat(3))), &enc);
     spent.deinit();
-    try std.testing.expectError(error.MessageLimit, spent.seal(&ct, "", "hello"));
+    try expect.failure(error.MessageLimit, spent.seal(&ct, "", "hello"));
 }
 
 test "HPKE property: a message sealed under any suite opens to itself; changed anywhere, it is refused, releases nothing and leaves the context as it was" {
@@ -234,7 +235,7 @@ fn changedMessage(_: void, case: *shakedown.Case) !void {
     defer recipient.deinit();
     var out_buf: [plain_buf.len]u8 = @splat(0xc5);
     const out = out_buf[0..plaintext.len];
-    try std.testing.expectError(error.AuthenticationFailed, recipient.open(out, other_aad, changed));
+    try expect.failure(error.AuthenticationFailed, recipient.open(out, other_aad, changed));
     // Decrypted, `out` would agree with the plaintext nearly everywhere; left undefined or as it
     // was, it agrees by chance, at about one byte in 256.
     if (plaintext.len >= 8) {
@@ -242,9 +243,9 @@ fn changedMessage(_: void, case: *shakedown.Case) !void {
         for (out, plaintext) |o, p| agree += @intFromBool(o == p);
         try std.testing.expect(agree * 2 < plaintext.len);
     }
-    try std.testing.expectEqual(@as(u64, 0), recipient.seq);
+    try expect.equal(@as(u64, 0), recipient.seq);
     if (enc_changed) return;
     // The context is where it was: the message as sealed opens, to itself.
     try recipient.open(out, aad, sealed);
-    try std.testing.expectEqualSlices(u8, plaintext, out);
+    try expect.equalSlices(u8, plaintext, out);
 }

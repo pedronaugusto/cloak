@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const suites = @import("../crypto/Suite.zig");
 const Ticket = @import("Ticket.zig");
@@ -28,12 +29,12 @@ test "C5 ticket seals and opens the session state under its ring key alone" {
     var opened: Ticket.State = undefined;
     try std.testing.expect(Ticket.open(snapshot.ring(), sealed, 1001, &opened));
     defer opened.deinit();
-    try std.testing.expectEqual(state.suite, opened.suite);
-    try std.testing.expectEqualSlices(u8, state.secretBytes(), opened.secretBytes());
-    try std.testing.expectEqualSlices(u8, "h2", opened.alpnBytes());
-    try std.testing.expectEqualSlices(u8, "example.com", opened.serverName());
+    try expect.equal(state.suite, opened.suite);
+    try expect.equalSlices(u8, state.secretBytes(), opened.secretBytes());
+    try expect.equalSlices(u8, "h2", opened.alpnBytes());
+    try expect.equalSlices(u8, "example.com", opened.serverName());
     try std.testing.expect(opened.client_authenticated);
-    try std.testing.expectEqual(@as(i64, 1500), opened.auth_expires);
+    try expect.equal(@as(i64, 1500), opened.auth_expires);
     try std.testing.expect(!opened.server_raw);
     // The server's form is kept beside the client's authentication (F143), each pin form too.
     for ([_]?u16{ null, 7 }) |pin| {
@@ -47,7 +48,7 @@ test "C5 ticket seals and opens the session state under its ring key alone" {
         try std.testing.expect(Ticket.open(snapshot.ring(), raw_sealed, 1001, &raw_opened));
         defer raw_opened.deinit();
         try std.testing.expect(raw_opened.server_raw and raw_opened.client_authenticated);
-        try std.testing.expectEqual(pin, raw_opened.client_pin);
+        try expect.equal(pin, raw_opened.client_pin);
     }
     // The PSK is not in the clear.
     try std.testing.expect(std.mem.find(u8, sealed, state.secretBytes()) == null);
@@ -113,17 +114,17 @@ fn sealedState(_: void, case: *shakedown.Case) !void {
     var opened: Ticket.State = undefined;
     try std.testing.expect(Ticket.open(snapshot.ring(), sealed, 1001, &opened));
     defer opened.deinit();
-    try std.testing.expectEqual(state.version, opened.version);
-    try std.testing.expectEqual(state.datagram, opened.datagram);
-    try std.testing.expectEqual(state.suite, opened.suite);
-    try std.testing.expectEqualSlices(u8, state.secretBytes(), opened.secretBytes());
-    try std.testing.expectEqual(state.expires, opened.expires);
-    try std.testing.expectEqual(state.age_add, opened.age_add);
-    try std.testing.expectEqualSlices(u8, state.alpnBytes(), opened.alpnBytes());
-    try std.testing.expectEqualSlices(u8, state.serverName(), opened.serverName());
-    try std.testing.expectEqual(state.client_authenticated, opened.client_authenticated);
-    try std.testing.expectEqual(state.server_raw, opened.server_raw);
-    try std.testing.expectEqualSlices(u8, &state.policy, &opened.policy);
+    try expect.equal(state.version, opened.version);
+    try expect.equal(state.datagram, opened.datagram);
+    try expect.equal(state.suite, opened.suite);
+    try expect.equalSlices(u8, state.secretBytes(), opened.secretBytes());
+    try expect.equal(state.expires, opened.expires);
+    try expect.equal(state.age_add, opened.age_add);
+    try expect.equalSlices(u8, state.alpnBytes(), opened.alpnBytes());
+    try expect.equalSlices(u8, state.serverName(), opened.serverName());
+    try expect.equal(state.client_authenticated, opened.client_authenticated);
+    try expect.equal(state.server_raw, opened.server_raw);
+    try expect.equalSlices(u8, &state.policy, &opened.policy);
 
     var refused: Ticket.State = undefined;
     // One byte changed anywhere: the format, the key id, the salt, the body or the tag.

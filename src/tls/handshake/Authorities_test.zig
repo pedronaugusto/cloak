@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const Authorities = @import("Authorities.zig");
 
@@ -6,11 +7,11 @@ test "C7 certificate_authorities: a walk takes the first preferred candidate, el
     var pick: Authorities.Pick(u8) = .{};
     try std.testing.expect(!pick.offer(3, 'a', false));
     try std.testing.expect(pick.offer(5, 'b', true));
-    try std.testing.expectEqual(@as(usize, 5), pick.chosen().?.index);
+    try expect.equal(@as(usize, 5), pick.chosen().?.index);
     var none: Authorities.Pick(u8) = .{};
     _ = none.offer(2, 'a', false);
     _ = none.offer(4, 'b', false);
-    try std.testing.expectEqual(@as(usize, 2), none.chosen().?.index);
+    try expect.equal(@as(usize, 2), none.chosen().?.index);
     try std.testing.expect(Authorities.marked(null, 7));
     try std.testing.expect(Authorities.marked(Authorities.bit(31), 31) and !Authorities.marked(Authorities.bit(31), 30));
 }
@@ -62,10 +63,10 @@ fn authorities(_: void, case: *shakedown.Case) !void {
     }
     const model = modelAuthorities(body);
     const list = Authorities.parse(body) catch |err| {
-        try std.testing.expectEqual(error.DecodeError, err);
+        try expect.equal(error.DecodeError, err);
         try std.testing.expect(model == null);
         return;
     };
-    try std.testing.expectEqualSlices(u8, model orelse return error.TestUnexpectedResult, list);
+    try expect.equalSlices(u8, model orelse return error.TestUnexpectedResult, list);
     try std.testing.expect(list.ptr == body.ptr + 2);
 }

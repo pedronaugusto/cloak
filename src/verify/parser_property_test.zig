@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const C = @import("../certificate.zig");
 const V = @import("Verifier.zig");
@@ -24,7 +25,7 @@ fn mutate(_: void, case: *shakedown.Case) !void {
     if (V.verify(case.gpa, req, &.{anchor})) |receipt_value| {
         var receipt = receipt_value;
         defer receipt.deinit();
-        try std.testing.expectEqualSlices(u8, (try C.parse(leaf, .{})).tbs, (try C.parse(input, .{})).tbs);
+        try expect.equalSlices(u8, (try C.parse(leaf, .{})).tbs, (try C.parse(input, .{})).tbs);
         try receipt.check(req);
     } else |_| {}
     // generated input may parse or not; the property checks only what parses

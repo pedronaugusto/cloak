@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const p384 = @import("p384.zig");
 const Std = std.crypto.ecc.P384;
 const Ecdsa = std.crypto.sign.ecdsa.EcdsaP384Sha384;
@@ -11,8 +12,8 @@ fn scalarBytes(value: u384) [48]u8 {
 
 fn sameAffine(ours: *const p384.Affine, theirs: Std) !void {
     const a = theirs.affineCoordinates();
-    try std.testing.expectEqualSlices(u8, &a.x.toBytes(.big), &ours.x.toBytes());
-    try std.testing.expectEqualSlices(u8, &a.y.toBytes(.big), &ours.y.toBytes());
+    try expect.equalSlices(u8, &a.x.toBytes(.big), &ours.x.toBytes());
+    try expect.equalSlices(u8, &a.y.toBytes(.big), &ours.y.toBytes());
 }
 
 test "P-384 base and variable-point multiplication agree with the standard library for every leading-zero class" {
@@ -45,11 +46,11 @@ test "P-384 point decoding accepts exactly the points std accepts" {
         try sameAffine(&try p384.Affine.fromSec1(&point.toCompressedSec1()), point);
         var bad = point.toUncompressedSec1();
         bad[96] ^= 1;
-        try std.testing.expectError(error.InvalidEncoding, p384.Affine.fromSec1(&bad));
+        try expect.failure(error.InvalidEncoding, p384.Affine.fromSec1(&bad));
     }
     var zeros: [97]u8 = @splat(0);
     zeros[0] = 4;
-    try std.testing.expectError(error.InvalidEncoding, p384.Affine.fromSec1(&zeros));
+    try expect.failure(error.InvalidEncoding, p384.Affine.fromSec1(&zeros));
 }
 
 test "P-384 verification accepts std signatures and rejects altered ones" {

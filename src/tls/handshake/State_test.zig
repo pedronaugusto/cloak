@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const S = @import("State.zig");
 const at = @import("../../testing/StateAt.zig").at;
 test "F29 catalogue_smack_authentication_skip_edges" {
@@ -11,9 +12,9 @@ test "F29 catalogue_smack_authentication_skip_edges" {
         for (std.enums.values(S.Action)) |action| {
             if (action == legal or (phase == .hello and action == .hello_retry)) continue;
             var state: S.State = at(.client, .stream, phase, .{});
-            try std.testing.expectError(error.UnexpectedMessage, state.advance(action, epoch, proof, true));
-            try std.testing.expectEqual(.failed, state.phase());
-            try std.testing.expectError(error.Closed, state.advance(legal, epoch, proof, true));
+            try expect.failure(error.UnexpectedMessage, state.advance(action, epoch, proof, true));
+            try expect.equal(.failed, state.phase());
+            try expect.failure(error.Closed, state.advance(legal, epoch, proof, true));
         }
     }
 }
@@ -21,22 +22,22 @@ test "F28 catalogue_possession_verification_cannot_be_skipped" {
     for ([_]S.Role{ .client, .server }) |role| {
         for ([_]S.Proof{ .parsed, .chain, .finished }) |bad_proof| {
             var state: S.State = at(role, .stream, .possession, .{});
-            try std.testing.expectError(error.MissingProof, state.advance(.certificate_verify, .handshake, bad_proof, true));
-            try std.testing.expectEqual(.failed, state.phase());
+            try expect.failure(error.MissingProof, state.advance(.certificate_verify, .handshake, bad_proof, true));
+            try expect.equal(.failed, state.phase());
         }
         var state: S.State = at(role, .stream, .finished, .{});
         const action: S.Action = if (role == .client) .finished else .local_finished;
-        try std.testing.expectError(error.MissingProof, state.advance(action, .handshake, .parsed, true));
+        try expect.failure(error.MissingProof, state.advance(action, .handshake, .parsed, true));
     }
 }
 test "F30 catalogue_key_change_record_alignment" {
     for ([_]S.Role{ .client, .server }) |role| {
         var hello: S.State = at(role, .stream, .hello, .{});
-        try std.testing.expectError(error.RecordAlignment, hello.advance(.server_hello, .initial, .parsed, false));
+        try expect.failure(error.RecordAlignment, hello.advance(.server_hello, .initial, .parsed, false));
         var finished: S.State = at(role, .stream, .finished, .{});
-        try std.testing.expectError(error.RecordAlignment, finished.advance(if (role == .client) .finished else .local_finished, .handshake, .finished, false));
+        try expect.failure(error.RecordAlignment, finished.advance(if (role == .client) .finished else .local_finished, .handshake, .finished, false));
         var extensions: S.State = at(role, .stream, .extensions, .{});
-        try std.testing.expectError(error.WrongEpoch, extensions.advance(.encrypted_extensions, .initial, .parsed, true));
+        try expect.failure(error.WrongEpoch, extensions.advance(.encrypted_extensions, .initial, .parsed, true));
     }
 }
 test "C2 retry once optional client absence and QUIC controls" {
@@ -44,21 +45,21 @@ test "C2 retry once optional client absence and QUIC controls" {
     try state.advance(.client_hello, .initial, .parsed, true);
     try state.advance(.hello_retry, .initial, .parsed, true);
     try state.advance(.client_hello, .initial, .parsed, true);
-    try std.testing.expectError(error.UnexpectedMessage, state.advance(.hello_retry, .initial, .parsed, true));
+    try expect.failure(error.UnexpectedMessage, state.advance(.hello_retry, .initial, .parsed, true));
     for ([_]S.Auth{ .optional, .required }) |auth| {
         var server: S.State = at(.server, .stream, .client_certificate, .{ .auth = auth, .requested_certificate = true });
-        if (auth == .required) try std.testing.expectError(error.MissingProof, server.advance(.empty_certificate, .handshake, .parsed, true)) else try server.advance(.empty_certificate, .handshake, .parsed, true);
+        if (auth == .required) try expect.failure(error.MissingProof, server.advance(.empty_certificate, .handshake, .parsed, true)) else try server.advance(.empty_certificate, .handshake, .parsed, true);
     }
     var quic: S.State = at(.client, .quic, .connected, .{});
-    try std.testing.expectError(error.UnexpectedMessage, quic.advance(.key_update, .application, .parsed, true));
+    try expect.failure(error.UnexpectedMessage, quic.advance(.key_update, .application, .parsed, true));
 }
 
 test "C2 requested client authentication cannot skip its response" {
     var requested: S.State = at(.client, .stream, .local_flight, .{ .requested_certificate = true });
-    try std.testing.expectError(error.MissingProof, requested.advance(.local_finished, .handshake, .finished, true));
-    try std.testing.expectEqual(.failed, requested.phase());
+    try expect.failure(error.MissingProof, requested.advance(.local_finished, .handshake, .finished, true));
+    try expect.equal(.failed, requested.phase());
     var absent: S.State = at(.client, .stream, .local_flight, .{});
-    try std.testing.expectError(error.UnexpectedMessage, absent.advance(.local_certificate, .handshake, .parsed, true));
+    try expect.failure(error.UnexpectedMessage, absent.advance(.local_certificate, .handshake, .parsed, true));
 }
 const Step = struct { action: S.Action, phase: S.Phase, proof: S.Proof = .parsed, epoch: S.Epoch = .handshake, boundary: bool = false };
 const hello_flight = [_]Step{
@@ -72,14 +73,14 @@ fn trace(state: *S.State, steps: []const Step) !void {
     for (steps) |step| {
         const before = state.*;
         var wrong = before;
-        try std.testing.expectError(error.WrongEpoch, wrong.advance(step.action, if (step.epoch == .initial) .handshake else .initial, step.proof, true));
-        try std.testing.expectEqual(.failed, wrong.phase());
+        try expect.failure(error.WrongEpoch, wrong.advance(step.action, if (step.epoch == .initial) .handshake else .initial, step.proof, true));
+        try expect.equal(.failed, wrong.phase());
         if (step.boundary) {
             wrong = before;
-            try std.testing.expectError(error.RecordAlignment, wrong.advance(step.action, step.epoch, step.proof, false));
+            try expect.failure(error.RecordAlignment, wrong.advance(step.action, step.epoch, step.proof, false));
         }
         wrong = before;
-        try std.testing.expectError(error.MissingProof, wrong.advance(step.action, step.epoch, if (step.proof == .parsed) .chain else .parsed, true));
+        try expect.failure(error.MissingProof, wrong.advance(step.action, step.epoch, if (step.proof == .parsed) .chain else .parsed, true));
         for (std.enums.values(S.Action)) |action| {
             if (action == step.action or alternative(before, action)) continue;
             wrong = before;
@@ -92,12 +93,12 @@ fn trace(state: *S.State, steps: []const Step) !void {
             if (wrong.advance(action, step.epoch, proof, true)) |_| {
                 try std.testing.expect(false);
             } else |_| {
-                try std.testing.expectEqual(.failed, wrong.phase());
-                try std.testing.expectError(error.Closed, wrong.advance(step.action, step.epoch, step.proof, true));
+                try expect.equal(.failed, wrong.phase());
+                try expect.failure(error.Closed, wrong.advance(step.action, step.epoch, step.proof, true));
             }
         }
         try state.advance(step.action, step.epoch, step.proof, true);
-        try std.testing.expectEqual(step.phase, state.phase());
+        try expect.equal(step.phase, state.phase());
     }
 }
 // Alternatives come from the independent flight scenarios, not implementation edges.
@@ -128,7 +129,7 @@ test "C2 independent full client traces absent empty and supplied credentials" {
         });
         try trace(&state, &.{.{ .action = .local_finished, .phase = .connected, .proof = .finished, .boundary = true }});
         try state.advance(.ticket, .application, .parsed, false);
-        if (mode == .stream) try state.advance(.key_update, .application, .parsed, true) else try std.testing.expectError(error.UnexpectedMessage, state.advance(.key_update, .application, .parsed, true));
+        if (mode == .stream) try state.advance(.key_update, .application, .parsed, true) else try expect.failure(error.UnexpectedMessage, state.advance(.key_update, .application, .parsed, true));
     };
 }
 test "C2 independent full server traces optional required and no client auth" {
@@ -151,7 +152,7 @@ test "C2 independent full server traces optional required and no client auth" {
         }
         try trace(&state, &.{.{ .action = .finished, .phase = .connected, .proof = .finished, .boundary = true }});
         try state.advance(.key_update, .application, .parsed, true);
-        try std.testing.expectError(error.UnexpectedMessage, state.advance(.ticket, .application, .parsed, true));
+        try expect.failure(error.UnexpectedMessage, state.advance(.ticket, .application, .parsed, true));
     };
 }
 test "C5 resumed handshakes: no certificate flight either way, and resumption marked only at the hello" {
@@ -163,11 +164,11 @@ test "C5 resumed handshakes: no certificate flight either way, and resumption ma
     try client.advance(.encrypted_extensions, .handshake, .parsed, true);
     for ([_]S.Action{ .certificate_request, .certificate, .verify_chain, .certificate_verify }) |action| {
         var copy = client;
-        try std.testing.expectError(error.UnexpectedMessage, copy.advance(action, .handshake, .parsed, true));
+        try expect.failure(error.UnexpectedMessage, copy.advance(action, .handshake, .parsed, true));
     }
     try client.advance(.finished, .handshake, .finished, true);
     try client.advance(.local_finished, .handshake, .finished, true);
-    try std.testing.expectEqual(.connected, client.phase());
+    try expect.equal(.connected, client.phase());
     // Server: no CertificateRequest or Certificate, its Finished after EncryptedExtensions, then
     // the client's Finished alone.
     var server: S.State = at(.server, .stream, .start, .{ .auth = .required });
@@ -176,17 +177,17 @@ test "C5 resumed handshakes: no certificate flight either way, and resumption ma
     try server.advance(.server_hello, .initial, .parsed, true);
     try server.advance(.encrypted_extensions, .handshake, .parsed, true);
     var request = server;
-    try std.testing.expectError(error.UnexpectedMessage, request.advance(.certificate_request, .handshake, .parsed, true));
+    try expect.failure(error.UnexpectedMessage, request.advance(.certificate_request, .handshake, .parsed, true));
     try server.advance(.local_finished, .handshake, .finished, true);
-    try std.testing.expectEqual(.client_finished, server.phase());
+    try expect.equal(.client_finished, server.phase());
     try server.advance(.finished, .handshake, .finished, true);
-    try std.testing.expectEqual(.connected, server.phase());
+    try expect.equal(.connected, server.phase());
     // Marking a resumption anywhere else fails the state.
     var late: S.State = at(.client, .stream, .certificate_request, .{});
-    try std.testing.expectError(error.UnexpectedMessage, late.markResumed());
-    try std.testing.expectEqual(.failed, late.phase());
+    try expect.failure(error.UnexpectedMessage, late.markResumed());
+    try expect.equal(.failed, late.phase());
     var tls12: S.State = at(.server, .stream, .s_certificate12, .{ .version = .tls12 });
-    try std.testing.expectError(error.UnexpectedMessage, tls12.markResumed());
+    try expect.failure(error.UnexpectedMessage, tls12.markResumed());
 }
 
 test "C5 TLS 1.2 abbreviated handshakes and tickets: a NewSessionTicket exactly where promised" {
@@ -194,40 +195,40 @@ test "C5 TLS 1.2 abbreviated handshakes and tickets: a NewSessionTicket exactly 
     var client: S.State = at(.client, .stream, .hello, .{ .version = .tls12, .ticket12 = true });
     try client.markResumed();
     try client.advance(.server_hello, .initial, .parsed, true);
-    try std.testing.expectEqual(.peer_ccs12, client.phase());
+    try expect.equal(.peer_ccs12, client.phase());
     var early_ccs = client;
     // The promised ticket cannot be skipped.
-    try std.testing.expectError(error.MissingProof, early_ccs.advance(.ccs, .initial, .parsed, true));
+    try expect.failure(error.MissingProof, early_ccs.advance(.ccs, .initial, .parsed, true));
     try client.advance(.ticket, .initial, .parsed, true);
     try client.advance(.ccs, .initial, .parsed, true);
     try client.advance(.finished, .application, .finished, true);
     try client.advance(.local_ccs, .initial, .parsed, true);
     try client.advance(.local_finished, .application, .finished, true);
-    try std.testing.expectEqual(.connected, client.phase());
+    try expect.equal(.connected, client.phase());
     // No ticket that was not promised, and none after the handshake.
     var unpromised: S.State = at(.client, .stream, .peer_ccs12, .{ .version = .tls12 });
-    try std.testing.expectError(error.UnexpectedMessage, unpromised.advance(.ticket, .initial, .parsed, true));
+    try expect.failure(error.UnexpectedMessage, unpromised.advance(.ticket, .initial, .parsed, true));
     var after: S.State = at(.client, .stream, .connected, .{ .version = .tls12, .ticket12 = true });
-    try std.testing.expectError(error.UnexpectedMessage, after.advance(.ticket, .application, .parsed, true));
+    try expect.failure(error.UnexpectedMessage, after.advance(.ticket, .application, .parsed, true));
     // A resumed client sends no certificate or key exchange.
     var resumed: S.State = at(.client, .stream, .hello, .{ .version = .tls12 });
     try resumed.markResumed();
     try resumed.advance(.server_hello, .initial, .parsed, true);
     var cert = resumed;
-    try std.testing.expectError(error.UnexpectedMessage, cert.advance(.certificate, .initial, .parsed, true));
+    try expect.failure(error.UnexpectedMessage, cert.advance(.certificate, .initial, .parsed, true));
     // Server, resumed: its ticket, ChangeCipherSpec and Finished, then the client's two.
     var server: S.State = at(.server, .stream, .hello, .{ .version = .tls12, .ticket12 = true });
     try server.markResumed();
     try server.advance(.server_hello, .initial, .parsed, true);
     var no_ticket = server;
-    try std.testing.expectError(error.MissingProof, no_ticket.advance(.local_ccs, .initial, .parsed, true));
+    try expect.failure(error.MissingProof, no_ticket.advance(.local_ccs, .initial, .parsed, true));
     try server.advance(.local_ticket, .initial, .parsed, true);
     try server.advance(.local_ccs, .initial, .parsed, true);
     try server.advance(.local_finished, .application, .finished, true);
-    try std.testing.expectEqual(.c_ccs12, server.phase());
+    try expect.equal(.c_ccs12, server.phase());
     try server.advance(.ccs, .initial, .parsed, true);
     try server.advance(.finished, .application, .finished, true);
-    try std.testing.expectEqual(.connected, server.phase());
+    try expect.equal(.connected, server.phase());
 }
 
 test "C4 a TLS 1.2 handshake takes no retry request, and the table holds no rewritten step" {
@@ -235,20 +236,20 @@ test "C4 a TLS 1.2 handshake takes no retry request, and the table holds no rewr
     for ([_]S.Role{ .client, .server }) |role| {
         var state = at(role, .stream, .hello, .{});
         state.version = .tls12;
-        try std.testing.expectError(error.UnexpectedMessage, state.advance(.hello_retry, .initial, .parsed, true));
-        try std.testing.expectEqual(.failed, state.phase());
+        try expect.failure(error.UnexpectedMessage, state.advance(.hello_retry, .initial, .parsed, true));
+        try expect.equal(.failed, state.phase());
     }
     // A TLS 1.2 client that sent its certificate owes the CertificateVerify after its key exchange;
     // one that sent none goes straight to its ChangeCipherSpec.
     var sent = at(.client, .stream, .local_flight12, .{ .version = .tls12, .requested_certificate = true });
     try sent.advance(.local_certificate, .initial, .parsed, true);
     try sent.advance(.local_key_exchange, .initial, .parsed, true);
-    try std.testing.expectEqual(.local_verify12, sent.phase());
+    try expect.equal(.local_verify12, sent.phase());
     var empty = at(.client, .stream, .local_flight12, .{ .version = .tls12, .requested_certificate = true });
     try empty.advance(.local_empty_certificate, .initial, .parsed, true);
     try empty.advance(.local_key_exchange, .initial, .parsed, true);
-    try std.testing.expectEqual(.local_ccs12, empty.phase());
-    try std.testing.expectError(error.UnexpectedMessage, empty.advance(.local_certificate_verify, .initial, .possession, true));
+    try expect.equal(.local_ccs12, empty.phase());
+    try expect.failure(error.UnexpectedMessage, empty.advance(.local_certificate_verify, .initial, .possession, true));
 }
 
 test "C10 TLS 1.2 PSK path: no certificate or request either way, an unsigned hint at most" {
@@ -260,8 +261,8 @@ test "C10 TLS 1.2 PSK path: no certificate or request either way, an unsigned hi
         try client.advance(.client_hello, .initial, .parsed, true);
         try client.markPsk12();
         try client.advance(.server_hello, .initial, .parsed, false);
-        try std.testing.expectEqual(.server_key_exchange12, client.phase());
-        try std.testing.expectError(error.UnexpectedMessage, client.advance(action, .initial, .parsed, false));
+        try expect.equal(.server_key_exchange12, client.phase());
+        try expect.failure(error.UnexpectedMessage, client.advance(action, .initial, .parsed, false));
     }
     var client = S.State.init(.client, .stream);
     client.version = .tls12;
@@ -269,7 +270,7 @@ test "C10 TLS 1.2 PSK path: no certificate or request either way, an unsigned hi
     try client.markPsk12();
     try client.advance(.server_hello, .initial, .parsed, false);
     try client.advance(.server_key_exchange, .initial, .parsed, false);
-    try std.testing.expectError(error.UnexpectedMessage, client.advance(.server_key_exchange, .initial, .parsed, false));
+    try expect.failure(error.UnexpectedMessage, client.advance(.server_key_exchange, .initial, .parsed, false));
     client = S.State.init(.client, .stream);
     client.version = .tls12;
     try client.advance(.client_hello, .initial, .parsed, true);
@@ -277,28 +278,28 @@ test "C10 TLS 1.2 PSK path: no certificate or request either way, an unsigned hi
     try client.advance(.server_hello, .initial, .parsed, false);
     try client.advance(.server_hello_done, .initial, .parsed, true);
     // The client's flight is its identity alone: no certificate of its own.
-    try std.testing.expectError(error.UnexpectedMessage, client.advance(.local_certificate, .initial, .parsed, true));
+    try expect.failure(error.UnexpectedMessage, client.advance(.local_certificate, .initial, .parsed, true));
     // The server: ServerHello, ServerHelloDone, then the client's key exchange, never a certificate.
     var server = S.State.init(.server, .stream);
     server.version = .tls12;
     try server.advance(.client_hello, .initial, .parsed, true);
     try server.markPsk12();
-    try std.testing.expectError(error.UnexpectedMessage, server.advance(.certificate, .initial, .parsed, true));
+    try expect.failure(error.UnexpectedMessage, server.advance(.certificate, .initial, .parsed, true));
     server = S.State.init(.server, .stream);
     server.version = .tls12;
     try server.advance(.client_hello, .initial, .parsed, true);
     try server.markPsk12();
     try server.advance(.server_hello, .initial, .parsed, true);
     try server.advance(.server_hello_done, .initial, .parsed, true);
-    try std.testing.expectEqual(.c_key_exchange12, server.phase());
-    try std.testing.expectError(error.UnexpectedMessage, server.advance(.certificate, .initial, .parsed, true));
+    try expect.equal(.c_key_exchange12, server.phase());
+    try expect.failure(error.UnexpectedMessage, server.advance(.certificate, .initial, .parsed, true));
     // The decision is TLS 1.2's, before the ServerHello only.
     var late = S.State.init(.server, .stream);
     try late.advance(.client_hello, .initial, .parsed, true);
-    try std.testing.expectError(error.UnexpectedMessage, late.markPsk12());
+    try expect.failure(error.UnexpectedMessage, late.markPsk12());
     var after = S.State.init(.client, .stream);
     after.version = .tls12;
     try after.advance(.client_hello, .initial, .parsed, true);
     try after.advance(.server_hello, .initial, .parsed, false);
-    try std.testing.expectError(error.UnexpectedMessage, after.markPsk12());
+    try expect.failure(error.UnexpectedMessage, after.markPsk12());
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Rc2 = @import("Rc2.zig");
 
 fn hex(comptime s: []const u8) [s.len / 2]u8 {
@@ -19,7 +20,7 @@ test "credential RC2 decrypts RFC 2268 section 5's vectors" {
         .{ .key = &hex("88bca90e90875a7f0f79c384627bafb2"), .bits = 128, .plain = hex("0000000000000000"), .cipher = hex("2269552ab0f85ca6") },
         .{ .key = &hex("88bca90e90875a7f0f79c384627bafb216f80a6f85920584c42fceb0be255daf1e"), .bits = 129, .plain = hex("0000000000000000"), .cipher = hex("5b78d3a43dfff1f1") },
     };
-    for (vectors) |v| try std.testing.expectEqualSlices(u8, &v.plain, &Rc2.blockForTest(v.key, v.bits, v.cipher));
+    for (vectors) |v| try expect.equalSlices(u8, &v.plain, &Rc2.blockForTest(v.key, v.bits, v.cipher));
 }
 
 test "credential RC2-40-CBC decrypts OpenSSL's output and refuses bad padding" {
@@ -31,8 +32,8 @@ test "credential RC2-40-CBC decrypts OpenSSL's output and refuses bad padding" {
     try std.testing.expectEqualStrings("cloak rc2 test\n", plain);
     var tampered = cipher;
     tampered[tampered.len - 1] ^= 1;
-    try std.testing.expectError(error.BadPassword, Rc2.decrypt(&hex("0102030405"), 40, hex("0001020304050607"), &tampered, &out));
-    try std.testing.expectError(error.InvalidCiphertext, Rc2.decrypt(&hex("0102030405"), 40, hex("0001020304050607"), cipher[0..7], out[0..7]));
+    try expect.failure(error.BadPassword, Rc2.decrypt(&hex("0102030405"), 40, hex("0001020304050607"), &tampered, &out));
+    try expect.failure(error.InvalidCiphertext, Rc2.decrypt(&hex("0102030405"), 40, hex("0001020304050607"), cipher[0..7], out[0..7]));
 }
 
 const rc2_40_cbc_cipher = "ba42a16327ca32fe440006fe7e2e4a42";

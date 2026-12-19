@@ -1,6 +1,7 @@
 //! Certificate Transparency's checks (F88): RFC 6962's reference vectors, a public certificate
 //! from two production logs, and the policy over certificate-transparency-go's test PKI.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const C = @import("../certificate.zig");
 const T = @import("../types.zig");
@@ -92,7 +93,7 @@ fn embeddedVector(leaf: []const u8, issuer: []const u8) !void {
     std.crypto.hash.sha2.Sha256.hash((try Raw.of(issuer)).spki, &key_hash, .{});
     var n: usize = 0;
     while (list.next()) |sct| : (n += 1) try verifyOne(sct, .{ .precert = .{ .issuer_key_hash = &key_hash, .tbs = tbs } }, vectors.log);
-    try std.testing.expectEqual(1, n);
+    try expect.equal(1, n);
 }
 
 test "F88 RFC 6962 reference vectors: embedded SCTs over the precertificate, also through a precertificate signing certificate" {
@@ -101,8 +102,8 @@ test "F88 RFC 6962 reference vectors: embedded SCTs over the precertificate, als
     try embeddedVector(testdata.file("verify/fixtures/ct/test-embedded-with-intermediate-cert.der"), vectors.intermediate);
     try embeddedVector(testdata.file("verify/fixtures/ct/test-embedded-with-intermediate-preca-cert.der"), vectors.intermediate);
     // An SCT for another precertificate, and a right one checked under the wrong issuer.
-    try std.testing.expectError(error.InvalidSignature, embeddedVector(vectors.invalid, vectors.ca));
-    try std.testing.expectError(error.InvalidSignature, embeddedVector(testdata.file("verify/fixtures/ct/test-embedded-cert.der"), vectors.intermediate));
+    try expect.failure(error.InvalidSignature, embeddedVector(vectors.invalid, vectors.ca));
+    try expect.failure(error.InvalidSignature, embeddedVector(testdata.file("verify/fixtures/ct/test-embedded-cert.der"), vectors.intermediate));
 }
 
 test "F88 RFC 6962 reference vectors: an SCT over the certificate itself" {
@@ -115,7 +116,7 @@ test "F88 RFC 6962 reference vectors: an SCT over the certificate itself" {
     const sct = list.next().?;
     try std.testing.expect(list.next() == null);
     try verifyOne(sct, .{ .x509 = vectors.cert }, vectors.log);
-    try std.testing.expectError(error.InvalidSignature, verifyOne(sct, .{ .x509 = vectors.invalid }, vectors.log));
+    try expect.failure(error.InvalidSignature, verifyOne(sct, .{ .x509 = vectors.invalid }, vectors.log));
 }
 
 test "F88 a public certificate's SCTs from two production logs meet the default policy" {
@@ -129,11 +130,11 @@ test "F88 a public certificate's SCTs from two production logs meet the default 
     const now_ms: i64 = 1_792_195_200_000;
     var budget: usize = 16;
     const result = try ct.check(gpa, &.{ leaf, issuer }, now_ms, &.{ .logs = &production }, &.{}, null, &budget);
-    try std.testing.expectEqual(.compliant, result.status);
-    try std.testing.expectEqual(14, budget);
+    try expect.equal(.compliant, result.status);
+    try expect.equal(14, budget);
     // One operator is not two.
     budget = 16;
-    try std.testing.expectError(error.MissingTransparency, ct.check(gpa, &.{ leaf, issuer }, now_ms, &.{ .logs = production[0..1], .operators = 2 }, &.{}, null, &budget));
+    try expect.failure(error.MissingTransparency, ct.check(gpa, &.{ leaf, issuer }, now_ms, &.{ .logs = production[0..1], .operators = 2 }, &.{}, null, &budget));
 }
 
 fn checkLeaf(der: []const u8, policy: T.TransparencyPolicy, scts: []const []const u8, now_ms: i64) ct.Error!ct.Result {
@@ -147,30 +148,30 @@ const required: T.TransparencyPolicy = .{ .logs = &logs };
 test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (the policy over embedded and delivered SCTs)" {
     const expectMissing = struct {
         fn run(der: []const u8, policy: T.TransparencyPolicy, scts: []const []const u8, now_ms: i64) !void {
-            try std.testing.expectError(error.MissingTransparency, checkLeaf(der, policy, scts, now_ms));
+            try expect.failure(error.MissingTransparency, checkLeaf(der, policy, scts, now_ms));
         }
     }.run;
     // Two logs of two operators embedded: compliant; one SCT short of the long-lived count is not,
     // a third (an RSA log's) is.
-    try std.testing.expectEqual(.compliant, (try checkLeaf(pki.leaf, required, &.{}, pki.now_ms)).status);
+    try expect.equal(.compliant, (try checkLeaf(pki.leaf, required, &.{}, pki.now_ms)).status);
     try expectMissing(pki.long, required, &.{}, pki.now_ms);
-    try std.testing.expectEqual(.compliant, (try checkLeaf(pki.long_three, required, &.{}, pki.now_ms)).status);
+    try expect.equal(.compliant, (try checkLeaf(pki.long_three, required, &.{}, pki.now_ms)).status);
     // Two logs of one operator meet the count, not the diversity.
     try expectMissing(pki.one_operator, required, &.{}, pki.now_ms);
     var lenient = required;
     lenient.operators = 1;
-    try std.testing.expectEqual(.compliant, (try checkLeaf(pki.one_operator, lenient, &.{}, pki.now_ms)).status);
+    try expect.equal(.compliant, (try checkLeaf(pki.one_operator, lenient, &.{}, pki.now_ms)).status);
     // An SCT for another precertificate counts for nothing: one valid log is left.
     try expectMissing(pki.wrong_entry, required, &.{}, pki.now_ms);
     lenient.embedded = 1;
-    try std.testing.expectEqual(.compliant, (try checkLeaf(pki.wrong_entry, lenient, &.{}, pki.now_ms)).status);
+    try expect.equal(.compliant, (try checkLeaf(pki.wrong_entry, lenient, &.{}, pki.now_ms)).status);
     // Logs not listed count for nothing.
     try expectMissing(pki.leaf, .{ .logs = logs[2..] }, &.{}, pki.now_ms);
     // An SCT timestamped after now is no evidence yet.
     try expectMissing(pki.leaf, required, &.{}, pki.issued_ms - 1);
 
     // Delivered SCTs sign the certificate itself; those for another certificate do not count.
-    try std.testing.expectEqual(.compliant, (try checkLeaf(pki.plain, required, &.{pki.plain_scts}, pki.now_ms)).status);
+    try expect.equal(.compliant, (try checkLeaf(pki.plain, required, &.{pki.plain_scts}, pki.now_ms)).status);
     try expectMissing(pki.plain, required, &.{}, pki.now_ms);
     try expectMissing(pki.one_operator, required, &.{pki.plain_scts}, pki.now_ms);
     // One log's SCT twice is one log.
@@ -198,64 +199,64 @@ test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (retired logs 
     var retired = logs;
     // Retired before it signed: the SCT counts for nothing.
     retired[0].retired = at(pki.issued_ms);
-    try std.testing.expectError(error.MissingTransparency, checkLeaf(pki.leaf, .{ .logs = &retired }, &.{}, pki.now_ms));
+    try expect.failure(error.MissingTransparency, checkLeaf(pki.leaf, .{ .logs = &retired }, &.{}, pki.now_ms));
     // Retired after it signed: an embedded SCT still counts beside one from a log not retired.
     retired[0].retired = at(pki.issued_ms + 1);
-    try std.testing.expectEqual(.compliant, (try checkLeaf(pki.leaf, .{ .logs = &retired }, &.{}, pki.now_ms)).status);
+    try expect.equal(.compliant, (try checkLeaf(pki.leaf, .{ .logs = &retired }, &.{}, pki.now_ms)).status);
     // A retirement still to come leaves the log current.
     retired[1].retired = at(pki.now_ms + 1);
-    try std.testing.expectEqual(.compliant, (try checkLeaf(pki.leaf, .{ .logs = &retired }, &.{}, pki.now_ms)).status);
+    try expect.equal(.compliant, (try checkLeaf(pki.leaf, .{ .logs = &retired }, &.{}, pki.now_ms)).status);
     // Both retired: none is current.
     retired[1].retired = at(pki.issued_ms + 1);
-    try std.testing.expectError(error.MissingTransparency, checkLeaf(pki.leaf, .{ .logs = &retired }, &.{}, pki.now_ms));
+    try expect.failure(error.MissingTransparency, checkLeaf(pki.leaf, .{ .logs = &retired }, &.{}, pki.now_ms));
     // A delivered SCT counts only from a log not retired.
     retired = logs;
     retired[0].retired = at(pki.issued_ms + 1);
-    try std.testing.expectError(error.MissingTransparency, checkLeaf(pki.plain, .{ .logs = &retired }, &.{pki.plain_scts}, pki.now_ms));
+    try expect.failure(error.MissingTransparency, checkLeaf(pki.plain, .{ .logs = &retired }, &.{pki.plain_scts}, pki.now_ms));
 
     // A log list past its expiry decides nothing; before it, the verdict holds until then.
     var policy = required;
     policy.expires = at(pki.now_ms);
-    try std.testing.expectError(error.StaleTransparency, checkLeaf(pki.leaf, policy, &.{}, pki.now_ms));
+    try expect.failure(error.StaleTransparency, checkLeaf(pki.leaf, policy, &.{}, pki.now_ms));
     policy.expires = at(pki.now_ms + 5000);
     const result = try checkLeaf(pki.leaf, policy, &.{}, pki.now_ms);
     // The last second it holds starts one before the list's expiry, on a second boundary or not.
-    try std.testing.expectEqual(@divFloor(pki.now_ms, 1000) + 4, result.expires.?);
+    try expect.equal(@divFloor(pki.now_ms, 1000) + 4, result.expires.?);
     policy.expires = at(pki.now_ms + 5500);
-    try std.testing.expectEqual(@divFloor(pki.now_ms, 1000) + 5, (try checkLeaf(pki.leaf, policy, &.{}, pki.now_ms)).expires.?);
+    try expect.equal(@divFloor(pki.now_ms, 1000) + 5, (try checkLeaf(pki.leaf, policy, &.{}, pki.now_ms)).expires.?);
 
     // A policy that cannot decide is refused; off decides nothing.
-    try std.testing.expectError(error.InvalidTransparencyPolicy, checkLeaf(pki.leaf, .{}, &.{}, pki.now_ms));
+    try expect.failure(error.InvalidTransparencyPolicy, checkLeaf(pki.leaf, .{}, &.{}, pki.now_ms));
     policy = required;
     policy.operators = 0;
-    try std.testing.expectError(error.InvalidTransparencyPolicy, checkLeaf(pki.leaf, policy, &.{}, pki.now_ms));
+    try expect.failure(error.InvalidTransparencyPolicy, checkLeaf(pki.leaf, policy, &.{}, pki.now_ms));
     policy = required;
     policy.embedded = T.TransparencyPolicy.max_count + 1;
-    try std.testing.expectError(error.InvalidTransparencyPolicy, checkLeaf(pki.leaf, policy, &.{}, pki.now_ms));
+    try expect.failure(error.InvalidTransparencyPolicy, checkLeaf(pki.leaf, policy, &.{}, pki.now_ms));
     var bad_key = logs;
     bad_key[0].key = pki.ca;
-    try std.testing.expectError(error.InvalidTransparencyPolicy, checkLeaf(pki.leaf, .{ .logs = &bad_key }, &.{}, pki.now_ms));
+    try expect.failure(error.InvalidTransparencyPolicy, checkLeaf(pki.leaf, .{ .logs = &bad_key }, &.{}, pki.now_ms));
     var budget: usize = 1;
     const path = [_]C.Certificate{ try C.parse(pki.leaf, .{}), try C.parse(pki.ca, .{}) };
-    try std.testing.expectEqual(.unchecked, (try ct.check(gpa, &path, pki.now_ms, null, &.{"garbage"}, null, &budget)).status);
+    try expect.equal(.unchecked, (try ct.check(gpa, &path, pki.now_ms, null, &.{"garbage"}, null, &budget)).status);
 }
 
 test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (lengths: truncated lists, empty SCTs, other versions, no read past the end)" {
     const list = pki.plain_scts;
-    try std.testing.expectError(error.InvalidTransparency, checkLeaf(pki.plain, required, &.{list[0 .. list.len - 1]}, pki.now_ms));
-    try std.testing.expectError(error.InvalidTransparency, checkLeaf(pki.plain, required, &.{list[1..]}, pki.now_ms));
-    for ([_][]const u8{ "", "\x00\x00", "\x00\x02\x00\x00", "\x00\x03\x00\x01\x00", "\x00\x01\x00" }) |bad| try std.testing.expectError(error.InvalidTransparency, ct.List.init(bad));
+    try expect.failure(error.InvalidTransparency, checkLeaf(pki.plain, required, &.{list[0 .. list.len - 1]}, pki.now_ms));
+    try expect.failure(error.InvalidTransparency, checkLeaf(pki.plain, required, &.{list[1..]}, pki.now_ms));
+    for ([_][]const u8{ "", "\x00\x00", "\x00\x02\x00\x00", "\x00\x03\x00\x01\x00", "\x00\x01\x00" }) |bad| try expect.failure(error.InvalidTransparency, ct.List.init(bad));
     // Trailing bytes after the list.
     var long: [list.len + 1]u8 = undefined;
     @memcpy(long[0..list.len], list);
     long[list.len] = 0;
-    try std.testing.expectError(error.InvalidTransparency, ct.List.init(&long));
+    try expect.failure(error.InvalidTransparency, ct.List.init(&long));
     // A version this end does not know is skipped, framed; the rest still count.
     var mixed: [list.len + 5]u8 = undefined;
     std.mem.writeInt(u16, mixed[0..2], list.len - 2 + 5, .big);
     @memcpy(mixed[2..7], "\x00\x03\x01\xaa\xbb");
     @memcpy(mixed[7..], list[2..]);
-    try std.testing.expectEqual(.compliant, (try checkLeaf(pki.plain, required, &.{&mixed}, pki.now_ms)).status);
+    try expect.equal(.compliant, (try checkLeaf(pki.plain, required, &.{&mixed}, pki.now_ms)).status);
     // Every truncation and every flipped byte of a list and of a certificate's SCT extension is
     // refused or counts for nothing: never compliant, never read past.
     const refused = struct {
@@ -283,10 +284,10 @@ test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (lengths: trun
     }
     // Lists beyond the bound, and signatures beyond the budget, are work refused.
     const too_many: [T.TransparencyPolicy.max_lists + 1][]const u8 = @splat(list);
-    try std.testing.expectError(error.VerificationLimit, checkLeaf(pki.plain, required, &too_many, pki.now_ms));
+    try expect.failure(error.VerificationLimit, checkLeaf(pki.plain, required, &too_many, pki.now_ms));
     const path = [_]C.Certificate{ try C.parse(pki.plain, .{}), try C.parse(pki.ca, .{}) };
     var budget: usize = 1;
-    try std.testing.expectError(error.VerificationLimit, ct.check(gpa, &path, pki.now_ms, &required, &.{list}, null, &budget));
+    try expect.failure(error.VerificationLimit, ct.check(gpa, &path, pki.now_ms, &required, &.{list}, null, &budget));
 }
 
 test "the precertificate is the certificate's TBS without the SCT list, re-encoded" {
@@ -297,7 +298,7 @@ test "the precertificate is the certificate's TBS without the SCT list, re-encod
     try std.testing.expect(std.mem.find(u8, tbs, ct.sct_list_oid) == null);
     try Der.validate(tbs, .{});
     // A certificate without the extension has no precertificate.
-    try std.testing.expectError(error.InvalidTransparency, ct.precertificate(gpa, (try C.parse(pki.plain, .{})).tbs));
+    try expect.failure(error.InvalidTransparency, ct.precertificate(gpa, (try C.parse(pki.plain, .{})).tbs));
 }
 
 test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (the verifier: typed verdicts, the receipt bound to the SCTs and held no longer than the log list)" {
@@ -308,40 +309,40 @@ test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (the verifier:
     const base: T.Request = .{ .chain = &.{pki.leaf}, .identity = .{ .dns = "example.com" }, .time = now, .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1), .policy = .{ .transparency = &policy } };
     var receipt = try Verifier.verify(gpa, base, &.{pki.ca});
     defer receipt.deinit();
-    try std.testing.expectEqual(.compliant, receipt.transparency);
-    try std.testing.expectEqual(@divFloor(pki.now_ms, 1000) + 3599, T.seconds(receipt.expires));
+    try expect.equal(.compliant, receipt.transparency);
+    try expect.equal(@divFloor(pki.now_ms, 1000) + 3599, T.seconds(receipt.expires));
     try receipt.check(base);
     // A certificate without SCTs: the verdict says why, not only that no path was found.
     var plain = base;
     plain.chain = &.{pki.plain};
-    try std.testing.expectError(error.MissingTransparency, Verifier.verify(gpa, plain, &.{pki.ca}));
+    try expect.failure(error.MissingTransparency, Verifier.verify(gpa, plain, &.{pki.ca}));
     plain.evidence = .{ .scts = &.{pki.plain_scts} };
     var delivered = try Verifier.verify(gpa, plain, &.{pki.ca});
     defer delivered.deinit();
-    try std.testing.expectEqual(.compliant, delivered.transparency);
+    try expect.equal(.compliant, delivered.transparency);
     // The receipt answers exactly the request whose SCTs it checked, and only under its log list.
     var other = plain;
     other.evidence = .{};
-    try std.testing.expectError(error.WrongVerificationRequest, delivered.check(other));
+    try expect.failure(error.WrongVerificationRequest, delivered.check(other));
     other = plain;
     var retired = logs;
     retired[3].retired = now;
     var retired_policy = required;
     retired_policy.logs = &retired;
     other.policy.transparency = &retired_policy;
-    try std.testing.expectError(error.WrongVerificationRequest, delivered.check(other));
+    try expect.failure(error.WrongVerificationRequest, delivered.check(other));
     // A stale log list decides nothing; off checks nothing.
     var stale = base;
     var stale_policy = policy;
     stale_policy.expires = now;
     stale.policy.transparency = &stale_policy;
-    try std.testing.expectError(error.StaleTransparency, Verifier.verify(gpa, stale, &.{pki.ca}));
+    try expect.failure(error.StaleTransparency, Verifier.verify(gpa, stale, &.{pki.ca}));
     var off = plain;
     off.policy = .{};
     off.evidence = .{};
     var unchecked = try Verifier.verify(gpa, off, &.{pki.ca});
     defer unchecked.deinit();
-    try std.testing.expectEqual(.unchecked, unchecked.transparency);
+    try expect.equal(.unchecked, unchecked.transparency);
 }
 
 test "F88 SCTs in the leaf's stapled OCSP response count, read only with a response revocation validated" {
@@ -350,21 +351,21 @@ test "F88 SCTs in the leaf's stapled OCSP response count, read only with a respo
     const base: T.Request = .{ .chain = &.{pki.ocsp_leaf}, .identity = .{ .dns = "example.com" }, .time = now, .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1), .policy = .{ .transparency = &required }, .evidence = .{ .ocsp = &.{pki.ocsp_stapled} } };
     var receipt = try Verifier.verify(gpa, base, &.{pki.ocsp_ca});
     defer receipt.deinit();
-    try std.testing.expectEqual(.compliant, receipt.transparency);
-    try std.testing.expectEqual(.good, receipt.revocation);
+    try expect.equal(.compliant, receipt.transparency);
+    try expect.equal(.good, receipt.revocation);
     // The same response without the list, or with revocation off (the response unread), counts none.
     var bare = base;
     bare.evidence = .{ .ocsp = &.{pki.ocsp_bare} };
-    try std.testing.expectError(error.MissingTransparency, Verifier.verify(gpa, bare, &.{pki.ocsp_ca}));
+    try expect.failure(error.MissingTransparency, Verifier.verify(gpa, bare, &.{pki.ocsp_ca}));
     var unread = base;
     unread.policy.revocation = .{ .mode = .off };
-    try std.testing.expectError(error.MissingTransparency, Verifier.verify(gpa, unread, &.{pki.ocsp_ca}));
+    try expect.failure(error.MissingTransparency, Verifier.verify(gpa, unread, &.{pki.ocsp_ca}));
     // A response whose signature fails is no evidence, of revocation or of transparency.
     var forged: [pki.ocsp_stapled.len]u8 = pki.ocsp_stapled.*;
     forged[forged.len - 1] ^= 1;
     var invalid = base;
     invalid.evidence = .{ .ocsp = &.{&forged} };
-    try std.testing.expectError(error.InvalidRevocation, Verifier.verify(gpa, invalid, &.{pki.ocsp_ca}));
+    try expect.failure(error.InvalidRevocation, Verifier.verify(gpa, invalid, &.{pki.ocsp_ca}));
 }
 
 test "SCT property: a list is taken exactly when it is a SignedCertificateTimestampList, and yields its version 1 SCTs in order" {
@@ -465,12 +466,12 @@ fn sctList(_: void, case: *shakedown.Case) !void {
     const m = model orelse return error.TestUnexpectedResult;
     for (m.scts[0..m.count]) |want| {
         const got = list.next() orelse return error.TestUnexpectedResult;
-        try std.testing.expectEqualSlices(u8, want.log_id, got.log_id);
-        try std.testing.expectEqual(want.timestamp, got.timestamp);
-        try std.testing.expectEqualSlices(u8, want.extensions, got.extensions);
-        try std.testing.expectEqual(want.hash, got.hash);
-        try std.testing.expectEqual(want.signature_algorithm, got.signature_algorithm);
-        try std.testing.expectEqualSlices(u8, want.signature, got.signature);
+        try expect.equalSlices(u8, want.log_id, got.log_id);
+        try expect.equal(want.timestamp, got.timestamp);
+        try expect.equalSlices(u8, want.extensions, got.extensions);
+        try expect.equal(want.hash, got.hash);
+        try expect.equal(want.signature_algorithm, got.signature_algorithm);
+        try expect.equalSlices(u8, want.signature, got.signature);
     }
     try std.testing.expect(list.next() == null);
 }

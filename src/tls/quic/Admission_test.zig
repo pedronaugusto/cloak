@@ -3,6 +3,7 @@
 //! is the caller's; cloak takes each level's contiguous CRYPTO bytes and holds itself to its own
 //! bounds whatever the caller hands it. Both roles are cloak's here.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const Handshake = @import("Handshake.zig");
 const loop_module = @import("../../testing/QuicLoop.zig");
@@ -58,7 +59,7 @@ test "F92 catalogue_quic_transport_admission_boundary (a message declared past t
             var header: [4]u8 = .{ kind, 0, 0, 0 };
             std.mem.writeInt(u24, header[1..4], past, .big);
             const before = count.total_bytes;
-            try std.testing.expectError(error.HandshakeLimit, side.hs.receive(.initial, &header));
+            try expect.failure(error.HandshakeLimit, side.hs.receive(.initial, &header));
             // Refused at the header: nothing of the declared body was allocated.
             try std.testing.expect(count.total_bytes - before <= 4);
             try std.testing.expect(side.hs.failure() != null);
@@ -74,11 +75,11 @@ test "F92 catalogue_quic_transport_admission_boundary (a message declared past t
             var header: [4]u8 = .{ kind, 0, 0, 0 };
             std.mem.writeInt(u24, header[1..4], at, .big);
             const live = count.live_bytes;
-            try std.testing.expectEqual(@as(usize, 4), try side.hs.receive(.initial, &header));
+            try expect.equal(@as(usize, 4), try side.hs.receive(.initial, &header));
             // One partial message, never more than the limit.
             try std.testing.expect(count.live_bytes - live <= message_limit);
             // A message may not begin at another level while one is partial.
-            try std.testing.expectError(error.UnexpectedMessage, side.hs.receive(.handshake, &.{20}));
+            try expect.failure(error.UnexpectedMessage, side.hs.receive(.handshake, &.{20}));
             try std.testing.expect(side.hs.info() == null);
         }
     }
@@ -87,17 +88,17 @@ test "F92 catalogue_quic_transport_admission_boundary (a message declared past t
 test "F92 catalogue_quic_transport_admission_boundary (the peer's transport parameters wait for the caller's verdict: no flight, secret or authentication past them)" {
     const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .hold_parameters = true });
     defer pair.deinit();
-    try std.testing.expectError(error.Stalled, pair.run());
+    try expect.failure(error.Stalled, pair.run());
     // The server holds the client's parameters: it has written nothing and installed nothing.
-    try std.testing.expectEqualSlices(u8, "client-params", pair.server.peer_parameters.items);
-    try std.testing.expectEqual(@as(usize, 0), pair.server.secrets.items.len);
-    for (pair.client.inbox) |list| try std.testing.expectEqual(@as(usize, 0), list.items.len);
+    try expect.equalSlices(u8, "client-params", pair.server.peer_parameters.items);
+    try expect.equal(@as(usize, 0), pair.server.secrets.items.len);
+    for (pair.client.inbox) |list| try expect.equal(@as(usize, 0), list.items.len);
     try pair.server.hs.acceptParameters();
-    try std.testing.expectError(error.Stalled, pair.run());
+    try expect.failure(error.Stalled, pair.run());
     // The client holds the server's: handshake keys only, no Finished sent, neither end done.
-    try std.testing.expectEqualSlices(u8, "server-params", pair.client.peer_parameters.items);
-    for (pair.client.secrets.items) |secret| try std.testing.expectEqual(Handshake.Level.handshake, secret.level);
-    try std.testing.expectEqual(@as(usize, 0), pair.server.inbox[@backingInt(Handshake.Level.handshake)].items.len);
+    try expect.equalSlices(u8, "server-params", pair.client.peer_parameters.items);
+    for (pair.client.secrets.items) |secret| try expect.equal(Handshake.Level.handshake, secret.level);
+    try expect.equal(@as(usize, 0), pair.server.inbox[@backingInt(Handshake.Level.handshake)].items.len);
     try std.testing.expect(!pair.client.authenticated and !pair.server.authenticated);
     try pair.client.hs.acceptParameters();
     try pair.run();

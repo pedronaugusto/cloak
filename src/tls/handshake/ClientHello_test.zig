@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const inputs = @import("../../testing/inputs.zig");
 const ClientHello = @import("ClientHello.zig");
@@ -14,15 +15,15 @@ test "C3 client hello parser reads what the client encoder writes" {
     var out: [4096]u8 = undefined;
     const wire = try encode(&out, .{ .sni = "example.com", .alpn = &.{ "h2", "http/1.1" }, .transport = .quic, .parameters = "tp" }, "", "");
     const hello = try ClientHello.parse(wire, .quic);
-    try std.testing.expectEqualSlices(u8, "example.com", hello.server_name);
+    try expect.equalSlices(u8, "example.com", hello.server_name);
     try std.testing.expect(hello.offers13() and !hello.offers12());
     try std.testing.expect(hello.offersSuite(0x1301) and hello.offersSuite(0x1303) and hello.offersSuite(0x1302));
     try std.testing.expect(hello.offersGroup(.x25519_mlkem768) and hello.offersGroup(.p384));
     try std.testing.expect(hello.accepts(0x0403) and hello.accepts(0x0807) and !hello.accepts(0x0201));
     try std.testing.expect(hello.shareFor(.x25519) != null and hello.shareFor(.p256) == null);
     try std.testing.expect(!hello.sharesOutsideGroups());
-    try std.testing.expectEqualSlices(u8, "tp", hello.parameters.?);
-    try std.testing.expectEqualSlices(u8, "h2", hello.selectAlpn(&.{ "h3", "h2" }).?);
+    try expect.equalSlices(u8, "tp", hello.parameters.?);
+    try expect.equalSlices(u8, "h2", hello.selectAlpn(&.{ "h3", "h2" }).?);
     try std.testing.expect(hello.selectAlpn(&.{"h3"}) == null);
     try std.testing.expect(!hello.early_data and !hello.has_psk);
 }
@@ -44,7 +45,7 @@ test "C3 client hello parser rejects hostile structure" {
     @memcpy(copy[0..good.len], good);
     copy[good.len] = 0;
     std.mem.writeInt(u24, copy[1..4], @intCast(good.len - 3), .big);
-    try std.testing.expectError(error.InvalidLength, ClientHello.parse(copy[0 .. good.len + 1], .stream));
+    try expect.failure(error.InvalidLength, ClientHello.parse(copy[0 .. good.len + 1], .stream));
 }
 
 test "C3 client hello parser enforces extension rules" {
@@ -83,7 +84,7 @@ test "C3 client hello parser enforces extension rules" {
         @memcpy(message[6 + prefix.len ..][0..case.extensions.len], case.extensions);
         const wire = message[0 .. 4 + body_len];
         if (case.err) |expected| {
-            try std.testing.expectError(expected, ClientHello.parse(wire, .stream));
+            try expect.failure(expected, ClientHello.parse(wire, .stream));
         } else _ = try ClientHello.parse(wire, .stream);
     }
 }
@@ -96,7 +97,7 @@ test "C3 client hello fingerprint ignores the extensions a retry may change" {
     const random: [32]u8 = @splat(1);
     const first = try ClientHello.parse(try Hello.client(&first_buf, &random, "", "", &.{.{ .group = .x25519, .bytes = &x }}, "", .{ .sni = "example.com" }, .{}), .stream);
     const second = try ClientHello.parse(try Hello.client(&second_buf, &random, "", "", &.{.{ .group = .p256, .bytes = &p256 }}, "cookie", .{ .sni = "example.com" }, .{}), .stream);
-    try std.testing.expectEqual(first.fingerprint(), second.fingerprint());
+    try expect.equal(first.fingerprint(), second.fingerprint());
     // A changed name, ALPN list or random is a different hello.
     const renamed = try ClientHello.parse(try Hello.client(&second_buf, &random, "", "", &.{.{ .group = .p256, .bytes = &p256 }}, "", .{ .sni = "example.net" }, .{}), .stream);
     try std.testing.expect(!std.mem.eql(u8, &first.fingerprint(), &renamed.fingerprint()));
@@ -143,7 +144,7 @@ test "C3 client hello without an extension block parses and offers no version" {
     const hello = try ClientHello.parse(message[0 .. 4 + body.len], .stream);
     try std.testing.expect(!hello.offers13());
     try std.testing.expect(hello.offersSuite(0xc02b));
-    try std.testing.expectEqual(@as(usize, 0), hello.extensions.len);
+    try expect.equal(@as(usize, 0), hello.extensions.len);
 }
 
 /// A ClientHello whose extension block is supported_versions and `n` one-byte extensions with
@@ -177,7 +178,7 @@ test "F101 catalogue_extension_count_unbounded_unique (the retry fingerprint cov
     for ([_]usize{ 3, 64, 200, 1000 }) |n| {
         const first = try ClientHello.parse(try spreadHello(&a, n, 0, null), .stream);
         const same = try ClientHello.parse(try spreadHello(&b, n, 0, null), .stream);
-        try std.testing.expectEqual(first.fingerprint(), same.fingerprint());
+        try expect.equal(first.fingerprint(), same.fingerprint());
         for ([_]usize{ 0, n / 2, n - 1 }) |i| {
             const other = try ClientHello.parse(try spreadHello(&b, n, 0, i), .stream);
             try std.testing.expect(!std.mem.eql(u8, &first.fingerprint(), &other.fingerprint()));
@@ -193,7 +194,7 @@ test "F104 catalogue_retry_hello_extension_order (the retry fingerprint binds ev
     for ([_]usize{ 3, 64, 1000 }) |n| {
         const ascending = try ClientHello.parse(try spreadHello(&a, n, 0, null), .stream);
         const descending = try ClientHello.parse(try spreadHello(&b, n, 1, null), .stream);
-        try std.testing.expectEqual(ascending.fingerprint(), descending.fingerprint());
+        try expect.equal(ascending.fingerprint(), descending.fingerprint());
         // Reordered and changed is still a different hello, wherever the change sits.
         for ([_]usize{ 0, n / 2, n - 1 }) |i| {
             const changed = try ClientHello.parse(try spreadHello(&b, n, 1, i), .stream);
@@ -251,7 +252,7 @@ test "F107 catalogue_key_share_count_unbounded_unique (any number of key shares,
         const hello = try ClientHello.parse(try sharesHello(&buf, n, null, null), .stream);
         try std.testing.expect(!hello.sharesOutsideGroups());
         for ([_]usize{ 1, n / 2, n - 1 }) |i| {
-            try std.testing.expectError(error.IllegalParameter, ClientHello.parse(try sharesHello(&buf, n, i, null), .stream));
+            try expect.failure(error.IllegalParameter, ClientHello.parse(try sharesHello(&buf, n, i, null), .stream));
             const outside = try ClientHello.parse(try sharesHello(&buf, n, null, i), .stream);
             try std.testing.expect(outside.sharesOutsideGroups());
         }
@@ -266,7 +267,7 @@ test "F109 catalogue_hello_decoded_before_judged (a hello whose lengths do not a
     const tail = "\x00\x3f\x00\x17\x00\x00\x00\x0a\x00\x06\x00\x04\x00\x17\x01\x00\x00\x0d\x00\x12\x00\x10\x02\x03\x02\x01\x04\x03\x04\x01\x05\x03\x05\x01\x06\x03\x06\x01\x00\x32\x00\x12\x00\x10\x02\x03\x02\x01\x04\x03\x04\x01\x05\x03\x05\x01\x06\x03\x06\x01\xff\x01\x00\x01\x00";
     const head = "\x01\x00\x00\x6a\x03\x03" ++ @as([32]u8, @splat(0));
     // An empty compression list is out of compression_methods<1..2^8-1>.
-    try std.testing.expectError(error.DecodeError, ClientHello.parse(head ++ "\x00\x00\x02\xc0\x2f\x00\x00" ++ tail, .stream));
+    try expect.failure(error.DecodeError, ClientHello.parse(head ++ "\x00\x00\x02\xc0\x2f\x00\x00" ++ tail, .stream));
     // 32 bytes of suites: the compression list read from the extensions has no null, and the
     // extensions' length then passes the message's end.
     try undecodable(head ++ "\x00\x00\x20\xc0\x2f\x01\x00" ++ tail);
@@ -274,7 +275,7 @@ test "F109 catalogue_hello_decoded_before_judged (a hello whose lengths do not a
     try undecodable(head ++ "\x1a\x00\x02\xc0\x2f\x01\x00" ++ tail);
     // The same hello, well formed, decodes; without the null method it is illegal_parameter.
     _ = try ClientHello.parse(head ++ "\x00\x00\x02\xc0\x2f\x01\x00" ++ tail, .stream);
-    try std.testing.expectError(error.IllegalParameter, ClientHello.parse(head ++ "\x00\x00\x02\xc0\x2f\x01\x01" ++ tail, .stream));
+    try expect.failure(error.IllegalParameter, ClientHello.parse(head ++ "\x00\x00\x02\xc0\x2f\x01\x01" ++ tail, .stream));
 }
 
 /// Refused as undecodable: a field out of range or a length past its container, both decode_error.
@@ -333,22 +334,22 @@ test "F112 catalogue_server_name_ranges_decode_error (an empty server_name list 
     // and HostName<1..2^16-1>; a vector out of its range is decode_error (RFC 8446 section 6).
     var out: [256]u8 = undefined;
     // An empty list.
-    try std.testing.expectError(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x00\x00\x02\x00\x00"), .stream));
+    try expect.failure(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x00\x00\x02\x00\x00"), .stream));
     // One host_name entry, empty.
-    try std.testing.expectError(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x00\x00\x05\x00\x03\x00\x00\x00"), .stream));
+    try expect.failure(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x00\x00\x05\x00\x03\x00\x00\x00"), .stream));
     // A name with a space decodes and is refused as a value.
-    try std.testing.expectError(error.IllegalParameter, ClientHello.parse(helloWith(&out, "\x00\x00\x00\x0c\x00\x0a\x00\x00\x07a b c.d"), .stream));
+    try expect.failure(error.IllegalParameter, ClientHello.parse(helloWith(&out, "\x00\x00\x00\x0c\x00\x0a\x00\x00\x07a b c.d"), .stream));
     const hello = try ClientHello.parse(helloWith(&out, "\x00\x00\x00\x0c\x00\x0a\x00\x00\x07a-b.c.d"), .stream);
-    try std.testing.expectEqualSlices(u8, "a-b.c.d", hello.server_name);
+    try expect.equalSlices(u8, "a-b.c.d", hello.server_name);
 }
 
 test "F127 catalogue_quic_parameters_off_quic_unsupported (quic_transport_parameters on another carrier is unsupported_extension)" {
     // RFC 9001 section 8.2: a fatal unsupported_extension alert MUST be sent when the extension
     // is received and the transport is not QUIC.
     var out: [256]u8 = undefined;
-    try std.testing.expectError(error.UnsolicitedExtension, ClientHello.parse(helloWith(&out, "\x00\x39\x00\x00"), .stream));
+    try expect.failure(error.UnsolicitedExtension, ClientHello.parse(helloWith(&out, "\x00\x39\x00\x00"), .stream));
     const hello = try ClientHello.parse(helloWith(&out, "\x00\x39\x00\x00"), .quic);
-    try std.testing.expectEqual(@as(usize, 0), hello.parameters.?.len);
+    try expect.equal(@as(usize, 0), hello.parameters.?.len);
 }
 
 test "F138 catalogue_certificate_authorities_decoded (a ClientHello's certificate_authorities is an authorities<3..2^16-1> of names<1..2^16-1> filling its extension, else decode_error)" {
@@ -357,15 +358,15 @@ test "F138 catalogue_certificate_authorities_decoded (a ClientHello's certificat
     // and ExtensionTrailingData-CertificateAuthorities rows, server side).
     var out: [256]u8 = undefined;
     // An empty list.
-    try std.testing.expectError(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x2f\x00\x02\x00\x00"), .stream));
+    try expect.failure(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x2f\x00\x02\x00\x00"), .stream));
     // An empty name.
-    try std.testing.expectError(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x2f\x00\x04\x00\x02\x00\x00"), .stream));
+    try expect.failure(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x2f\x00\x04\x00\x02\x00\x00"), .stream));
     // A name running past its list.
-    try std.testing.expectError(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x2f\x00\x05\x00\x03\x00\x05\x30"), .stream));
+    try expect.failure(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x2f\x00\x05\x00\x03\x00\x05\x30"), .stream));
     // A byte after the list.
-    try std.testing.expectError(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x2f\x00\x08\x00\x05\x00\x03\x30\x01\x00\xff"), .stream));
+    try expect.failure(error.DecodeError, ClientHello.parse(helloWith(&out, "\x00\x2f\x00\x08\x00\x05\x00\x03\x30\x01\x00\xff"), .stream));
     const hello = try ClientHello.parse(helloWith(&out, "\x00\x2f\x00\x07\x00\x05\x00\x03\x30\x01\x00"), .stream);
-    try std.testing.expectEqualSlices(u8, "\x00\x03\x30\x01\x00", hello.authorities.?);
+    try expect.equalSlices(u8, "\x00\x03\x30\x01\x00", hello.authorities.?);
 }
 
 test "PSK property: an offer parses exactly when it is OfferedPsks, and reads back its identities and binders" {
@@ -473,11 +474,11 @@ fn offeredPsks(_: void, case: *shakedown.Case) !void {
     try std.testing.expect(hello.has_psk);
     for (m.identities[0..m.count], m.binders[0..m.count], 0..) |identity, binder, i| {
         const got = hello.pskIdentity(i).?;
-        try std.testing.expectEqualSlices(u8, identity.identity, got.identity);
-        try std.testing.expectEqual(identity.age, got.age);
-        try std.testing.expectEqualSlices(u8, binder, hello.pskBinder(i));
+        try expect.equalSlices(u8, identity.identity, got.identity);
+        try expect.equal(identity.age, got.age);
+        try expect.equalSlices(u8, binder, hello.pskBinder(i));
     }
     try std.testing.expect(hello.pskIdentity(m.count) == null);
     // The binders cover the hello up to their list, which ends it.
-    try std.testing.expectEqualSlices(u8, wire[0 .. wire.len - m.binders_wire], hello.truncated(wire));
+    try expect.equalSlices(u8, wire[0 .. wire.len - m.binders_wire], hello.truncated(wire));
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const PrivateKey = @import("../PrivateKey.zig");
 const Pem = @import("Pem.zig");
@@ -30,7 +31,7 @@ test "credential key formats match modern certificate public keys" {
         var block: ?Pem.Block = if (std.mem.startsWith(u8, case.cert, "-----")) (try cert_pem.next(std.testing.allocator, 65536)).? else null;
         defer if (block) |*b| b.deinit(std.testing.allocator);
         try std.testing.expect(key.matches(if (block) |b| b.der else case.cert));
-        try std.testing.expectEqual(case.passphrase != null, PrivateKey.isEncrypted(case.key));
+        try expect.equal(case.passphrase != null, PrivateKey.isEncrypted(case.key));
     }
 }
 test "F06 catalogue_key_import_failure_and_kdf_budget (input and KDF bounds precede allocation and expensive work)" {
@@ -80,7 +81,7 @@ test "credential PEM key after the attributes a PKCS #12 export writes" {
     @setRuntimeSafety(true);
     const key = try PrivateKey.parse(std.testing.allocator, "Bag Attributes\n    localKeyID: 01\nKey Attributes: <No Attributes>\n" ++ testdata.file("credentials/testdata/ed25519.pkcs8.pem"), .{});
     defer key.deinit();
-    try std.testing.expectEqual(@as(?usize, 0), key.noiseLength());
+    try expect.equal(@as(?usize, 0), key.noiseLength());
 }
 
 // The unencrypted RFC 8410 seed is a public dummy fixture, not a deployed key.
@@ -110,7 +111,7 @@ fn rejectKey(expected: anyerror, result: anyerror!PrivateKey) !void {
     if (result) |unexpected| {
         unexpected.deinit();
         return error.TestUnexpectedResult;
-    } else |err| try std.testing.expectEqual(expected, err);
+    } else |err| try expect.equal(expected, err);
 }
 
 test "credential RSA keys sign PSS and PKCS#1 v1.5 for every hash, from a message or its digest" {
@@ -124,7 +125,7 @@ test "credential RSA keys sign PSS and PKCS#1 v1.5 for every hash, from a messag
     var block = (try cert_pem.next(gpa, 65536)).?;
     defer block.deinit(gpa);
     const leaf = try certificate.parse(block.der, .{});
-    try std.testing.expectEqual(@as(usize, 96), key.noiseLength());
+    try expect.equal(@as(usize, 96), key.noiseLength());
     const noise: [PrivateKey.max_noise + 1]u8 = @splat(0x6b);
     var out: [PrivateKey.max_signature]u8 = undefined;
     inline for (.{ .{ certificate.Algorithm.Hash.sha256, std.crypto.hash.sha2.Sha256 }, .{ .sha384, std.crypto.hash.sha2.Sha384 }, .{ .sha512, std.crypto.hash.sha2.Sha512 } }) |pair| {
@@ -137,23 +138,23 @@ test "credential RSA keys sign PSS and PKCS#1 v1.5 for every hash, from a messag
             try signature.verify(leaf.public_key, algorithm, "content", made);
             var again: [PrivateKey.max_signature]u8 = undefined;
             // The digest form signs the same message: equal for PKCS#1 v1.5 and for PSS with one salt.
-            try std.testing.expectEqualSlices(u8, made, try key.signDigest(algorithm, &digest, noise[0..96], &again));
-            try std.testing.expectError(error.InvalidDigest, key.signDigest(algorithm, digest[1..], noise[0..96], &again));
-            try std.testing.expectError(error.InvalidNoise, key.sign(algorithm, "content", noise[0..95], &out));
-            try std.testing.expectError(error.InvalidNoise, key.sign(algorithm, "content", noise[0..97], &out));
-            try std.testing.expectError(error.InvalidNoise, key.signDigest(algorithm, &digest, noise[0..32], &out));
+            try expect.equalSlices(u8, made, try key.signDigest(algorithm, &digest, noise[0..96], &again));
+            try expect.failure(error.InvalidDigest, key.signDigest(algorithm, digest[1..], noise[0..96], &again));
+            try expect.failure(error.InvalidNoise, key.sign(algorithm, "content", noise[0..95], &out));
+            try expect.failure(error.InvalidNoise, key.sign(algorithm, "content", noise[0..97], &out));
+            try expect.failure(error.InvalidNoise, key.signDigest(algorithm, &digest, noise[0..32], &out));
         }
         // PSS other than TLS's: another MGF hash, another salt length.
         const other: certificate.Algorithm.Hash = if (hash == .sha256) .sha384 else .sha256;
-        try std.testing.expectError(error.UnsupportedAlgorithm, key.sign(.{ .pss = .{ .hash = hash, .mgf_hash = other, .salt_length = Hash.digest_length } }, "content", noise[0..96], &out));
-        try std.testing.expectError(error.UnsupportedAlgorithm, key.sign(.{ .pss = .{ .hash = hash, .mgf_hash = hash, .salt_length = 20 } }, "content", noise[0..96], &out));
+        try expect.failure(error.UnsupportedAlgorithm, key.sign(.{ .pss = .{ .hash = hash, .mgf_hash = other, .salt_length = Hash.digest_length } }, "content", noise[0..96], &out));
+        try expect.failure(error.UnsupportedAlgorithm, key.sign(.{ .pss = .{ .hash = hash, .mgf_hash = hash, .salt_length = 20 } }, "content", noise[0..96], &out));
     }
-    try std.testing.expectError(error.UnsupportedAlgorithm, key.sign(.{ .ecdsa = .sha256 }, "content", noise[0..96], &out));
-    try std.testing.expectError(error.UnsupportedAlgorithm, key.sign(.ed25519, "content", noise[0..96], &out));
+    try expect.failure(error.UnsupportedAlgorithm, key.sign(.{ .ecdsa = .sha256 }, "content", noise[0..96], &out));
+    try expect.failure(error.UnsupportedAlgorithm, key.sign(.ed25519, "content", noise[0..96], &out));
     // The digest form is RSA's alone until ECDSA gains one; Ed25519 never has it.
     const ed = try PrivateKey.parse(gpa, testdata.file("credentials/testdata/ed25519.pkcs8.pem"), .{});
     defer ed.deinit();
-    try std.testing.expectError(error.UnsupportedAlgorithm, ed.signDigest(.ed25519, &@as([64]u8, @splat(0)), "", &out));
+    try expect.failure(error.UnsupportedAlgorithm, ed.signDigest(.ed25519, &@as([64]u8, @splat(0)), "", &out));
 }
 
 test "F142 catalogue_tls12_ecdsa_scheme_names_hash_not_curve (ECDSA keys sign as DER or as r || s (P1363), each verified in its own form only, under every hash on either curve)" {
@@ -176,14 +177,14 @@ test "F142 catalogue_tls12_ecdsa_scheme_names_hash_not_curve (ECDSA keys sign as
         var fixed: [PrivateKey.max_signature]u8 = undefined;
         const made_der = try key.sign(.{ .ecdsa = hash }, "content", noise[0..key.noiseLength()], &der);
         const made_fixed = try key.sign(.{ .ecdsa_p1363 = hash }, "content", noise[0..key.noiseLength()], &fixed);
-        try std.testing.expectEqual(@as(usize, 2 * width), made_fixed.len);
+        try expect.equal(@as(usize, 2 * width), made_fixed.len);
         try signature.verify(public, .{ .ecdsa = hash }, "content", made_der);
         try signature.verify(public, .{ .ecdsa_p1363 = hash }, "content", made_fixed);
         // One signature, one encoding: neither form is read as the other.
-        try std.testing.expectError(error.InvalidSignature, signature.verify(public, .{ .ecdsa_p1363 = hash }, "content", made_der));
-        try std.testing.expectError(error.InvalidSignature, signature.verify(public, .{ .ecdsa = hash }, "content", made_fixed));
-        try std.testing.expectError(error.InvalidSignature, signature.verify(public, .{ .ecdsa_p1363 = hash }, "other", made_fixed));
-        try std.testing.expectError(error.InvalidSignature, signature.verify(public, .{ .ecdsa_p1363 = hash }, "content", made_fixed[0 .. made_fixed.len - 1]));
+        try expect.failure(error.InvalidSignature, signature.verify(public, .{ .ecdsa_p1363 = hash }, "content", made_der));
+        try expect.failure(error.InvalidSignature, signature.verify(public, .{ .ecdsa = hash }, "content", made_fixed));
+        try expect.failure(error.InvalidSignature, signature.verify(public, .{ .ecdsa_p1363 = hash }, "other", made_fixed));
+        try expect.failure(error.InvalidSignature, signature.verify(public, .{ .ecdsa_p1363 = hash }, "content", made_fixed[0 .. made_fixed.len - 1]));
         // The same nonce draw gives the same r and s in both forms.
         var digest_out: [PrivateKey.max_signature]u8 = undefined;
         const Own = switch (@as(certificate.Algorithm.Hash, hash)) {
@@ -193,7 +194,7 @@ test "F142 catalogue_tls12_ecdsa_scheme_names_hash_not_curve (ECDSA keys sign as
         };
         var digest: [Own.digest_length]u8 = undefined;
         Own.hash("content", &digest, .{});
-        try std.testing.expectEqualSlices(u8, made_fixed, try key.signDigest(.{ .ecdsa_p1363 = hash }, &digest, noise[0..key.noiseLength()], &digest_out));
+        try expect.equalSlices(u8, made_fixed, try key.signDigest(.{ .ecdsa_p1363 = hash }, &digest, noise[0..key.noiseLength()], &digest_out));
         // F142: every hash on either curve, from the message or its digest, as RFC 6979's
         // bits2int takes a hash not the curve's own; the verifier, which already took them,
         // accepts each, and a digest of another length is InvalidDigest.
@@ -206,11 +207,11 @@ test "F142 catalogue_tls12_ecdsa_scheme_names_hash_not_curve (ECDSA keys sign as
             inline for (.{ certificate.Algorithm.Signature{ .ecdsa = other }, certificate.Algorithm.Signature{ .ecdsa_p1363 = other } }) |algorithm| {
                 const made = try key.sign(algorithm, "content", noise[0..key.noiseLength()], &der);
                 try signature.verify(public, algorithm, "content", made);
-                try std.testing.expectError(error.InvalidSignature, signature.verify(public, algorithm, "other", made));
+                try expect.failure(error.InvalidSignature, signature.verify(public, algorithm, "other", made));
                 var other_digest: [Hash.digest_length]u8 = undefined;
                 Hash.hash("content", &other_digest, .{});
-                try std.testing.expectEqualSlices(u8, made, try key.signDigest(algorithm, &other_digest, noise[0..key.noiseLength()], &digest_out));
-                try std.testing.expectError(error.InvalidDigest, key.signDigest(algorithm, other_digest[1..], noise[0..key.noiseLength()], &digest_out));
+                try expect.equalSlices(u8, made, try key.signDigest(algorithm, &other_digest, noise[0..key.noiseLength()], &digest_out));
+                try expect.failure(error.InvalidDigest, key.signDigest(algorithm, other_digest[1..], noise[0..key.noiseLength()], &digest_out));
             }
         }
     }
@@ -258,7 +259,7 @@ test "C10 private keys from their components: the same key as parsed, and every 
     var a: [PrivateKey.max_signature]u8 = undefined;
     var b: [PrivateKey.max_signature]u8 = undefined;
     // PKCS#1 v1.5 is deterministic: the same key signs the same bytes.
-    try std.testing.expectEqualSlices(u8, try parsed.sign(.{ .rsa = .sha256 }, "jwk", noise[0..parsed.noiseLength()], &a), try rsa.sign(.{ .rsa = .sha256 }, "jwk", noise[0..rsa.noiseLength()], &b));
+    try expect.equalSlices(u8, try parsed.sign(.{ .rsa = .sha256 }, "jwk", noise[0..parsed.noiseLength()], &a), try rsa.sign(.{ .rsa = .sha256 }, "jwk", noise[0..rsa.noiseLength()], &b));
     // Numbers that disagree, a leading zero, a missing one: refused as a parse refuses them.
     var dq = try gpa.dupe(u8, numbers[6]);
     defer gpa.free(dq);
@@ -270,7 +271,7 @@ test "C10 private keys from their components: the same key as parsed, and every 
         .{ numbers[0], zero_led, numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7] },
         .{ numbers[0], numbers[1], numbers[2], numbers[4], numbers[3], numbers[5], numbers[6], numbers[7] },
         .{ numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], "" },
-    }) |bad| try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .rsa = .{ .n = bad[0], .e = bad[1], .d = bad[2], .p = bad[3], .q = bad[4], .dp = bad[5], .dq = bad[6], .qi = bad[7] } }));
+    }) |bad| try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .rsa = .{ .n = bad[0], .e = bad[1], .d = bad[2], .p = bad[3], .q = bad[4], .dp = bad[5], .dq = bad[6], .qi = bad[7] } }));
     // EC: the scalar and the public point of an ECPrivateKey.
     var ec_block = try pemDer(testdata.file("credentials/testdata/p256.sec1.pem"));
     defer ec_block.deinit(gpa);
@@ -295,9 +296,9 @@ test "C10 private keys from their components: the same key as parsed, and every 
         .{ .d = &order },
         .{ .d = d[1..] },
         .{ .d = &(@as([1]u8, .{0}) ++ @as([32]u8, @splat(1))) },
-    }) |bad| try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ec = .{ .curve = .p256, .d = bad.d, .public = bad.public } }));
+    }) |bad| try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ec = .{ .curve = .p256, .d = bad.d, .public = bad.public } }));
     // A P-256 scalar is not a P-384 key.
-    try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ec = .{ .curve = .p384, .d = d } }));
+    try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ec = .{ .curve = .p384, .d = d } }));
     // Ed25519: the seed (a JWK's d) and the public key (its x).
     var ed_block = try pemDer(testdata.file("credentials/testdata/ed25519.pkcs8.pem"));
     defer ed_block.deinit(gpa);
@@ -308,8 +309,8 @@ test "C10 private keys from their components: the same key as parsed, and every 
     try std.testing.expect(ed.matchesKey(ed_cert));
     var other_x: [32]u8 = ed_cert.ed25519[0..32].*;
     other_x[0] ^= 1;
-    try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ed25519 = .{ .seed = seed, .public = &other_x } }));
-    try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ed25519 = .{ .seed = seed[1..] } }));
+    try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ed25519 = .{ .seed = seed, .public = &other_x } }));
+    try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ed25519 = .{ .seed = seed[1..] } }));
 }
 
 test "P-521 private keys: SEC 1 and PKCS#8 read to one key, its SubjectPublicKeyInfo OpenSSL's, its components checked" {
@@ -323,7 +324,7 @@ test "P-521 private keys: SEC 1 and PKCS#8 read to one key, its SubjectPublicKey
     defer sec1.deinit();
     var out: [PrivateKey.max_public_key_info]u8 = undefined;
     const spki = pkcs8.publicKeyInfo(&out);
-    try std.testing.expectEqualSlices(u8, testdata.file("credentials/testdata/p521.pub.der"), spki);
+    try expect.equalSlices(u8, testdata.file("credentials/testdata/p521.pub.der"), spki);
     const public = try certificate.Algorithm.publicKey(spki);
     try std.testing.expect(sec1.matchesKey(public));
     // The components: d and the point, from the SEC 1 form.
@@ -332,7 +333,7 @@ test "P-521 private keys: SEC 1 and PKCS#8 read to one key, its SubjectPublicKey
     var e = (try Der.single(block.der, 0x30)).reader();
     _ = try e.expect(2);
     const d = (try e.expect(4)).value;
-    try std.testing.expectEqual(@as(usize, 66), d.len);
+    try expect.equal(@as(usize, 66), d.len);
     _ = try e.expect(0xa0);
     const point = try Der.octetBits((try Der.single((try e.expect(0xa1)).value, 3)).value);
     for ([_]?[]const u8{ null, point }) |given| {
@@ -352,9 +353,9 @@ test "P-521 private keys: SEC 1 and PKCS#8 read to one key, its SubjectPublicKey
         .{ .d = &@as([66]u8, @splat(0xff)) },
         .{ .d = d[1..] },
         .{ .d = &(@as([1]u8, .{0}) ++ @as([66]u8, @splat(1))) },
-    }) |bad| try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ec = .{ .curve = .p521, .d = bad.d, .public = bad.public } }));
+    }) |bad| try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ec = .{ .curve = .p521, .d = bad.d, .public = bad.public } }));
     // A P-521 scalar is not a P-384 key.
-    try std.testing.expectError(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ec = .{ .curve = .p384, .d = d } }));
+    try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ec = .{ .curve = .p384, .d = d } }));
 }
 
 test "C10 a private key writes its public half as the SubjectPublicKeyInfo its certificate carries" {
@@ -377,21 +378,21 @@ test "C10 a private key writes its public half as the SubjectPublicKeyInfo its c
         defer key.deinit();
         var out: [PrivateKey.max_public_key_info]u8 = undefined;
         const spki = key.publicKeyInfo(&out);
-        try std.testing.expectEqualSlices(u8, (try certificate.parse(case.cert, .{})).spki, spki);
+        try expect.equalSlices(u8, (try certificate.parse(case.cert, .{})).spki, spki);
         try std.testing.expect(key.matchesKey(try certificate.Algorithm.publicKey(spki)));
     }
     // ML-DSA-87's is the longest.
     const key = try PrivateKey.parse(gpa, pki.mldsa87_pem, .{});
     defer key.deinit();
     var out: [PrivateKey.max_public_key_info]u8 = undefined;
-    try std.testing.expectEqual(out.len, key.publicKeyInfo(&out).len);
+    try expect.equal(out.len, key.publicKeyInfo(&out).len);
     // A key restricted to RSASSA-PSS carries its parameters in its certificate: not written.
     const rsa = try certificate.Algorithm.publicKey((try certificate.parse(pki.rsa, .{})).spki);
-    try std.testing.expectError(error.UnsupportedAlgorithm, certificate.Algorithm.encodePublicKey(.{ .rsa = .{ .modulus = rsa.rsa.modulus, .exponent = rsa.rsa.exponent, .pss_only = true } }, &out));
+    try expect.failure(error.UnsupportedAlgorithm, certificate.Algorithm.encodePublicKey(.{ .rsa = .{ .modulus = rsa.rsa.modulus, .exponent = rsa.rsa.exponent, .pss_only = true } }, &out));
     // A key a caller builds that no encoding fits, or with no RSA modulus, is refused, not
     // written past `out`.
     const long: [out.len]u8 = @splat(4);
-    try std.testing.expectError(error.InvalidPublicKey, certificate.Algorithm.encodePublicKey(.{ .ec = .{ .curve = .p256, .bytes = &long } }, &out));
-    try std.testing.expectError(error.InvalidPublicKey, certificate.Algorithm.encodePublicKey(.{ .mldsa = .{ .level = .mldsa87, .bytes = &long } }, &out));
-    try std.testing.expectError(error.InvalidPublicKey, certificate.Algorithm.encodePublicKey(.{ .rsa = .{ .modulus = "", .exponent = "\x01\x00\x01" } }, &out));
+    try expect.failure(error.InvalidPublicKey, certificate.Algorithm.encodePublicKey(.{ .ec = .{ .curve = .p256, .bytes = &long } }, &out));
+    try expect.failure(error.InvalidPublicKey, certificate.Algorithm.encodePublicKey(.{ .mldsa = .{ .level = .mldsa87, .bytes = &long } }, &out));
+    try expect.failure(error.InvalidPublicKey, certificate.Algorithm.encodePublicKey(.{ .rsa = .{ .modulus = "", .exponent = "\x01\x00\x01" } }, &out));
 }

@@ -1,6 +1,7 @@
 //! Certificates and requests issued, read back by cloak and verified as a path: a root, an
 //! intermediate and a leaf; a CSR signed, parsed and issued from; and what an issuer refuses.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Issue = @import("Issue.zig");
 const PrivateKey = @import("PrivateKey.zig");
 const certificate = @import("certificate.zig");
@@ -93,7 +94,7 @@ test "a root, an intermediate and a leaf issued here verify as a path, on every 
         var verified = try Verifier.verify(gpa, request(&path, "www.example.com"), &.{c.root});
         verified.deinit();
         // Another name, another root: no path.
-        try std.testing.expectError(error.IdentityMismatch, Verifier.verify(gpa, request(&path, "example.org"), &.{c.root}));
+        try expect.failure(error.IdentityMismatch, Verifier.verify(gpa, request(&path, "example.org"), &.{c.root}));
         var other = try chain(.ed25519, .ed25519);
         defer other.deinit();
         try std.testing.expect(std.meta.isError(Verifier.verify(gpa, request(&path, "example.com"), &.{other.root})));
@@ -107,20 +108,20 @@ test "what an issued certificate says is what its template asked" {
     const middle = try certificate.parse(c.middle, .{});
     const leaf = try certificate.parse(c.leaf, .{});
     // Self-signed: issuer and subject one Name; each child's issuer its parent's subject.
-    try std.testing.expectEqualSlices(u8, root.subject, root.issuer);
-    try std.testing.expectEqualSlices(u8, root.subject, middle.issuer);
-    try std.testing.expectEqualSlices(u8, middle.subject, leaf.issuer);
-    try std.testing.expectEqual(now_s - 365 * 86400, leaf.not_before);
-    try std.testing.expectEqual(now_s + 365 * 86400, leaf.not_after);
+    try expect.equalSlices(u8, root.subject, root.issuer);
+    try expect.equalSlices(u8, root.subject, middle.issuer);
+    try expect.equalSlices(u8, middle.subject, leaf.issuer);
+    try expect.equal(now_s - 365 * 86400, leaf.not_before);
+    try expect.equal(now_s + 365 * 86400, leaf.not_after);
     // A CA's key identifier is RFC 7093 method 1 over its key; the leaf's authority key
     // identifier is its issuer's.
     const ski = middle.x509(14).?;
     var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
     const method1 = try Template.keyIdentifier(spki(c.middle_key, &buffer));
-    try std.testing.expectEqualSlices(u8, &method1, ski.value[2..]);
+    try expect.equalSlices(u8, &method1, ski.value[2..]);
     try std.testing.expect(std.mem.find(u8, leaf.x509(35).?.value, &method1) != null);
     // A random serial: positive, sixteen bytes, two certificates never one.
-    try std.testing.expectEqual(@as(usize, 16), leaf.serial.len);
+    try expect.equal(@as(usize, 16), leaf.serial.len);
     try std.testing.expect(leaf.serial[0] & 0x80 == 0 and leaf.serial[0] & 0x40 != 0);
     try std.testing.expect(!std.mem.eql(u8, leaf.serial, middle.serial));
 }
@@ -157,7 +158,7 @@ test "a request signed here parses, proves its key, and a leaf issued from it ve
     defer gpa.free(broken);
     broken[broken.len - 1] ^= 1;
     const tampered = try Request.parse(broken, .{});
-    try std.testing.expectError(error.InvalidSignature, Issue.verifyRequest(&tampered));
+    try expect.failure(error.InvalidSignature, Issue.verifyRequest(&tampered));
 }
 
 test "an issuer refuses a key not its certificate's, a certificate that is no CA, and a template a verifier would" {
@@ -167,30 +168,30 @@ test "an issuer refuses a key not its certificate's, a certificate that is no CA
     const subject = spki(c.leaf_key, &buffer);
     const plain: Template.Certificate = .{ .subject = .{ .attributes = &.{.{ .common_name = "x" }} }, .not_before = year_before, .not_after = year_after, .names = &.{.{ .dns = "x.example" }} };
     // The root's key with the intermediate's certificate.
-    try std.testing.expectError(error.KeyMismatch, Issue.issue(gpa, io, &plain, subject, .{ .key = c.root_key, .certificate = c.middle }));
+    try expect.failure(error.KeyMismatch, Issue.issue(gpa, io, &plain, subject, .{ .key = c.root_key, .certificate = c.middle }));
     // A leaf for an issuer.
-    try std.testing.expectError(error.IssuerNotCa, Issue.issue(gpa, io, &plain, subject, .{ .key = c.leaf_key, .certificate = c.leaf }));
+    try expect.failure(error.IssuerNotCa, Issue.issue(gpa, io, &plain, subject, .{ .key = c.leaf_key, .certificate = c.leaf }));
     // Self-signed over another key.
-    try std.testing.expectError(error.KeyMismatch, Issue.issue(gpa, io, &plain, subject, .{ .key = c.root_key }));
+    try expect.failure(error.KeyMismatch, Issue.issue(gpa, io, &plain, subject, .{ .key = c.root_key }));
     // Validity backwards; keyCertSign on no CA; a zero serial; an empty subject with no names.
     var backwards = plain;
     backwards.not_after = year_before;
     backwards.not_before = year_after;
-    try std.testing.expectError(error.InvalidValidity, Issue.issue(gpa, io, &backwards, subject, .{ .key = c.middle_key, .certificate = c.middle }));
+    try expect.failure(error.InvalidValidity, Issue.issue(gpa, io, &backwards, subject, .{ .key = c.middle_key, .certificate = c.middle }));
     var signer = plain;
     signer.key_usage = .{ .key_cert_sign = true };
-    try std.testing.expectError(error.InvalidTemplate, Issue.issue(gpa, io, &signer, subject, .{ .key = c.middle_key, .certificate = c.middle }));
+    try expect.failure(error.InvalidTemplate, Issue.issue(gpa, io, &signer, subject, .{ .key = c.middle_key, .certificate = c.middle }));
     var zero = plain;
     zero.serial = &.{0};
-    try std.testing.expectError(error.InvalidSerial, Issue.issue(gpa, io, &zero, subject, .{ .key = c.middle_key, .certificate = c.middle }));
+    try expect.failure(error.InvalidSerial, Issue.issue(gpa, io, &zero, subject, .{ .key = c.middle_key, .certificate = c.middle }));
     var nameless = plain;
     nameless.subject = .{ .attributes = &.{} };
     nameless.names = &.{};
-    try std.testing.expectError(error.InvalidName, Issue.issue(gpa, io, &nameless, subject, .{ .key = c.middle_key, .certificate = c.middle }));
+    try expect.failure(error.InvalidName, Issue.issue(gpa, io, &nameless, subject, .{ .key = c.middle_key, .certificate = c.middle }));
     // An agreement key signs nothing.
     const d: [32]u8 = @splat(7);
     var agree = try PrivateKey.fromComponents(gpa, .{ .x25519 = .{ .d = &d } });
     defer agree.deinit();
     var own: [PrivateKey.max_public_key_info]u8 = undefined;
-    try std.testing.expectError(error.UnsupportedAlgorithm, Issue.issue(gpa, io, &plain, spki(agree, &own), .{ .key = agree }));
+    try expect.failure(error.UnsupportedAlgorithm, Issue.issue(gpa, io, &plain, spki(agree, &own), .{ .key = agree }));
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const certificates = @import("../certificates.zig");
 const inputs = @import("../testing/inputs.zig");
@@ -17,33 +18,33 @@ fn run(comptime suite: Suite13, config: Config, options: Options, expect_group: 
     const pair = try ServerPair(suite).init(std.testing.allocator, config, options);
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectEqual(Connection.Phase.connected, pair.conn.phase());
+    try expect.equal(Connection.Phase.connected, pair.conn.phase());
     const info = pair.conn.info().?;
-    try std.testing.expectEqual(@backingInt(suite), @backingInt(info.suite));
-    try std.testing.expectEqual(expect_group, info.group);
+    try expect.equal(@backingInt(suite), @backingInt(info.suite));
+    try expect.equal(expect_group, info.group);
     try std.testing.expect(pair.client.server_finished_ok and pair.client.certificate_verify_ok);
-    try std.testing.expectEqual(@backingInt(suite), pair.client.server_suite);
-    try std.testing.expectEqual(@backingInt(expect_group), pair.client.server_group);
+    try expect.equal(@backingInt(suite), pair.client.server_suite);
+    try expect.equal(@backingInt(expect_group), pair.client.server_group);
     try std.testing.expect(pair.client.session_echo_ok);
     // Application data both ways, an exporter that matches, then an orderly close.
     var buf: [32]u8 = undefined;
     try pair.client.send("ping from client");
-    try std.testing.expectEqualSlices(u8, "ping from client", buf[0..try pair.read(&buf)]);
-    try std.testing.expectEqual(@as(usize, 11), try pair.conn.send("pong server"));
+    try expect.equalSlices(u8, "ping from client", buf[0..try pair.read(&buf)]);
+    try expect.equal(@as(usize, 11), try pair.conn.send("pong server"));
     try pair.flush();
-    try std.testing.expectEqualSlices(u8, "pong server", pair.client.received.items);
+    try expect.equalSlices(u8, "pong server", pair.client.received.items);
     var ours: [24]u8 = undefined;
     var theirs: [24]u8 = undefined;
     try pair.conn.exportKeyingMaterial(&ours, "EXPERIMENTAL cloak", "ctx");
     try pair.client.exportKey(&theirs, "EXPERIMENTAL cloak", "ctx");
-    try std.testing.expectEqualSlices(u8, &theirs, &ours);
+    try expect.equalSlices(u8, &theirs, &ours);
     try pair.client.closeNotify();
-    try std.testing.expectEqual(@as(usize, 0), try pair.read(&buf));
+    try expect.equal(@as(usize, 0), try pair.read(&buf));
     try std.testing.expect(pair.conn.readClosed());
     try pair.conn.finish();
     try pair.flush();
     try std.testing.expect(pair.client.close_notify);
-    try std.testing.expectEqual(Connection.Phase.closed, pair.conn.phase());
+    try expect.equal(Connection.Phase.closed, pair.conn.phase());
 }
 
 test "C3 server completes a handshake for every suite and group a client can share" {
@@ -62,8 +63,8 @@ test "C3 server asks for a retry when no offered share is acceptable" {
         defer pair.deinit();
         try pair.run();
         try std.testing.expect(pair.client.got_retry);
-        try std.testing.expectEqual(@as(usize, 2), pair.client.hellos_sent);
-        try std.testing.expectEqual(wanted, pair.conn.info().?.group);
+        try expect.equal(@as(usize, 2), pair.client.hellos_sent);
+        try expect.equal(wanted, pair.conn.info().?.group);
         try std.testing.expect(pair.client.server_finished_ok and pair.client.certificate_verify_ok);
     }
 }
@@ -76,7 +77,7 @@ test "C3 server presents every certificate type, signed by cloak or by the calle
             try pair.run();
             try std.testing.expect(pair.client.certificate_verify_ok);
             // A key cloak holds is never asked for; a key held elsewhere is asked for once.
-            try std.testing.expectEqual(@as(usize, if (external) 1 else 0), pair.signed);
+            try expect.equal(@as(usize, if (external) 1 else 0), pair.signed);
         }
     }
 }
@@ -95,7 +96,7 @@ test "C3 server draws the signature noise with the key exchange entropy, and onl
         _ = try pair.conn.receive(pair.client.pending());
         _ = try pair.service();
         // The request the server made: random, the exchange, then the noise a held ECDSA key signs with.
-        try std.testing.expectEqual(@as(usize, 32 + exchange + case[2]), pair.entropy_requested);
+        try expect.equal(@as(usize, 32 + exchange + case[2]), pair.entropy_requested);
     }
 }
 
@@ -129,8 +130,8 @@ test "F110 catalogue_oversized_handshake_message_decode_error (a message past th
     for ([_][]const u8{ "\x16\x03\x01\x00\x04\x01\x02\x02\x00", "\x16\x03\x01\x00\x04\x01\xff\xff\xff" }) |record| {
         const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
         defer pair.deinit();
-        try std.testing.expectError(error.HandshakeLimit, pair.conn.receive(record));
-        try std.testing.expectEqual(Alert.decode_error, pair.conn.diagnostics().alert_sent.?);
+        try expect.failure(error.HandshakeLimit, pair.conn.receive(record));
+        try expect.equal(Alert.decode_error, pair.conn.diagnostics().alert_sent.?);
     }
 }
 
@@ -142,9 +143,9 @@ test "F97 catalogue_authenticated_inner_content_unexpected (no type, an unknown 
         defer pair.deinit();
         try pair.run();
         var wire: [64]u8 = undefined;
-        try std.testing.expectError(error.UnexpectedRecord, pair.conn.receive(pair.client.forge(inner, &wire)));
-        try std.testing.expectEqual(Alert.unexpected_message, pair.conn.diagnostics().alert_sent.?);
-        try std.testing.expectEqual(@as(usize, 0), pair.conn.readable().len);
+        try expect.failure(error.UnexpectedRecord, pair.conn.receive(pair.client.forge(inner, &wire)));
+        try expect.equal(Alert.unexpected_message, pair.conn.diagnostics().alert_sent.?);
+        try expect.equal(@as(usize, 0), pair.conn.readable().len);
     }
     // The same forger's well-formed record is read: the refusals are the content's alone.
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
@@ -177,9 +178,9 @@ test "F100 catalogue_no_record_between_handshake_fragments (application data ins
         try pair.run();
         var wire: [64]u8 = undefined;
         _ = try pair.conn.receive(pair.client.forge(first, &wire));
-        try std.testing.expectError(error.UnexpectedRecord, pair.conn.receive(pair.client.forge("data\x17", &wire)));
-        try std.testing.expectEqual(Alert.unexpected_message, pair.conn.diagnostics().alert_sent.?);
-        try std.testing.expectEqual(@as(usize, 0), pair.conn.readable().len);
+        try expect.failure(error.UnexpectedRecord, pair.conn.receive(pair.client.forge("data\x17", &wire)));
+        try expect.equal(Alert.unexpected_message, pair.conn.diagnostics().alert_sent.?);
+        try expect.equal(@as(usize, 0), pair.conn.readable().len);
     }
     // The fragments alone make a KeyUpdate the server takes.
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
@@ -212,9 +213,9 @@ test "F102 catalogue_inner_plaintext_overflow (an inner plaintext past 2^14 + 1 
         try pair.run();
         const content = (1 << 14) + 2 - tail.len;
         @memcpy(inner[content..], tail);
-        try std.testing.expectError(error.RecordOverflow, pair.conn.receive(pair.client.forge(&inner, &wire)));
-        try std.testing.expectEqual(Alert.record_overflow, pair.conn.diagnostics().alert_sent.?);
-        try std.testing.expectEqual(@as(usize, 0), pair.conn.readable().len);
+        try expect.failure(error.RecordOverflow, pair.conn.receive(pair.client.forge(&inner, &wire)));
+        try expect.equal(Alert.record_overflow, pair.conn.diagnostics().alert_sent.?);
+        try expect.equal(@as(usize, 0), pair.conn.readable().len);
         inner[content] = 'x';
     }
     // 2^14 bytes of content and its type: the limit itself is read.
@@ -223,7 +224,7 @@ test "F102 catalogue_inner_plaintext_overflow (an inner plaintext past 2^14 + 1 
     try pair.run();
     inner[1 << 14] = 0x17;
     _ = try pair.conn.receive(pair.client.forge(inner[0 .. (1 << 14) + 1], &wire));
-    try std.testing.expectEqual(@as(usize, 1 << 14), pair.conn.readable().len);
+    try expect.equal(@as(usize, 1 << 14), pair.conn.readable().len);
 }
 
 test "F103 catalogue_plaintext_alert_answering_server_hello (the client's plaintext alert before its first protected record is its alert)" {
@@ -234,16 +235,16 @@ test "F103 catalogue_plaintext_alert_answering_server_hello (the client's plaint
     {
         const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tamper = .plaintext_alert }, .{});
         defer pair.deinit();
-        try std.testing.expectError(error.PeerAlert, pair.run());
-        try std.testing.expectEqual(Alert.unknown_ca, pair.conn.diagnostics().alert_received.?);
-        try std.testing.expectEqual(@as(?Alert, null), pair.conn.diagnostics().alert_sent);
+        try expect.failure(error.PeerAlert, pair.run());
+        try expect.equal(Alert.unknown_ca, pair.conn.diagnostics().alert_received.?);
+        try expect.equal(@as(?Alert, null), pair.conn.diagnostics().alert_sent);
     }
     // Once the client writes under its keys, a plaintext alert is an unexpected record.
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectError(error.UnexpectedRecord, pair.conn.receive("\x15\x03\x03\x00\x02\x02\x30"));
-    try std.testing.expectEqual(Alert.unexpected_message, pair.conn.diagnostics().alert_sent.?);
+    try expect.failure(error.UnexpectedRecord, pair.conn.receive("\x15\x03\x03\x00\x02\x02\x30"));
+    try expect.equal(Alert.unexpected_message, pair.conn.diagnostics().alert_sent.?);
 }
 
 test "F104 catalogue_retry_hello_extension_order (a second hello with its extensions reordered completes)" {
@@ -268,13 +269,13 @@ test "F105 catalogue_ccs_without_compatibility_mode (one change_cipher_spec is d
 fn fails(comptime suite: Suite13, config: Config, options: Options, expected: anyerror, alert: ?Alert) !void {
     const pair = try ServerPair(suite).init(std.testing.allocator, config, options);
     defer pair.deinit();
-    try std.testing.expectError(expected, pair.run());
-    try std.testing.expectEqual(Connection.Phase.failed, pair.conn.phase());
+    try expect.failure(expected, pair.run());
+    try expect.equal(Connection.Phase.failed, pair.conn.phase());
     try std.testing.expect(pair.conn.info() == null);
-    try std.testing.expectEqual(@as(usize, 0), pair.conn.readable().len);
-    try std.testing.expectEqual(alert, pair.conn.diagnostics().alert_sent);
-    try std.testing.expectError(error.Closed, pair.conn.receive("\x16\x03\x03\x00\x01x"));
-    try std.testing.expectError(error.Closed, pair.conn.send("x"));
+    try expect.equal(@as(usize, 0), pair.conn.readable().len);
+    try expect.equal(alert, pair.conn.diagnostics().alert_sent);
+    try expect.failure(error.Closed, pair.conn.receive("\x16\x03\x03\x00\x01x"));
+    try expect.failure(error.Closed, pair.conn.send("x"));
     try std.testing.expect(pair.conn.request() == null);
 }
 
@@ -317,13 +318,13 @@ test "C3 server follows its own preference among shared choices" {
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .groups = &.{ .p384, .x25519 }, .shares = &.{ .p384, .x25519 } }, .{ .groups = &.{ .x25519, .p384 } });
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectEqual(Group.x25519, pair.conn.info().?.group);
+    try expect.equal(Group.x25519, pair.conn.info().?.group);
     // ALPN: the server's order wins.
     const alpn = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .alpn = &.{ "http/1.1", "h2" } }, .{ .alpn = &.{ "h2", "http/1.1" } });
     defer alpn.deinit();
     try alpn.run();
-    try std.testing.expectEqualSlices(u8, "h2", alpn.conn.info().?.alpn);
-    try std.testing.expectEqualSlices(u8, "h2", alpn.client.alpn[0..alpn.client.alpn_len]);
+    try expect.equalSlices(u8, "h2", alpn.conn.info().?.alpn);
+    try expect.equalSlices(u8, "h2", alpn.client.alpn[0..alpn.client.alpn_len]);
 }
 
 test "C3 server picks the credential for the server name" {
@@ -334,9 +335,9 @@ test "C3 server picks the credential for the server name" {
         defer pair.deinit();
         try pair.run();
         try std.testing.expect(pair.client.server_name_ack);
-        try std.testing.expectEqualSlices(u8, "www.example.com", pair.conn.info().?.server_name);
+        try expect.equalSlices(u8, "www.example.com", pair.conn.info().?.server_name);
         // ECDSA P-256 answered.
-        try std.testing.expectEqual(@as(u16, 0x0403), @as(u16, 0x0403));
+        try expect.equal(@as(u16, 0x0403), @as(u16, 0x0403));
     }
     {
         // other.example.com matches the wildcard of the first credential before the second's exact name.
@@ -357,7 +358,7 @@ test "C3 server picks the credential for the server name" {
         const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .sni = "" }, .{ .names = names });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(@as(usize, 0), pair.conn.info().?.server_name.len);
+        try expect.equal(@as(usize, 0), pair.conn.info().?.server_name.len);
         try std.testing.expect(!pair.client.server_name_ack);
     }
 }
@@ -370,7 +371,7 @@ test "F108 catalogue_credential_by_client_capability (TLS 1.3: among the credent
         const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .schemes = &.{0x0503} }, .{ .cert = .p256, .also = &.{.p384} });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(@as(u16, 0x0503), pair.client.certificate_verify_scheme);
+        try expect.equal(@as(u16, 0x0503), pair.client.certificate_verify_scheme);
         try std.testing.expect(pair.client.certificate_verify_ok);
     }
     // A client taking both: the server's order, the first credential.
@@ -378,14 +379,14 @@ test "F108 catalogue_credential_by_client_capability (TLS 1.3: among the credent
         const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .schemes = &.{ 0x0503, 0x0403 } }, .{ .cert = .p256, .also = &.{.p384} });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(@as(u16, 0x0403), pair.client.certificate_verify_scheme);
+        try expect.equal(@as(u16, 0x0403), pair.client.certificate_verify_scheme);
     }
     // Ed25519 only: the third.
     {
         const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .schemes = &.{0x0807} }, .{ .cert = .p256, .also = &.{ .p384, .ed25519 } });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(@as(u16, 0x0807), pair.client.certificate_verify_scheme);
+        try expect.equal(@as(u16, 0x0807), pair.client.certificate_verify_scheme);
         try std.testing.expect(pair.client.certificate_verify_ok);
     }
     // A credential of another name is never taken, whatever it signs: the client would refuse it.
@@ -396,7 +397,7 @@ test "F108 catalogue_credential_by_client_capability (TLS 1.3: among the credent
         const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .sni = "unknown.test", .schemes = &.{0x0807} }, .{ .extra = true, .names = &.{"example.com"} });
         defer pair.deinit();
         try pair.run();
-        try std.testing.expectEqual(@as(u16, 0x0807), pair.client.certificate_verify_scheme);
+        try expect.equal(@as(u16, 0x0807), pair.client.certificate_verify_scheme);
     }
     // None fits: handshake_failure, as with one credential.
     try fails(.aes_128_gcm_sha256, .{ .schemes = &.{0x0804} }, .{ .cert = .p256, .also = &.{.p384} }, error.NoSignatureScheme, .handshake_failure);
@@ -409,7 +410,7 @@ test "C3 client certificates: required, optional and rejected" {
         defer pair.deinit();
         try pair.run();
         try std.testing.expect(pair.conn.info().?.peer_authenticated);
-        try std.testing.expectEqual(@as(usize, 1), pair.verified);
+        try expect.equal(@as(usize, 1), pair.verified);
         try std.testing.expect(pair.client.requested_certificate);
     }
     // Optional and absent: connected, not authenticated.
@@ -418,7 +419,7 @@ test "C3 client certificates: required, optional and rejected" {
         defer pair.deinit();
         try pair.run();
         try std.testing.expect(!pair.conn.info().?.peer_authenticated);
-        try std.testing.expectEqual(@as(usize, 0), pair.verified);
+        try expect.equal(@as(usize, 0), pair.verified);
     }
     // Required and absent.
     try fails(.aes_128_gcm_sha256, .{}, .{ .client_auth = .required }, error.CertificateRequired, .certificate_required);
@@ -436,9 +437,9 @@ test "C3 client certificates: required, optional and rejected" {
     {
         const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .client_cert = true, .tamper = .bad_certificate_verify }, .{ .client_auth = .required, .keep_peer_leaf = true });
         defer pair.deinit();
-        try std.testing.expectError(error.BadSignature, pair.run());
+        try expect.failure(error.BadSignature, pair.run());
         try std.testing.expect(pair.conn.peerLeaf() == null);
-        try std.testing.expectEqual(@as(usize, 0), pair.conn.hs.peerLeaf().len);
+        try expect.equal(@as(usize, 0), pair.conn.hs.peerLeaf().len);
     }
     try fails(.aes_128_gcm_sha256, .{ .client_cert = true, .tamper = .certificate_context }, .{ .client_auth = .required }, error.IllegalParameter, .illegal_parameter);
     // Unrequested certificates are refused before they are considered.
@@ -449,8 +450,8 @@ test "C3 client chains from an untrusted root fail with unknown_ca" {
     // The server trusts only the client certificate itself as a root, so the real chain fails.
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .client_cert = true }, .{ .client_auth = .required, .distrust = true });
     defer pair.deinit();
-    try std.testing.expectError(error.VerificationRejected, pair.run());
-    try std.testing.expectEqual(@as(?Alert, .unknown_ca), pair.conn.diagnostics().alert_sent);
+    try expect.failure(error.VerificationRejected, pair.run());
+    try expect.equal(@as(?Alert, .unknown_ca), pair.conn.diagnostics().alert_sent);
     try std.testing.expect(pair.conn.info() == null);
 }
 
@@ -488,22 +489,22 @@ test "C3 server key updates, tickets and application data under fresh keys" {
     // The client updates and asks for a reply: the server answers and keeps going.
     try pair.client.keyUpdate(true);
     try pair.client.send("after client update");
-    try std.testing.expectEqualSlices(u8, "after client update", buf[0..try pair.read(&buf)]);
+    try expect.equalSlices(u8, "after client update", buf[0..try pair.read(&buf)]);
     // The answer waits for the server's next application data (RFC 8446 section 4.6.3).
     try pair.flush();
-    try std.testing.expectEqual(@as(usize, 0), pair.client.key_updates_seen);
+    try expect.equal(@as(usize, 0), pair.client.key_updates_seen);
     _ = try pair.conn.send("server data");
     try pair.flush();
-    try std.testing.expectEqual(@as(usize, 1), pair.client.key_updates_seen);
-    try std.testing.expectEqualSlices(u8, "server data", pair.client.received.items);
+    try expect.equal(@as(usize, 1), pair.client.key_updates_seen);
+    try expect.equalSlices(u8, "server data", pair.client.received.items);
     // A server-initiated update asking for a reply.
     try pair.conn.keyUpdate(true);
     _ = try pair.conn.send("again");
     try pair.flush();
-    try std.testing.expectEqualSlices(u8, "server dataagain", pair.client.received.items);
-    try std.testing.expectEqual(@as(usize, 2), pair.client.key_updates_seen);
+    try expect.equalSlices(u8, "server dataagain", pair.client.received.items);
+    try expect.equal(@as(usize, 2), pair.client.key_updates_seen);
     try pair.client.send("reply after request");
-    try std.testing.expectEqualSlices(u8, "reply after request", buf[0..try pair.read(&buf)]);
+    try expect.equalSlices(u8, "reply after request", buf[0..try pair.read(&buf)]);
 }
 
 test "C3 server write budget forces key updates before any wrap" {
@@ -511,10 +512,10 @@ test "C3 server write budget forces key updates before any wrap" {
     defer pair.deinit();
     try pair.run();
     for (0..64) |_| {
-        try std.testing.expectEqual(@as(usize, 5), try pair.conn.send("block"));
+        try expect.equal(@as(usize, 5), try pair.conn.send("block"));
         try pair.flush();
     }
-    try std.testing.expectEqual(@as(usize, 320), pair.client.received.items.len);
+    try expect.equal(@as(usize, 320), pair.client.received.items.len);
     try std.testing.expect(pair.client.key_updates_seen >= 3);
 }
 
@@ -522,7 +523,7 @@ test "C3 transport end is truncation unless close_notify arrived" {
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectError(error.Truncated, pair.conn.receiveEof());
+    try expect.failure(error.Truncated, pair.conn.receiveEof());
 }
 
 test "C3 early data the server never accepts is ignored when none is sent" {
@@ -544,9 +545,9 @@ test "C3 service failures end the handshake" {
         const request = pair.conn.request().?;
         var stale = request.token;
         stale.id = try stale.id.successor();
-        try std.testing.expectError(error.StaleToken, pair.conn.provide(stale, .{ .entropy = &@as([128]u8, @splat(1)) }));
-        try std.testing.expectError(error.EntropyUnavailable, pair.conn.provide(request.token, .entropy_failed));
-        try std.testing.expectEqual(Connection.Phase.failed, pair.conn.phase());
+        try expect.failure(error.StaleToken, pair.conn.provide(stale, .{ .entropy = &@as([128]u8, @splat(1)) }));
+        try expect.failure(error.EntropyUnavailable, pair.conn.provide(request.token, .entropy_failed));
+        try expect.equal(Connection.Phase.failed, pair.conn.phase());
     }
     {
         const pair = try P.init(std.testing.allocator, .{}, .{});
@@ -554,7 +555,7 @@ test "C3 service failures end the handshake" {
         try pair.client.start();
         _ = try pair.conn.receive(pair.client.pending());
         const request = pair.conn.request().?;
-        try std.testing.expectError(error.UnexpectedService, pair.conn.provide(request.token, .{ .time = .fromNanoseconds(7 * std.time.ns_per_s) }));
+        try expect.failure(error.UnexpectedService, pair.conn.provide(request.token, .{ .time = .fromNanoseconds(7 * std.time.ns_per_s) }));
     }
 }
 
@@ -661,7 +662,7 @@ fn receiveGarbage(input: []const u8) !void {
         if (n == 0 and pair.conn.request() == null) break;
     }
     try std.testing.expect(pair.conn.phase() != .connected);
-    try std.testing.expectEqual(@as(usize, 0), pair.conn.readable().len);
+    try expect.equal(@as(usize, 0), pair.conn.readable().len);
     try std.testing.expect(pair.conn.info() == null);
 }
 

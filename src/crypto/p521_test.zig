@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const p521 = @import("p521.zig");
 const testdata = @import("testdata");
 
@@ -91,17 +92,17 @@ const Reference = struct {
 fn expectPoint(want: Reference.Point, got: p521.Jacobian) !void {
     const w = want orelse return std.testing.expect(got.z.isZero());
     const a = got.affine();
-    try std.testing.expectEqual(w.x, int(a.x));
-    try std.testing.expectEqual(w.y, int(a.y));
+    try expect.equal(w.x, int(a.x));
+    try expect.equal(w.y, int(a.y));
 }
 
 test "P-521 generator is on the curve and has order n" {
     try std.testing.expect(p521.generator.onCurve());
-    try std.testing.expectEqual(gx, int(p521.generator.x));
+    try expect.equal(gx, int(p521.generator.x));
     // (n - 1) G = -G.
     const minus = p521.baseMul(&bytes66(n - 1)).affine();
-    try std.testing.expectEqual(gx, int(minus.x));
-    try std.testing.expectEqual(prime - gy, int(minus.y));
+    try expect.equal(gx, int(minus.x));
+    try expect.equal(prime - gy, int(minus.y));
 }
 
 test "P-521 signed recoding reconstructs the scalar" {
@@ -120,7 +121,7 @@ test "P-521 signed recoding reconstructs the scalar" {
             const term = @as(i600, d.magnitude) << @intCast(5 * k);
             sum += if (d.negative == 1) -term else term;
         }
-        try std.testing.expectEqual(@as(i600, value), sum);
+        try expect.equal(@as(i600, value), sum);
     }
 }
 
@@ -161,12 +162,12 @@ test "P-521 SEC1 encodings: uncompressed and compressed round-trip, off-curve an
         try std.testing.expect(decompressed.y.eql(&point.y));
         var off: [p521.public_length]u8 = encoded;
         off[132] ^= 1;
-        try std.testing.expectError(error.InvalidEncoding, p521.Affine.fromSec1(&off));
+        try expect.failure(error.InvalidEncoding, p521.Affine.fromSec1(&off));
     }
     var big = p521.generator.toSec1();
     big[1] = 2; // x >= 2^521
-    try std.testing.expectError(error.InvalidEncoding, p521.Affine.fromSec1(&big));
-    try std.testing.expectError(error.InvalidEncoding, p521.Affine.fromSec1(&.{0}));
+    try expect.failure(error.InvalidEncoding, p521.Affine.fromSec1(&big));
+    try expect.failure(error.InvalidEncoding, p521.Affine.fromSec1(&.{0}));
 }
 
 test "P-521 scalar range" {
@@ -203,10 +204,10 @@ test "P-521 digest scalar: SHA-512's bits whole, longer digests their leftmost 5
     var digest: [66]u8 = @splat(0xff);
     // 528 ones shifted right by seven: 521 ones, which is p, reduced mod n.
     const want: u521 = @intCast(@as(u522, prime) % n);
-    try std.testing.expectEqual(want, std.mem.readInt(u528, &p521.digestScalar(&(digest ++ [_]u8{0})).toBytes(), .big));
+    try expect.equal(want, std.mem.readInt(u528, &p521.digestScalar(&(digest ++ [_]u8{0})).toBytes(), .big));
     digest = @splat(0);
     digest[63] = 5;
-    try std.testing.expectEqual(@as(u528, 5), std.mem.readInt(u528, &p521.digestScalar(digest[0..64]).toBytes(), .big));
+    try expect.equal(@as(u528, 5), std.mem.readInt(u528, &p521.digestScalar(digest[0..64]).toBytes(), .big));
 }
 
 test "Wycheproof P-521 ECDH at the curve: every valid uncompressed vector's shared x" {
@@ -233,7 +234,7 @@ test "Wycheproof P-521 ECDH at the curve: every valid uncompressed vector's shar
             _ = try std.fmt.hexToBytes(&shared, case.object.get("shared").?.string);
             const peer = try p521.Affine.fromSec1(&public);
             const product = p521.mul(&peer, &private).affine();
-            try std.testing.expectEqualSlices(u8, &shared, &product.x.toBytes());
+            try expect.equalSlices(u8, &shared, &product.x.toBytes());
             checked += 1;
         }
     }

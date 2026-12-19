@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const suites = @import("../crypto/Suite.zig");
 const Epoch12 = @import("Epoch12.zig").Epoch12;
 
@@ -18,10 +19,10 @@ test "C4 TLS 1.2 records round-trip under every cipher and fail closed on damage
         for (0..3) |round| {
             const message = "a TLS 1.2 record";
             const sealed = try tx.seal(.application, message[0 .. round * 5], &wire);
-            try std.testing.expectEqual(E.overhead + round * 5, sealed.len);
-            try std.testing.expectEqual(@as(u8, 23), sealed[0]);
+            try expect.equal(E.overhead + round * 5, sealed.len);
+            try expect.equal(@as(u8, 23), sealed[0]);
             const opened = try rx.open(sealed, &plain);
-            try std.testing.expectEqualSlices(u8, message[0 .. round * 5], opened.bytes);
+            try expect.equalSlices(u8, message[0 .. round * 5], opened.bytes);
         }
         // Handshake records carry their type in the header and the additional data.
         const sealed = try tx.seal(.handshake, "\x14\x00\x00\x0cverify_data!", &wire);
@@ -38,19 +39,19 @@ test "C4 TLS 1.2 records round-trip under every cipher and fail closed on damage
         try other.init(&key, &iv, .{});
         defer other.deinit();
         for (0..3) |_| _ = try victim.open(try other.seal(.application, "", &scratch), &plain);
-        try std.testing.expectError(error.BadRecord, victim.open(damaged, &plain));
+        try expect.failure(error.BadRecord, victim.open(damaged, &plain));
         // A failed open closes the epoch.
-        try std.testing.expectError(error.Closed, victim.open(sealed, &plain));
+        try expect.failure(error.Closed, victim.open(sealed, &plain));
         const opened = try rx.open(sealed, &plain);
-        try std.testing.expectEqual(.handshake, opened.content);
+        try expect.equal(.handshake, opened.content);
         // Out of order: the next record under sequence 5 does not open as sequence 4.
         const later = try tx.seal(.application, "x", &wire);
         var reordered: E = undefined;
         try reordered.init(&key, &iv, .{});
         defer reordered.deinit();
-        try std.testing.expectError(error.BadRecord, reordered.open(later, &plain));
+        try expect.failure(error.BadRecord, reordered.open(later, &plain));
         // Empty handshake records are refused on both sides.
-        try std.testing.expectError(error.InvalidLength, tx.seal(.handshake, "", &wire));
+        try expect.failure(error.InvalidLength, tx.seal(.handshake, "", &wire));
     }
 }
 
@@ -66,14 +67,14 @@ test "C4 TLS 1.2 GCM nonce is the salt and the explicit sequence; ChaCha XORs th
     _ = try tx.seal(.application, "a", &wire);
     const sealed = try tx.seal(.application, "hi", &wire);
     // Explicit nonce: sequence 1.
-    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0, 0, 0, 0, 1 }, sealed[5..13]);
+    try expect.equalSlices(u8, &.{ 0, 0, 0, 0, 0, 0, 0, 1 }, sealed[5..13]);
     var expected: [2]u8 = undefined;
     var tag: [16]u8 = undefined;
     const nonce = salt ++ [8]u8{ 0, 0, 0, 0, 0, 0, 0, 1 };
     const ad = [8]u8{ 0, 0, 0, 0, 0, 0, 0, 1 } ++ [5]u8{ 23, 3, 3, 0, 2 };
     Gcm.encrypt(&expected, &tag, "hi", &ad, nonce, key);
-    try std.testing.expectEqualSlices(u8, &expected, sealed[13..15]);
-    try std.testing.expectEqualSlices(u8, &tag, sealed[15..31]);
+    try expect.equalSlices(u8, &expected, sealed[13..15]);
+    try expect.equalSlices(u8, &tag, sealed[15..31]);
 
     const Chacha = std.crypto.aead.chacha_poly.ChaCha20Poly1305;
     const C = Epoch12(.chacha20_poly1305);
@@ -87,6 +88,6 @@ test "C4 TLS 1.2 GCM nonce is the salt and the explicit sequence; ChaCha XORs th
     var cnonce = civ;
     cnonce[11] ^= 1;
     Chacha.encrypt(&expected, &tag, "hi", &ad, cnonce, ckey);
-    try std.testing.expectEqualSlices(u8, &expected, csealed[5..7]);
-    try std.testing.expectEqualSlices(u8, &tag, csealed[7..23]);
+    try expect.equalSlices(u8, &expected, csealed[5..7]);
+    try expect.equalSlices(u8, &tag, csealed[7..23]);
 }

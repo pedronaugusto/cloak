@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const U = @import("Uint.zig");
 test "credential fixed integer arithmetic agrees with independent u128 subtraction and addition" {
@@ -15,13 +16,13 @@ fn property(_: void, case: *shakedown.Case) !void {
     std.mem.writeInt(u128, &encoded, pair[1], .big);
     var b = U.zero;
     try U.decode(&b, &encoded);
-    try std.testing.expectEqual(pair[0] < pair[1], a.less(&b));
+    try expect.equal(pair[0] < pair[1], a.less(&b));
     a.addSmall(pair[1]);
     U.encode(&a, &encoded);
-    try std.testing.expectEqual(@as(u128, pair[0]) + pair[1], std.mem.readInt(u128, &encoded, .big));
-    try std.testing.expectEqual(@as(u1, 0), a.subWithOverflow(&b));
+    try expect.equal(@as(u128, pair[0]) + pair[1], std.mem.readInt(u128, &encoded, .big));
+    try expect.equal(@as(u1, 0), a.subWithOverflow(&b));
     U.encode(&a, &encoded);
-    try std.testing.expectEqual(@as(u128, pair[0]), std.mem.readInt(u128, &encoded, .big));
+    try expect.equal(@as(u128, pair[0]), std.mem.readInt(u128, &encoded, .big));
 }
 
 test "F05 catalogue_kernel_carries_lengths_and_dispatch (fixed integer full-width decoding and borrows agree with the public arithmetic oracle)" {
@@ -44,17 +45,17 @@ fn wide(_: void, case: *shakedown.Case) !void {
     try U.decode(&b, bx[0..length]);
     var got: [1024]u8 = undefined;
     U.encode(&a, got[0..length]);
-    try std.testing.expectEqualSlices(u8, ax[0..length], got[0..length]);
+    try expect.equalSlices(u8, ax[0..length], got[0..length]);
     const Oracle = std.crypto.ff.Uint(8192);
     var oa = try Oracle.fromBytes(ax[0..length], .big);
     const ob = try Oracle.fromBytes(bx[0..length], .big);
-    try std.testing.expectEqual(oa.compare(ob) == .lt, a.less(&b));
+    try expect.equal(oa.compare(ob) == .lt, a.less(&b));
     const borrow = a.subWithOverflow(&b);
-    try std.testing.expectEqual(oa.subWithOverflow(ob), borrow);
+    try expect.equal(oa.subWithOverflow(ob), borrow);
     if (borrow == 0) {
         var expected: [1024]u8 = undefined;
         try oa.toBytes(&expected, .big);
         U.encode(&a, &got);
-        try std.testing.expectEqualSlices(u8, &expected, &got);
+        try expect.equalSlices(u8, &expected, &got);
     }
 }

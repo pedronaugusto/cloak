@@ -1,6 +1,7 @@
 //! TLS 1.2 plain PSK (RFC 4279 with RFC 6655's CCM suites), CoAP's and LwM2M's PSK mode: cloak
 //! against cloak over a stream and over datagrams, and the guards around it.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../testing/Duo.zig");
 const Pair = @import("../testing/DatagramPair.zig");
 const Psk = @import("handshake/Psk.zig");
@@ -44,7 +45,7 @@ fn exportsMatch(duo: *Duo) !void {
     var b: [32]u8 = undefined;
     try duo.client.exportKeyingMaterial(&a, "cloak psk12", null);
     try duo.server.exportKeyingMaterial(&b, "cloak psk12", null);
-    try std.testing.expectEqualSlices(u8, &a, &b);
+    try expect.equalSlices(u8, &a, &b);
 }
 
 test "C10 TLS 1.2 PSK: CCM_8 and CCM authenticate both ends by the key alone, with no group" {
@@ -55,20 +56,20 @@ test "C10 TLS 1.2 PSK: CCM_8 and CCM authenticate both ends by the key alone, wi
         defer duo.deinit();
         try duo.handshake();
         for ([_]@TypeOf(duo.client.info().?){ duo.client.info().?, duo.server.info().? }) |info| {
-            try std.testing.expectEqual(.tls12, info.version);
-            try std.testing.expectEqual(suite, info.suite);
+            try expect.equal(.tls12, info.version);
+            try expect.equal(suite, info.suite);
             try std.testing.expect((info.external_psk != null) and info.peer_authenticated and !info.resumed);
             // Plain PSK has no key exchange.
-            try std.testing.expectEqual(null, info.group);
+            try expect.equal(null, info.group);
         }
         // The server looked the identity up once, for TLS 1.2.
-        try std.testing.expectEqual(1, table.queries);
-        try std.testing.expectEqual(.tls12, table.last.?.version);
+        try expect.equal(1, table.queries);
+        try expect.equal(.tls12, table.last.?.version);
         try std.testing.expect(!duo.client.certificateRequested());
         try exportsMatch(duo);
         var out: [8]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, "coap", try duo.echo(&duo.client, &duo.server, "coap", &out));
-        try std.testing.expectEqualSlices(u8, "ack", try duo.echo(&duo.server, &duo.client, "ack", &out));
+        try expect.equalSlices(u8, "coap", try duo.echo(&duo.client, &duo.server, "coap", &out));
+        try expect.equalSlices(u8, "ack", try duo.echo(&duo.server, &duo.client, "ack", &out));
     };
 }
 
@@ -83,7 +84,7 @@ test "C10 TLS 1.2 PSK: the server's order decides between a key and a certificat
         try duo.handshake();
         try std.testing.expect(duo.client.info().?.external_psk != null);
         // The key authenticated the server: its credential, weighed for the suite, went nowhere.
-        try std.testing.expectEqual(@as(?u8, null), duo.server.info().?.credential);
+        try expect.equal(@as(?u8, null), duo.server.info().?.credential);
     }
     {
         const duo = try Duo.init(gpa, .{ .client_suites = both, .client_max = .tls12, .client_psks = &.{psk}, .server_suites = &.{ .ecdhe_ecdsa_aes_128_ccm_8, .psk_aes_128_ccm_8 }, .server_psk = &table.lookup });
@@ -91,13 +92,13 @@ test "C10 TLS 1.2 PSK: the server's order decides between a key and a certificat
         try duo.handshake();
         const info = duo.client.info().?;
         try std.testing.expect((info.external_psk == null) and info.peer_authenticated and info.group != null);
-        try std.testing.expectEqual(@as(?u8, 0), duo.server.info().?.credential);
+        try expect.equal(@as(?u8, 0), duo.server.info().?.credential);
     }
     // A client of PSK suites alone meets a server with certificates alone: nothing shared.
     {
         const duo = try Duo.init(gpa, .{ .client_suites = psk_suites, .client_max = .tls12, .client_verify_none = true, .client_psks = &.{psk} });
         defer duo.deinit();
-        try std.testing.expectError(error.NoSharedSuite, duo.handshake());
+        try expect.failure(error.NoSharedSuite, duo.handshake());
     }
     // A client allowing TLS 1.3 too negotiates it with a server that has it: the TLS 1.2 key is
     // never offered there (RFC 8446 appendix E.7).
@@ -133,8 +134,8 @@ test "F95 catalogue_psk12_identity_probe_and_offline_guess: a wrong key and an u
         if (case.lying) opts.server_psk = &Lying.lookup;
         const duo = try Duo.init(gpa, opts);
         defer duo.deinit();
-        try std.testing.expectError(error.BadRecord, duo.handshake());
-        try std.testing.expectEqual(.bad_record_mac, duo.server.diagnostics().alert_sent.?);
+        try expect.failure(error.BadRecord, duo.handshake());
+        try expect.equal(.bad_record_mac, duo.server.diagnostics().alert_sent.?);
     }
 }
 
@@ -146,15 +147,15 @@ test "F95 catalogue_psk12_identity_probe_and_offline_guess: a key's version, len
         key12("x", &(key64 ++ [1]u8{1})),
         .{ .identity = "x", .secret = &key16, .version = .tls12, .hash = .sha384 },
         key12("x", &@as([16]u8, @splat(0))),
-    }) |bad| try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, options(psk_suites, &bad, &table)));
+    }) |bad| try expect.failure(error.InvalidOptions, Duo.init(gpa, options(psk_suites, &bad, &table)));
     const psk = key12("x", &key16);
     // A TLS 1.2 key needs its suites listed and TLS 1.2 allowed; PSK suites need a TLS 1.2 key.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = Suite.default, .client_psks = &.{psk} }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = Suite.default ++ psk_suites, .client_min = .tls13, .client_psks = &.{psk} }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = Suite.default ++ psk_suites }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = Suite.default ++ psk_suites, .client_psks = &.{.{ .identity = "x", .secret = &(key16 ++ key16) }} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = Suite.default, .client_psks = &.{psk} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = Suite.default ++ psk_suites, .client_min = .tls13, .client_psks = &.{psk} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = Suite.default ++ psk_suites }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = Suite.default ++ psk_suites, .client_psks = &.{.{ .identity = "x", .secret = &(key16 ++ key16) }} }));
     // A server listing them needs keys to look up.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_suites = Suite.default ++ psk_suites }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_suites = Suite.default ++ psk_suites }));
     // A TLS 1.3 lookup answered with a TLS 1.2 key passes it over: a full handshake.
     var held: Table = .{ .entries = &.{.{ .identity = "dev", .secret = &(key16 ++ key16), .version = .tls12 }} };
     const duo = try Duo.init(gpa, .{ .client_psks = &.{.{ .identity = "dev", .secret = &(key16 ++ key16) }}, .server_psk = &held.lookup });
@@ -180,7 +181,7 @@ test "C10 TLS 1.2 PSK: a session on a key keeps no ticket at either end" {
     defer duo.deinit();
     try duo.handshake();
     try std.testing.expect(duo.client.info().?.external_psk != null);
-    try std.testing.expectEqual(0, cache.count());
+    try expect.equal(0, cache.count());
 }
 
 test "C10 DTLS 1.2 PSK: CoAP's PSK profile, over a cookie exchange, with loss" {
@@ -191,13 +192,13 @@ test "C10 DTLS 1.2 PSK: CoAP's PSK profile, over a cookie exchange, with loss" {
         defer pair.deinit();
         try pair.run();
         for ([_]@TypeOf(pair.client.dtls.info().?){ pair.client.dtls.info().?, pair.server.dtls.info().? }) |info| {
-            try std.testing.expectEqual(.tls12, info.version);
-            try std.testing.expectEqual(suite, info.suite);
+            try expect.equal(.tls12, info.version);
+            try expect.equal(suite, info.suite);
             try std.testing.expect((info.external_psk != null) and info.peer_authenticated);
         }
-        try std.testing.expectEqual(.datagram, table.last.?.transport);
+        try expect.equal(.datagram, table.last.?.transport);
         try pair.exchange(&pair.client, "GET /temp");
-        try std.testing.expectEqualSlices(u8, "GET /temp", pair.server.received.items[pair.server.received.items.len - 1]);
+        try expect.equalSlices(u8, "GET /temp", pair.server.received.items[pair.server.received.items.len - 1]);
     };
 }
 

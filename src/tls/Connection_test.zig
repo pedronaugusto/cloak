@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const inputs = @import("../testing/inputs.zig");
 const certificates = @import("../certificates.zig");
@@ -17,32 +18,32 @@ fn run(comptime suite: Suite13, config: peer_module.Config, options: Options) !v
     const pair = try P.init(std.testing.allocator, config, options);
     defer pair.deinit();
     try pair.handshake();
-    try std.testing.expectEqual(Connection.Phase.connected, pair.conn.phase());
+    try expect.equal(Connection.Phase.connected, pair.conn.phase());
     const info = pair.conn.info().?;
-    try std.testing.expectEqual(@backingInt(suite), @backingInt(info.suite));
-    try std.testing.expectEqual(config.group, info.group);
+    try expect.equal(@backingInt(suite), @backingInt(info.suite));
+    try expect.equal(config.group, info.group);
     try std.testing.expect(info.peer_authenticated);
     try std.testing.expect(pair.peer.client_finished_ok);
     // Application data both ways, then an orderly close.
-    try std.testing.expectEqual(@as(usize, 5), try pair.conn.send("hello"));
+    try expect.equal(@as(usize, 5), try pair.conn.send("hello"));
     try pair.flush();
-    try std.testing.expectEqualSlices(u8, "hello", pair.peer.received.items);
+    try expect.equalSlices(u8, "hello", pair.peer.received.items);
     try pair.peer.send("world!");
     var buf: [16]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, "world!", buf[0..try pair.read(&buf)]);
+    try expect.equalSlices(u8, "world!", buf[0..try pair.read(&buf)]);
     // Exporters agree with the peer's independent derivation.
     var ours: [24]u8 = undefined;
     var theirs: [24]u8 = undefined;
     try pair.conn.exportKeyingMaterial(&ours, "EXPERIMENTAL cloak", "ctx");
     try pair.peer.exportKey(&theirs, "EXPERIMENTAL cloak", "ctx");
-    try std.testing.expectEqualSlices(u8, &theirs, &ours);
+    try expect.equalSlices(u8, &theirs, &ours);
     try pair.peer.closeNotify();
-    try std.testing.expectEqual(@as(usize, 0), try pair.read(&buf));
+    try expect.equal(@as(usize, 0), try pair.read(&buf));
     try std.testing.expect(pair.conn.readClosed());
     try pair.conn.finish();
     try pair.flush();
     try std.testing.expect(pair.peer.close_notify);
-    try std.testing.expectEqual(Connection.Phase.closed, pair.conn.phase());
+    try expect.equal(Connection.Phase.closed, pair.conn.phase());
 }
 
 fn retrying(group: Group) ?Group {
@@ -77,11 +78,11 @@ test "C2 connection survives every record layout and one-byte delivery" {
 fn fails(comptime suite: Suite13, config: peer_module.Config, options: Options, expected: anyerror, alert: ?Alert) !void {
     const pair = try Pair(suite).init(std.testing.allocator, config, options);
     defer pair.deinit();
-    try std.testing.expectError(expected, pair.handshake());
-    try std.testing.expectEqual(Connection.Phase.failed, pair.conn.phase());
+    try expect.failure(expected, pair.handshake());
+    try expect.equal(Connection.Phase.failed, pair.conn.phase());
     try std.testing.expect(pair.conn.info() == null);
-    try std.testing.expectEqual(@as(usize, 0), pair.conn.readable().len);
-    try std.testing.expectEqual(alert, pair.conn.diagnostics().alert_sent);
+    try expect.equal(@as(usize, 0), pair.conn.readable().len);
+    try expect.equal(alert, pair.conn.diagnostics().alert_sent);
     if (alert != null) {
         var sent = pair.conn.output();
         // A compatibility-mode client's change_cipher_spec comes before its first protected
@@ -90,8 +91,8 @@ fn fails(comptime suite: Suite13, config: peer_module.Config, options: Options, 
         try std.testing.expect(sent.len >= 7 and (sent[0] == 21 or sent[0] == 23));
     }
     // A failed connection is terminal: no further progress, no new service work.
-    try std.testing.expectError(error.Closed, pair.conn.receive("\x16\x03\x03\x00\x01x"));
-    try std.testing.expectError(error.Closed, pair.conn.send("x"));
+    try expect.failure(error.Closed, pair.conn.receive("\x16\x03\x03\x00\x01x"));
+    try expect.failure(error.Closed, pair.conn.send("x"));
     try std.testing.expect(pair.conn.request() == null);
 }
 
@@ -138,8 +139,8 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist" {
 test "C2 a server choosing a suite the client did not offer is refused" {
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{ .offer = &.{.chacha20_poly1305_sha256} });
     defer pair.deinit();
-    try std.testing.expectError(error.UnofferedSelection, pair.handshake());
-    try std.testing.expectEqual(@as(?Alert, .illegal_parameter), pair.conn.diagnostics().alert_sent);
+    try expect.failure(error.UnofferedSelection, pair.handshake());
+    try expect.equal(@as(?Alert, .illegal_parameter), pair.conn.diagnostics().alert_sent);
 }
 
 test "C2 a server answering with an older version is refused, and a downgrade sentinel is named" {
@@ -181,19 +182,19 @@ test "C2 hello retry request carries a cookie and the second hello repeats the f
         const pair = try P.init(std.testing.allocator, .{ .group = .p256, .retry = .p256, .cookie = "opaque-cookie" }, .{});
         defer pair.deinit();
         try pair.handshake();
-        try std.testing.expectEqual(@as(usize, 2), pair.peer.seen.hellos);
-        try std.testing.expectEqual(@as(usize, "opaque-cookie".len), pair.peer.seen.cookie_len);
+        try expect.equal(@as(usize, 2), pair.peer.seen.hellos);
+        try expect.equal(@as(usize, "opaque-cookie".len), pair.peer.seen.cookie_len);
         try std.testing.expect(pair.peer.seen.sharedGroup(.p256) and !pair.peer.seen.sharedGroup(.x25519));
-        try std.testing.expectEqual(@as(u16, 0x0303), pair.peer.seen.legacy_version);
-        try std.testing.expectEqual(@as(usize, 1), pair.peer.seen.ccs);
+        try expect.equal(@as(u16, 0x0303), pair.peer.seen.legacy_version);
+        try expect.equal(@as(usize, 1), pair.peer.seen.ccs);
     }
     // A cookie-only retry keeps the original shares and echoes the cookie.
     {
         const pair = try P.init(std.testing.allocator, .{ .group = .x25519, .retry = .x25519, .cookie = "opaque-cookie", .cookie_only = true }, .{});
         defer pair.deinit();
         try pair.handshake();
-        try std.testing.expectEqual(@as(usize, 2), pair.peer.seen.hellos);
-        try std.testing.expectEqual(@as(usize, "opaque-cookie".len), pair.peer.seen.cookie_len);
+        try expect.equal(@as(usize, 2), pair.peer.seen.hellos);
+        try expect.equal(@as(usize, "opaque-cookie".len), pair.peer.seen.cookie_len);
         try std.testing.expect(pair.peer.seen.sharedGroup(.x25519) and pair.peer.seen.sharedGroup(.x25519_mlkem768));
     }
 }
@@ -205,27 +206,27 @@ test "C2 client hello offers TLS 1.3 only with hybrid and X25519 shares and no r
     try pair.handshake();
     const seen = &pair.peer.seen;
     try std.testing.expect(seen.versions_only_13);
-    try std.testing.expectEqual(@as(u16, 0x0303), seen.legacy_version);
-    try std.testing.expectEqual(@as(u16, 0x0301), seen.first_hello_record_version);
-    try std.testing.expectEqual(@as(usize, 32), seen.session_id_len);
-    try std.testing.expectEqual(@as(u16, 4588), seen.shares[0]);
+    try expect.equal(@as(u16, 0x0303), seen.legacy_version);
+    try expect.equal(@as(u16, 0x0301), seen.first_hello_record_version);
+    try expect.equal(@as(usize, 32), seen.session_id_len);
+    try expect.equal(@as(u16, 4588), seen.shares[0]);
     try std.testing.expect(seen.sharedGroup(.x25519_mlkem768) and seen.sharedGroup(.x25519));
-    try std.testing.expectEqual(@as(usize, 2), seen.share_count);
+    try expect.equal(@as(usize, 2), seen.share_count);
     try std.testing.expect(seen.offeredGroup(.p256) and seen.offeredGroup(.p384));
     try std.testing.expect(!seen.has_psk and !seen.has_early_data);
-    try std.testing.expectEqualSlices(u8, "example.com", seen.sni[0..seen.sni_len]);
+    try expect.equalSlices(u8, "example.com", seen.sni[0..seen.sni_len]);
     try std.testing.expect(seen.offeredAlpn("h2") and seen.offeredAlpn("http/1.1"));
     // One suite configured, one ChangeCipherSpec sent.
-    try std.testing.expectEqual(@as(usize, 1), seen.suite_count);
-    try std.testing.expectEqual(@as(usize, 1), seen.ccs);
+    try expect.equal(@as(usize, 1), seen.suite_count);
+    try expect.equal(@as(usize, 1), seen.ccs);
 }
 
 test "C2 client hello without compatibility mode sends no session id and no change_cipher_spec" {
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{ .compat = false });
     defer pair.deinit();
     try pair.handshake();
-    try std.testing.expectEqual(@as(usize, 0), pair.peer.seen.session_id_len);
-    try std.testing.expectEqual(@as(usize, 0), pair.peer.seen.ccs);
+    try expect.equal(@as(usize, 0), pair.peer.seen.session_id_len);
+    try expect.equal(@as(usize, 0), pair.peer.seen.ccs);
 }
 
 test "F116 catalogue_compat_ccs_before_first_protected_record (a compatibility-mode client's alert under its handshake keys follows its change_cipher_spec)" {
@@ -234,17 +235,17 @@ test "F116 catalogue_compat_ccs_before_first_protected_record (a compatibility-m
     // first of them when it comes before the second flight.
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tamper = .bad_signature }, .{});
     defer pair.deinit();
-    try std.testing.expectError(error.BadSignature, pair.handshake());
-    try std.testing.expectEqual(Alert.decrypt_error, pair.conn.diagnostics().alert_sent.?);
+    try expect.failure(error.BadSignature, pair.handshake());
+    try expect.equal(Alert.decrypt_error, pair.conn.diagnostics().alert_sent.?);
     const sent = pair.conn.output();
     try std.testing.expect(sent.len > 6 + 5);
-    try std.testing.expectEqualSlices(u8, &.{ 20, 3, 3, 0, 1, 1 }, sent[0..6]);
-    try std.testing.expectEqual(@as(u8, 23), sent[6]);
+    try expect.equalSlices(u8, &.{ 20, 3, 3, 0, 1, 1 }, sent[0..6]);
+    try expect.equal(@as(u8, 23), sent[6]);
     // Without compatibility mode there is no change_cipher_spec at all.
     const plain = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tamper = .bad_signature }, .{ .compat = false });
     defer plain.deinit();
-    try std.testing.expectError(error.BadSignature, plain.handshake());
-    try std.testing.expectEqual(@as(u8, 23), plain.conn.output()[0]);
+    try expect.failure(error.BadSignature, plain.handshake());
+    try expect.equal(@as(u8, 23), plain.conn.output()[0]);
 }
 
 test "F105 catalogue_ccs_without_compatibility_mode (a client without a session id drops the server's one change_cipher_spec)" {
@@ -252,13 +253,13 @@ test "F105 catalogue_ccs_without_compatibility_mode (a client without a session 
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tamper = .ccs_without_session }, .{ .compat = false });
     defer pair.deinit();
     try pair.handshake();
-    try std.testing.expectEqual(@as(usize, 0), pair.peer.seen.session_id_len);
+    try expect.equal(@as(usize, 0), pair.peer.seen.session_id_len);
 }
 
 test "F18 catalogue_reference_identity_required_and_separate (the reference identity is required for certificate authentication and apart from the server name)" {
     const P = Pair(.aes_128_gcm_sha256);
     // Full verification without a reference identity is refused before any state exists.
-    try std.testing.expectError(error.InvalidOptions, Connection.client(std.testing.allocator, .{ .identity = .none, .verify = .{ .full = .{ .trust_generation = .fromRaw(1) } } }));
+    try expect.failure(error.InvalidOptions, Connection.client(std.testing.allocator, .{ .identity = .none, .verify = .{ .full = .{ .trust_generation = .fromRaw(1) } } }));
     // The certificate is checked against the reference identity, never the name the hello
     // carries: a hello naming a host the certificate covers does not stand in for it.
     try fails(.aes_128_gcm_sha256, .{}, .{ .identity = .{ .dns = "other.test" }, .server_name = .{ .name = "www.example.org" } }, error.VerificationRejected, .bad_certificate);
@@ -266,14 +267,14 @@ test "F18 catalogue_reference_identity_required_and_separate (the reference iden
         const pair = try P.init(std.testing.allocator, .{}, .{ .server_name = .{ .name = "other.test" } });
         defer pair.deinit();
         try pair.handshake();
-        try std.testing.expectEqualSlices(u8, "other.test", pair.peer.seen.sni[0..pair.peer.seen.sni_len]);
+        try expect.equalSlices(u8, "other.test", pair.peer.seen.sni[0..pair.peer.seen.sni_len]);
     }
     // An IP reference identity sends no SNI and matches the certificate's address entry.
     {
         const pair = try P.init(std.testing.allocator, .{}, .{ .identity = .{ .ipv4 = .{ 192, 0, 2, 7 } } });
         defer pair.deinit();
         try pair.handshake();
-        try std.testing.expectEqual(@as(usize, 0), pair.peer.seen.sni_len);
+        try expect.equal(@as(usize, 0), pair.peer.seen.sni_len);
     }
     // A wildcard entry does not authenticate the bare domain or a deeper name.
     try fails(.aes_128_gcm_sha256, .{}, .{ .identity = .{ .dns = "example.org" } }, error.VerificationRejected, .bad_certificate);
@@ -320,8 +321,8 @@ test "C2 explicit no-verification yields an unauthenticated connection" {
     defer pair.deinit();
     try pair.handshake();
     try std.testing.expect(!pair.conn.info().?.peer_authenticated);
-    try std.testing.expectEqual(@as(usize, 0), pair.verified);
-    try std.testing.expectEqual(@as(usize, 0), pair.peer.seen.sni_len);
+    try expect.equal(@as(usize, 0), pair.verified);
+    try expect.equal(@as(usize, 0), pair.peer.seen.sni_len);
 }
 
 test "F41 catalogue_alpaca_protocol_and_port_binding" {
@@ -330,7 +331,7 @@ test "F41 catalogue_alpaca_protocol_and_port_binding" {
         const pair = try P.init(std.testing.allocator, .{ .alpn = "http/1.1" }, .{ .alpn = &.{ "h2", "http/1.1" }, .require_alpn = true });
         defer pair.deinit();
         try pair.handshake();
-        try std.testing.expectEqualSlices(u8, "http/1.1", pair.conn.info().?.alpn);
+        try expect.equalSlices(u8, "http/1.1", pair.conn.info().?.alpn);
     }
     // Required ALPN with no selection fails with its own alert; optional ALPN stays visible.
     try fails(.aes_128_gcm_sha256, .{}, .{ .alpn = &.{"h2"}, .require_alpn = true }, error.NoApplicationProtocol, .no_application_protocol);
@@ -338,7 +339,7 @@ test "F41 catalogue_alpaca_protocol_and_port_binding" {
         const pair = try P.init(std.testing.allocator, .{}, .{ .alpn = &.{"h2"} });
         defer pair.deinit();
         try pair.handshake();
-        try std.testing.expectEqual(@as(usize, 0), pair.conn.info().?.alpn.len);
+        try expect.equal(@as(usize, 0), pair.conn.info().?.alpn.len);
     }
 }
 
@@ -363,9 +364,9 @@ test "C2 client certificate response: signed, empty, or refused by an unsuitable
         const pair = try P.init(gpa, .{ .request_client_cert = true }, .{ .client_auth = auth });
         defer pair.deinit();
         try pair.handshake();
-        try std.testing.expectEqual(@as(usize, 1), pair.peer.client_certificates);
+        try expect.equal(@as(usize, 1), pair.peer.client_certificates);
         try std.testing.expect(pair.peer.client_signature_ok);
-        try std.testing.expectEqualSlices(u8, pki.client, pair.peer.client_chain.items);
+        try expect.equalSlices(u8, pki.client, pair.peer.client_chain.items);
         try std.testing.expect(pair.peer.client_finished_ok);
     }
     {
@@ -374,7 +375,7 @@ test "C2 client certificate response: signed, empty, or refused by an unsuitable
         defer pair.deinit();
         try pair.handshake();
         try std.testing.expect(pair.conn.certificateRequested());
-        try std.testing.expectEqual(@as(usize, 0), pair.peer.client_certificates);
+        try expect.equal(@as(usize, 0), pair.peer.client_certificates);
         try std.testing.expect(!pair.peer.client_signature_ok);
         try std.testing.expect(pair.peer.client_finished_ok);
     }
@@ -387,7 +388,7 @@ test "C2 client certificate response: signed, empty, or refused by an unsuitable
         const pair = try P.init(gpa, .{ .request_client_cert = true }, .{ .client_auth = auth, .sign_with = .ed25519 });
         defer pair.deinit();
         try pair.handshake();
-        try std.testing.expectEqual(@as(usize, 0), pair.peer.client_certificates);
+        try expect.equal(@as(usize, 0), pair.peer.client_certificates);
     }
     {
         // Without a request the identity is never sent.
@@ -399,7 +400,7 @@ test "C2 client certificate response: signed, empty, or refused by an unsuitable
         defer pair.deinit();
         try pair.handshake();
         try std.testing.expect(!pair.conn.certificateRequested());
-        try std.testing.expectEqual(@as(usize, 0), pair.peer.client_certificates);
+        try expect.equal(@as(usize, 0), pair.peer.client_certificates);
     }
 }
 
@@ -419,8 +420,8 @@ test "C2 the client draws signature noise up front for a key it holds, and asks 
         length.* = conn.request().?.service.entropy;
     }
     // No identity and a key held elsewhere draw the same; a held P-256 key adds its 32 noise bytes.
-    try std.testing.expectEqual(lengths[0], lengths[2]);
-    try std.testing.expectEqual(lengths[0] + 32, lengths[1]);
+    try expect.equal(lengths[0], lengths[2]);
+    try expect.equal(lengths[0] + 32, lengths[1]);
 }
 
 test "C2 a bad client signature from the signer never reaches the wire" {
@@ -434,13 +435,13 @@ test "C2 a bad client signature from the signer never reaches the wire" {
     while (rounds < 50) : (rounds += 1) {
         if (pair.conn.request()) |request| {
             if (request.service == .sign) {
-                try std.testing.expectError(error.BadSignature, pair.conn.provide(request.token, .{ .signature = "not a signature" }));
+                try expect.failure(error.BadSignature, pair.conn.provide(request.token, .{ .signature = "not a signature" }));
                 break;
             }
         }
         _ = try pair.step();
     } else return error.NeverAskedForSignature;
-    try std.testing.expectEqual(Connection.Phase.failed, pair.conn.phase());
+    try expect.equal(Connection.Phase.failed, pair.conn.phase());
     try pair.flush();
     // The peer never saw a client Finished.
     try std.testing.expect(!pair.peer.client_finished_ok);
@@ -453,16 +454,16 @@ test "F126 catalogue_update_requests_one_answer (requests received while silent 
     for (0..5) |_| try pair.peer.keyUpdate(true);
     try pair.peer.send("after five");
     var buf: [32]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, "after five", buf[0..try pair.read(&buf)]);
+    try expect.equalSlices(u8, "after five", buf[0..try pair.read(&buf)]);
     // While the client is silent nothing is owed: no answer goes out yet.
     try std.testing.expect(!pair.conn.owes());
     try pair.flush();
-    try std.testing.expectEqual(@as(usize, 0), pair.peer.key_updates_seen);
+    try expect.equal(@as(usize, 0), pair.peer.key_updates_seen);
     // Its next application data goes after one KeyUpdate, under the next keys.
     _ = try pair.conn.send("reply");
     try pair.flush();
-    try std.testing.expectEqual(@as(usize, 1), pair.peer.key_updates_seen);
-    try std.testing.expectEqualSlices(u8, "reply", pair.peer.received.items);
+    try expect.equal(@as(usize, 1), pair.peer.key_updates_seen);
+    try expect.equalSlices(u8, "reply", pair.peer.received.items);
 }
 
 test "C2 key updates in both directions keep data flowing under fresh keys" {
@@ -473,23 +474,23 @@ test "C2 key updates in both directions keep data flowing under fresh keys" {
     // The peer updates and asks for a reply: the client updates its read keys and answers.
     try pair.peer.keyUpdate(true);
     try pair.peer.send("after peer update");
-    try std.testing.expectEqualSlices(u8, "after peer update", buf[0..try pair.read(&buf)]);
+    try expect.equalSlices(u8, "after peer update", buf[0..try pair.read(&buf)]);
     // The answer waits for the client's next application data (RFC 8446 section 4.6.3).
     try pair.flush();
-    try std.testing.expectEqual(@as(usize, 0), pair.peer.key_updates_seen);
+    try expect.equal(@as(usize, 0), pair.peer.key_updates_seen);
     // The client's reply moved its write keys; data under them still opens at the peer.
     _ = try pair.conn.send("client data");
     try pair.flush();
-    try std.testing.expectEqual(@as(usize, 1), pair.peer.key_updates_seen);
-    try std.testing.expectEqualSlices(u8, "client data", pair.peer.received.items);
+    try expect.equal(@as(usize, 1), pair.peer.key_updates_seen);
+    try expect.equalSlices(u8, "client data", pair.peer.received.items);
     // A client-initiated update asking for a reply.
     try pair.conn.keyUpdate(true);
     _ = try pair.conn.send("again");
     try pair.flush();
-    try std.testing.expectEqualSlices(u8, "client dataagain", pair.peer.received.items);
-    try std.testing.expectEqual(@as(usize, 2), pair.peer.key_updates_seen);
+    try expect.equalSlices(u8, "client dataagain", pair.peer.received.items);
+    try expect.equal(@as(usize, 2), pair.peer.key_updates_seen);
     try pair.peer.send("reply after request");
-    try std.testing.expectEqualSlices(u8, "reply after request", buf[0..try pair.read(&buf)]);
+    try expect.equalSlices(u8, "reply after request", buf[0..try pair.read(&buf)]);
 }
 
 test "F34 catalogue_nonce_uniqueness_partial_retry_and_wrap" {
@@ -501,21 +502,21 @@ test "F34 catalogue_nonce_uniqueness_partial_retry_and_wrap" {
     var line: [5]u8 = undefined;
     for (0..64) |i| {
         line = .{ 'r', 'e', 'c', @intCast('0' + i / 10), @intCast('0' + i % 10) };
-        try std.testing.expectEqual(@as(usize, 5), try pair.conn.send(&line));
+        try expect.equal(@as(usize, 5), try pair.conn.send(&line));
         sent += 5;
         // Partial acknowledgement: the committed ciphertext is retained byte for byte.
         const out = pair.conn.output();
         const before = try std.testing.allocator.dupe(u8, out);
         defer std.testing.allocator.free(before);
         pair.conn.acknowledge(1);
-        try std.testing.expectEqualSlices(u8, before[1..], pair.conn.output());
+        try expect.equalSlices(u8, before[1..], pair.conn.output());
         try pair.peer.feed(before[0..1]);
         try pair.peer.feed(before[1..]);
         pair.conn.acknowledge(pair.conn.output().len);
     }
-    try std.testing.expectEqual(sent, pair.peer.received.items.len);
+    try expect.equal(sent, pair.peer.received.items.len);
     try std.testing.expect(pair.peer.key_updates_seen >= 3);
-    try std.testing.expectEqualSlices(u8, "rec00rec01rec02", pair.peer.received.items[0..15]);
+    try expect.equalSlices(u8, "rec00rec01rec02", pair.peer.received.items[0..15]);
     try std.testing.expect(pair.conn.phase() == .connected);
 }
 
@@ -572,8 +573,8 @@ test "F38 catalogue_eof_at_every_record_and_application_boundary" {
             if (n == 0) break;
         }
         try std.testing.expect(pair.conn.phase() != .connected);
-        try std.testing.expectError(error.Truncated, pair.conn.receiveEof());
-        try std.testing.expectEqual(Connection.Phase.failed, pair.conn.phase());
+        try expect.failure(error.Truncated, pair.conn.receiveEof());
+        try expect.equal(Connection.Phase.failed, pair.conn.phase());
     }
 }
 
@@ -582,7 +583,7 @@ test "C2 transport end after the handshake is truncation unless close_notify arr
         const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
         defer pair.deinit();
         try pair.handshake();
-        try std.testing.expectError(error.Truncated, pair.conn.receiveEof());
+        try expect.failure(error.Truncated, pair.conn.receiveEof());
     }
     {
         const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
@@ -590,9 +591,9 @@ test "C2 transport end after the handshake is truncation unless close_notify arr
         try pair.handshake();
         try pair.peer.closeNotify();
         var buf: [4]u8 = undefined;
-        try std.testing.expectEqual(@as(usize, 0), try pair.read(&buf));
+        try expect.equal(@as(usize, 0), try pair.read(&buf));
         try pair.conn.receiveEof();
-        try std.testing.expectError(error.Closed, pair.conn.receive("x"));
+        try expect.failure(error.Closed, pair.conn.receive("x"));
     }
 }
 
@@ -601,21 +602,21 @@ test "F39 catalogue_clienthello_close_notify_no_spin" {
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
     defer pair.deinit();
     _ = try pair.service();
-    try std.testing.expectError(error.PeerAlert, pair.conn.receive("\x15\x03\x03\x00\x02\x01\x00"));
-    try std.testing.expectEqual(Connection.Phase.failed, pair.conn.phase());
+    try expect.failure(error.PeerAlert, pair.conn.receive("\x15\x03\x03\x00\x02\x01\x00"));
+    try expect.equal(Connection.Phase.failed, pair.conn.phase());
     for (0..8) |_| {
-        try std.testing.expectError(error.Closed, pair.conn.receive("\x15\x03\x03\x00\x02\x01\x00"));
-        try std.testing.expectError(error.Closed, pair.conn.send("x"));
+        try expect.failure(error.Closed, pair.conn.receive("\x15\x03\x03\x00\x02\x01\x00"));
+        try expect.failure(error.Closed, pair.conn.send("x"));
         try std.testing.expect(pair.conn.request() == null);
     }
-    try std.testing.expectEqual(@as(?Alert, .close_notify), pair.conn.diagnostics().alert_received);
+    try expect.equal(@as(?Alert, .close_notify), pair.conn.diagnostics().alert_received);
     // A fatal alert from the server is surfaced as such.
     const fatal = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
     defer fatal.deinit();
     _ = try fatal.service();
-    try std.testing.expectError(error.PeerAlert, fatal.conn.receive("\x15\x03\x03\x00\x02\x02\x28"));
-    try std.testing.expectEqual(@as(?Alert, .handshake_failure), fatal.conn.diagnostics().alert_received);
-    try std.testing.expectEqual(@as(?Alert, null), fatal.conn.diagnostics().alert_sent);
+    try expect.failure(error.PeerAlert, fatal.conn.receive("\x15\x03\x03\x00\x02\x02\x28"));
+    try expect.equal(@as(?Alert, .handshake_failure), fatal.conn.diagnostics().alert_received);
+    try expect.equal(@as(?Alert, null), fatal.conn.diagnostics().alert_sent);
 }
 
 test "F129 catalogue_alert_any_level_error_alert (an alert whose level is not warning is the peer's error alert: the connection closes unanswered)" {
@@ -625,18 +626,18 @@ test "F129 catalogue_alert_any_level_error_alert (an alert whose level is not wa
     const clear = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
     defer clear.deinit();
     _ = try clear.service();
-    try std.testing.expectError(error.PeerAlert, clear.conn.receive("\x15\x03\x03\x00\x02\x42\x0a"));
-    try std.testing.expectEqual(@as(?Alert, .unexpected_message), clear.conn.diagnostics().alert_received);
-    try std.testing.expectEqual(@as(?Alert, null), clear.conn.diagnostics().alert_sent);
+    try expect.failure(error.PeerAlert, clear.conn.receive("\x15\x03\x03\x00\x02\x42\x0a"));
+    try expect.equal(@as(?Alert, .unexpected_message), clear.conn.diagnostics().alert_received);
+    try expect.equal(@as(?Alert, null), clear.conn.diagnostics().alert_sent);
     // Protected, after the handshake.
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tickets = 0 }, .{});
     defer pair.deinit();
     try pair.handshake();
     try pair.peer.sealOne(.alert, "\x42\x0a");
     var buf: [8]u8 = undefined;
-    try std.testing.expectError(error.PeerAlert, pair.read(&buf));
-    try std.testing.expectEqual(@as(?Alert, .unexpected_message), pair.conn.diagnostics().alert_received);
-    try std.testing.expectEqual(@as(?Alert, null), pair.conn.diagnostics().alert_sent);
+    try expect.failure(error.PeerAlert, pair.read(&buf));
+    try expect.equal(@as(?Alert, .unexpected_message), pair.conn.diagnostics().alert_received);
+    try expect.equal(@as(?Alert, null), pair.conn.diagnostics().alert_sent);
 }
 
 test "F133 catalogue_warning_flood_refused_here (past the warnings passed over, the next is a flood this end refuses, not the peer's alert)" {
@@ -649,11 +650,11 @@ test "F133 catalogue_warning_flood_refused_here (past the warnings passed over, 
     for (0..4) |_| try pair.peer.sealOne(.alert, "\x01\x5a");
     try pair.peer.sealOne(.application, "ok");
     var buf: [8]u8 = undefined;
-    try std.testing.expectEqual(@as(usize, 2), try pair.read(&buf));
+    try expect.equal(@as(usize, 2), try pair.read(&buf));
     try pair.peer.sealOne(.alert, "\x01\x5a");
-    try std.testing.expectError(error.ControlFlood, pair.read(&buf));
-    try std.testing.expectEqual(@as(?Alert, .user_canceled), pair.conn.diagnostics().alert_received);
-    try std.testing.expectEqual(@as(?Alert, .unexpected_message), pair.conn.diagnostics().alert_sent);
+    try expect.failure(error.ControlFlood, pair.read(&buf));
+    try expect.equal(@as(?Alert, .user_canceled), pair.conn.diagnostics().alert_received);
+    try expect.equal(@as(?Alert, .unexpected_message), pair.conn.diagnostics().alert_sent);
 }
 
 test "F137 catalogue_empty_plaintext_record_unexpected (a plaintext change_cipher_spec, alert or handshake record of no bytes is unexpected_message)" {
@@ -664,8 +665,8 @@ test "F137 catalogue_empty_plaintext_record_unexpected (a plaintext change_ciphe
         const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
         defer pair.deinit();
         _ = try pair.service();
-        try std.testing.expectError(error.UnexpectedRecord, pair.conn.receive(record));
-        try std.testing.expectEqual(@as(?Alert, .unexpected_message), pair.conn.diagnostics().alert_sent);
+        try expect.failure(error.UnexpectedRecord, pair.conn.receive(record));
+        try expect.equal(@as(?Alert, .unexpected_message), pair.conn.diagnostics().alert_sent);
     }
 }
 
@@ -676,8 +677,8 @@ test "F45 catalogue_finished_entropy_failure_is_never_success" {
         const pair = try P.init(std.testing.allocator, .{}, .{});
         defer pair.deinit();
         const request = pair.conn.request().?;
-        try std.testing.expectError(error.EntropyUnavailable, pair.conn.provide(request.token, .entropy_failed));
-        try std.testing.expectEqual(Connection.Phase.failed, pair.conn.phase());
+        try expect.failure(error.EntropyUnavailable, pair.conn.provide(request.token, .entropy_failed));
+        try expect.equal(Connection.Phase.failed, pair.conn.phase());
         try std.testing.expect(pair.conn.info() == null);
         try std.testing.expect(pair.conn.output().len == 0 or pair.conn.output()[0] == 21);
     }
@@ -688,14 +689,14 @@ test "F45 catalogue_finished_entropy_failure_is_never_success" {
         const request = pair.conn.request().?;
         var stale = request.token;
         stale.id = try stale.id.successor();
-        try std.testing.expectError(error.StaleToken, pair.conn.provide(stale, .{ .entropy = &@as([96]u8, @splat(1)) }));
+        try expect.failure(error.StaleToken, pair.conn.provide(stale, .{ .entropy = &@as([96]u8, @splat(1)) }));
         stale = request.token;
         stale.generation = try stale.generation.successor();
-        try std.testing.expectError(error.StaleToken, pair.conn.provide(stale, .{ .entropy = &@as([96]u8, @splat(1)) }));
-        try std.testing.expectEqual(@as(usize, 0), pair.conn.output().len);
+        try expect.failure(error.StaleToken, pair.conn.provide(stale, .{ .entropy = &@as([96]u8, @splat(1)) }));
+        try expect.equal(@as(usize, 0), pair.conn.output().len);
         // The wrong answer kind ends the connection: the engine asked for something else.
-        try std.testing.expectError(error.UnexpectedService, pair.conn.provide(request.token, .{ .time = .fromNanoseconds(5 * std.time.ns_per_s) }));
-        try std.testing.expectEqual(Connection.Phase.failed, pair.conn.phase());
+        try expect.failure(error.UnexpectedService, pair.conn.provide(request.token, .{ .time = .fromNanoseconds(5 * std.time.ns_per_s) }));
+        try expect.equal(Connection.Phase.failed, pair.conn.phase());
     }
 }
 
@@ -707,7 +708,7 @@ test "C2 late and repeated service answers are refused" {
     pair.rng.random().bytes(&bytes);
     try pair.conn.provide(first.token, .{ .entropy = bytes[0..first.service.entropy] });
     // The same token cannot answer again.
-    try std.testing.expectError(error.NoRequest, pair.conn.provide(first.token, .{ .entropy = bytes[0..first.service.entropy] }));
+    try expect.failure(error.NoRequest, pair.conn.provide(first.token, .{ .entropy = bytes[0..first.service.entropy] }));
 }
 
 test "C2 key log lines carry each traffic secret" {
@@ -780,7 +781,7 @@ fn receiveGarbage(input: []const u8) !void {
     }
     // Unauthenticated input never yields a connection, plaintext or negotiated parameters.
     try std.testing.expect(pair.conn.phase() != .connected);
-    try std.testing.expectEqual(@as(usize, 0), pair.conn.readable().len);
+    try expect.equal(@as(usize, 0), pair.conn.readable().len);
     try std.testing.expect(pair.conn.info() == null);
 }
 
@@ -828,7 +829,7 @@ test "C2 connection memory: handshake peak and idle residue are measured and bou
         // Data keeps flowing after a trim: buffers come back on demand.
         try pair.peer.send("after trim");
         var buf: [16]u8 = undefined;
-        try std.testing.expectEqualSlices(u8, "after trim", buf[0..try pair.read(&buf)]);
+        try expect.equalSlices(u8, "after trim", buf[0..try pair.read(&buf)]);
     }
 }
 
@@ -863,7 +864,7 @@ fn runFlight(flight: []const u8) !void {
     }
     try std.testing.expect(pair.conn.phase() != .connected);
     try std.testing.expect(pair.conn.info() == null);
-    try std.testing.expectEqual(@as(usize, 0), pair.conn.readable().len);
+    try expect.equal(@as(usize, 0), pair.conn.readable().len);
 }
 
 /// Drives `pair` until the client asks for a signature, and returns that request.
@@ -895,29 +896,29 @@ test "F40 catalogue_partial_output_identity_swap_and_late_sign (the caller's ide
         // leaves the request open.
         var stale = sign.token;
         stale.id = try stale.id.successor();
-        try std.testing.expectError(error.StaleToken, pair.conn.provide(stale, .{ .signature = signature }));
+        try expect.failure(error.StaleToken, pair.conn.provide(stale, .{ .signature = signature }));
         stale = sign.token;
         stale.generation = try stale.generation.successor();
-        try std.testing.expectError(error.StaleToken, pair.conn.provide(stale, .{ .signature = signature }));
+        try expect.failure(error.StaleToken, pair.conn.provide(stale, .{ .signature = signature }));
         try std.testing.expect(pair.conn.request().?.service == .sign);
         // The caller releases its identity while the signature is owed: the connection holds its own.
         auth.?.deinit();
         auth = null;
         try pair.conn.provide(sign.token, .{ .signature = signature });
         // A late second answer to the same request is refused.
-        try std.testing.expectError(error.NoRequest, pair.conn.provide(sign.token, .{ .signature = signature }));
+        try expect.failure(error.NoRequest, pair.conn.provide(sign.token, .{ .signature = signature }));
         // The flight leaves a byte at a time: what is left is always exactly the rest.
         const flight = try gpa.dupe(u8, pair.conn.output());
         defer gpa.free(flight);
         try std.testing.expect(flight.len > 2);
         for (0..flight.len) |sent| {
-            try std.testing.expectEqualSlices(u8, flight[sent..], pair.conn.output());
+            try expect.equalSlices(u8, flight[sent..], pair.conn.output());
             try pair.peer.feed(flight[sent..][0..1]);
             pair.conn.acknowledge(1);
         }
         try pair.handshake();
         try std.testing.expect(pair.peer.client_finished_ok and pair.peer.client_signature_ok);
-        try std.testing.expectEqualSlices(u8, pki.client, pair.peer.client_chain.items);
+        try expect.equalSlices(u8, pki.client, pair.peer.client_chain.items);
     }
     // A sign answer after the connection failed is refused, and nothing more is sent.
     {
@@ -928,11 +929,11 @@ test "F40 catalogue_partial_output_identity_swap_and_late_sign (the caller's ide
         const sign = try untilSign(pair);
         var der: [std.crypto.sign.ecdsa.EcdsaP256Sha256.Signature.der_encoded_length_max]u8 = undefined;
         const signature = try clientSignature(sign.service.sign.content, &der);
-        try std.testing.expectError(error.SigningFailed, pair.conn.provide(sign.token, .signing_failed));
-        try std.testing.expectEqual(Connection.Phase.failed, pair.conn.phase());
+        try expect.failure(error.SigningFailed, pair.conn.provide(sign.token, .signing_failed));
+        try expect.equal(Connection.Phase.failed, pair.conn.phase());
         const left = pair.conn.output().len;
-        try std.testing.expectError(error.Closed, pair.conn.provide(sign.token, .{ .signature = signature }));
-        try std.testing.expectEqual(left, pair.conn.output().len);
+        try expect.failure(error.Closed, pair.conn.provide(sign.token, .{ .signature = signature }));
+        try expect.equal(left, pair.conn.output().len);
         try pair.flush();
         try std.testing.expect(!pair.peer.client_finished_ok);
     }

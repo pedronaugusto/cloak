@@ -1,5 +1,6 @@
 //! Fuzz properties for certificate, CRL and OCSP parsing, and the vectors they start from.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const inputs = @import("../testing/inputs.zig");
 const C = @import("../certificate.zig");
@@ -36,7 +37,7 @@ fn certificateInput(input: []const u8) !void {
     if (D.validate(input, .{})) |_| {} else |_| {}
     // fuzzed input may parse or not; the target checks only what parses
     if (C.parse(input, .{})) |parsed| {
-        try std.testing.expectEqual(input.len, parsed.der.len);
+        try expect.equal(input.len, parsed.der.len);
         try std.testing.expect(parsed.tbs.len <= input.len);
         try std.testing.expect(parsed.spki.len <= parsed.tbs.len);
         try std.testing.expect(parsed.extension_count <= parsed.extensions.len);
@@ -70,7 +71,7 @@ fn evidenceInput(input: []const u8) !void {
     for ([_]T.Evidence{ .{ .crls = &.{input} }, .{ .ocsp = &.{input} } }) |supplied| {
         // fuzzed evidence may check or not; the target checks only what does
         if (R.check(&path, now, .{ .mode = .required }, supplied)) |result| {
-            try std.testing.expectEqual(.good, result.status);
+            try expect.equal(.good, result.status);
             try std.testing.expect(result.expires.? >= now);
         } else |_| {}
     }

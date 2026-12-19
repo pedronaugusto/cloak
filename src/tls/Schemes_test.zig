@@ -2,6 +2,7 @@
 //! schemes its key signs under, in that end's order, restricting and reordering cloak's; and
 //! `Info.peer_scheme`, the scheme the peer proved possession under.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Duo = @import("../testing/Duo.zig");
 const Hello = @import("handshake/Hello.zig");
 const Possession = @import("handshake/Possession.zig");
@@ -29,8 +30,8 @@ test "C2 a server credential signs under its own schemes, in its order, both ver
         const duo = try Duo.init(gpa, versions(case.tls12, .{ .cert = .rsa, .server_schemes = case.own }));
         defer duo.deinit();
         try duo.handshake();
-        try std.testing.expectEqual(case.signed, duo.client.info().?.peer_scheme.?);
-        try std.testing.expectEqual(null, duo.server.info().?.peer_scheme);
+        try expect.equal(case.signed, duo.client.info().?.peer_scheme.?);
+        try expect.equal(null, duo.server.info().?.peer_scheme);
     }
 }
 
@@ -46,7 +47,7 @@ test "C2 a client credential signs under its own schemes, both versions" {
         const duo = try Duo.init(gpa, versions(case.tls12, .{ .client_cert = true, .client_auth = .required, .client_schemes = case.own }));
         defer duo.deinit();
         try duo.handshake();
-        try std.testing.expectEqual(case.signed, duo.server.info().?.peer_scheme.?);
+        try expect.equal(case.signed, duo.server.info().?.peer_scheme.?);
     }
 }
 
@@ -56,20 +57,20 @@ test "C2 a credential none of whose own schemes fits is passed over" {
     const duo = try Duo.init(gpa, .{ .server_schemes = &.{.ecdsa_p384_sha384}, .server_also = &.{.rsa} });
     defer duo.deinit();
     try duo.handshake();
-    try std.testing.expectEqual(1, duo.server.info().?.credential.?);
-    try std.testing.expectEqual(Hello.SignatureScheme.rsa_pss_rsae_sha256, duo.client.info().?.peer_scheme.?);
+    try expect.equal(1, duo.server.info().?.credential.?);
+    try expect.equal(Hello.SignatureScheme.rsa_pss_rsae_sha256, duo.client.info().?.peer_scheme.?);
     // A client whose one credential fits no scheme answers with an empty Certificate.
     const client = try Duo.init(gpa, .{ .client_cert = true, .client_auth = .optional, .client_schemes = &.{.ecdsa_p384_sha384} });
     defer client.deinit();
     try client.handshake();
     try std.testing.expect(!client.server.info().?.peer_authenticated);
-    try std.testing.expectEqual(null, client.server.info().?.peer_scheme);
+    try expect.equal(null, client.server.info().?.peer_scheme);
 }
 
 test "C2 a credential names at most max_schemes schemes" {
     const many: [Possession.max_schemes + 1]Hello.SignatureScheme = @splat(.ecdsa_p256_sha256);
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_schemes = &many }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_cert = true, .client_schemes = &many }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_schemes = &many }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_cert = true, .client_schemes = &many }));
 }
 
 test "C2 the schemes a client takes from the server restrict what it offers and what it accepts" {
@@ -79,12 +80,12 @@ test "C2 the schemes a client takes from the server restrict what it offers and 
         const duo = try Duo.init(gpa, versions(tls12, .{ .cert = .rsa, .client_peer_schemes = &.{ .ecdsa_p256_sha256, .rsa_pss_rsae_sha384 } }));
         defer duo.deinit();
         try duo.handshake();
-        try std.testing.expectEqual(Hello.SignatureScheme.rsa_pss_rsae_sha384, duo.client.info().?.peer_scheme.?);
+        try expect.equal(Hello.SignatureScheme.rsa_pss_rsae_sha384, duo.client.info().?.peer_scheme.?);
     }
     // A server whose credential signs only outside the client's list has no scheme to sign with.
     const refused = try Duo.init(gpa, .{ .cert = .rsa, .server_schemes = &.{.rsa_pss_rsae_sha256}, .client_peer_schemes = &.{.rsa_pss_rsae_sha384} });
     defer refused.deinit();
-    try std.testing.expectError(error.NoSignatureScheme, refused.handshake());
+    try expect.failure(error.NoSignatureScheme, refused.handshake());
 }
 
 test "C2 the schemes a server takes from the client restrict its CertificateRequest" {
@@ -93,7 +94,7 @@ test "C2 the schemes a server takes from the client restrict its CertificateRequ
         const duo = try Duo.init(gpa, versions(true, .{ .client_cert = true, .client_auth = .required, .server_peer_schemes = &.{.ecdsa_p384_sha384} }));
         defer duo.deinit();
         try duo.handshake();
-        try std.testing.expectEqual(Hello.SignatureScheme.ecdsa_p384_sha384, duo.server.info().?.peer_scheme.?);
+        try expect.equal(Hello.SignatureScheme.ecdsa_p384_sha384, duo.server.info().?.peer_scheme.?);
     }
     {
         // TLS 1.3 binds the curve: the P-256 client has no listed scheme and answers with no
@@ -107,17 +108,17 @@ test "C2 the schemes a server takes from the client restrict its CertificateRequ
 
 test "C2 the schemes taken from the peer must leave some to list" {
     // PKCS#1 v1.5 alone leaves a TLS 1.3 hello nothing; past `max_peer_schemes`, too many.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_min = .tls13, .client_peer_schemes = &.{.rsa_pkcs1_sha256} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_min = .tls13, .client_peer_schemes = &.{.rsa_pkcs1_sha256} }));
     const many: [Hello.max_peer_schemes + 1]Hello.SignatureScheme = @splat(.ecdsa_p256_sha256);
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_peer_schemes = &many }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_peer_schemes = &many }));
     // A server asking for certificates needs a listed scheme in some version it speaks; a
     // handshake of a version its list leaves nothing ends with handshake_failure.
     const sha1: Hello.SignatureScheme = @fromBackingInt(0x0201);
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_auth = .optional, .server_peer_schemes = &.{sha1} }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_auth = .optional, .server_peer_schemes = &.{sha1} }));
     // The server speaks both versions, and SHA-512 PSS leaves its TLS 1.2 request nothing.
     const tls12 = try Duo.init(gpa, .{ .client_max = .tls12, .client_auth = .optional, .server_peer_schemes = &.{.rsa_pss_rsae_sha512} });
     defer tls12.deinit();
-    try std.testing.expectError(error.NoSignatureScheme, tls12.handshake());
+    try expect.failure(error.NoSignatureScheme, tls12.handshake());
 }
 
 test "P-521: a server certificate on P-521 signs ecdsa_secp521r1_sha512 in TLS 1.3, ECDSA in 1.2, and secp521r1 agrees when both list it" {
@@ -133,13 +134,13 @@ test "P-521: a server certificate on P-521 signs ecdsa_secp521r1_sha512 in TLS 1
         defer duo.deinit();
         try duo.handshake();
         const info = duo.client.info().?;
-        try std.testing.expectEqual(case.signed, info.peer_scheme.?);
-        try std.testing.expectEqual(Group.p521, info.group.?);
+        try expect.equal(case.signed, info.peer_scheme.?);
+        try expect.equal(Group.p521, info.group.?);
     }
     // The default groups do not list secp521r1: the certificate still signs under its scheme.
     const duo = try Duo.init(gpa, .{ .cert = .p521 });
     defer duo.deinit();
     try duo.handshake();
-    try std.testing.expectEqual(Hello.SignatureScheme.ecdsa_p521_sha512, duo.client.info().?.peer_scheme.?);
+    try expect.equal(Hello.SignatureScheme.ecdsa_p521_sha512, duo.client.info().?.peer_scheme.?);
     try std.testing.expect(duo.client.info().?.group.? != Group.p521);
 }

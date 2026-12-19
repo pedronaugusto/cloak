@@ -164,6 +164,7 @@ pub fn decode(scheme: Oaep, em: []const u8, out: []u8) DecodeError![]u8 {
 pub const max_em = 512;
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "an encoding decodes to its message, and every flipped byte of it fails as one error" {
     const scheme: Oaep = .{ .hash = .sha256, .mgf_hash = .sha1, .label = "label" };
@@ -175,17 +176,17 @@ test "an encoding decodes to its message, and every flipped byte of it fails as 
     for (0..em.len) |at| {
         var bad = em;
         bad[at] ^= 0x80;
-        try testing.expectError(error.DecryptionFailed, decode(scheme, &bad, &out));
+        try expect.failure(error.DecryptionFailed, decode(scheme, &bad, &out));
     }
-    try testing.expectError(error.DecryptionFailed, decode(.{ .hash = .sha256, .mgf_hash = .sha1, .label = "other" }, &em, &out));
-    try testing.expectError(error.DecryptionFailed, decode(scheme, &em, out[0..10]));
+    try expect.failure(error.DecryptionFailed, decode(.{ .hash = .sha256, .mgf_hash = .sha1, .label = "other" }, &em, &out));
+    try expect.failure(error.DecryptionFailed, decode(scheme, &em, out[0..10]));
     // The longest message, and the empty one.
     const longest: [256 - 66]u8 = @splat(0x33);
     try encode(scheme, &longest, &seed, &em);
-    try testing.expectEqualSlices(u8, &longest, try decode(scheme, &em, &out));
-    try testing.expectError(error.MessageTooLong, encode(scheme, longest ++ "x", &seed, &em));
+    try expect.equalSlices(u8, &longest, try decode(scheme, &em, &out));
+    try expect.failure(error.MessageTooLong, encode(scheme, longest ++ "x", &seed, &em));
     try encode(scheme, "", &seed, &em);
-    try testing.expectEqual(@as(usize, 0), (try decode(scheme, &em, &out)).len);
+    try expect.equal(@as(usize, 0), (try decode(scheme, &em, &out)).len);
 }
 
 test {

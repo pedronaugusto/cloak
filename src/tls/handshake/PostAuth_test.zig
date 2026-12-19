@@ -1,6 +1,7 @@
 //! The post-handshake exchange alone; the connection-level tests are in `PostAuth_test.zig` of
 //! `src/tls` and the failure catalogue.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const PostAuth = @import("PostAuth.zig");
 const Transcripts = @import("Transcripts.zig");
 
@@ -18,21 +19,21 @@ test "C10 post-handshake requests carry their own context, one outstanding at a 
     defer post.deinit();
     var buf: [256]u8 = undefined;
     const first = try post.request(&buf);
-    try std.testing.expectEqual(@as(u64, 1), first.number);
+    try expect.equal(@as(u64, 1), first.number);
     // The context is the request's number: unique on the connection.
-    try std.testing.expectEqualSlices(u8, &.{ 13, 0, 0 }, first.message[0..3]);
-    try std.testing.expectEqualSlices(u8, &.{ 8, 0, 0, 0, 0, 0, 0, 0, 1 }, first.message[4..13]);
+    try expect.equalSlices(u8, &.{ 13, 0, 0 }, first.message[0..3]);
+    try expect.equalSlices(u8, &.{ 8, 0, 0, 0, 0, 0, 0, 0, 1 }, first.message[4..13]);
     post.publish();
-    try std.testing.expectError(error.RequestOutstanding, post.request(&buf));
-    try std.testing.expectEqual(PostAuth.Outcome{ .generation = 0, .authenticated = false }, post.result());
+    try expect.failure(error.RequestOutstanding, post.request(&buf));
+    try expect.equal(PostAuth.Outcome{ .generation = 0, .authenticated = false }, post.result());
 }
 
 test "C10 post-handshake auth is a stream's: QUIC and datagrams refuse the options" {
     const Hello = @import("Hello.zig");
     const Server = @import("Server.zig");
     try Hello.validate(.{ .post_handshake_auth = true });
-    try std.testing.expectError(error.InvalidOptions, Hello.validate(.{ .post_handshake_auth = true, .transport = .quic, .alpn = &.{"h3"} }));
-    try std.testing.expectError(error.InvalidOptions, Hello.validate(.{ .post_handshake_auth = true, .transport = .datagram }));
+    try expect.failure(error.InvalidOptions, Hello.validate(.{ .post_handshake_auth = true, .transport = .quic, .alpn = &.{"h3"} }));
+    try expect.failure(error.InvalidOptions, Hello.validate(.{ .post_handshake_auth = true, .transport = .datagram }));
     const gpa = std.testing.allocator;
     const pki = @import("../../testing/Peer.zig").pki;
     const certificates = @import("../../certificates.zig");
@@ -42,7 +43,7 @@ test "C10 post-handshake auth is a stream's: QUIC and datagrams refuse the optio
     defer identity.deinit();
     const credentials = [_]Server.Credential{.{ .identity = identity }};
     for ([_]@FieldType(Server.Options, "transport"){ .quic, .datagram }) |transport| {
-        try std.testing.expectError(error.InvalidOptions, Server.init(gpa, .{ .credentials = &credentials, .transport = transport, .alpn = &.{"h3"}, .post_handshake_auth = true }));
+        try expect.failure(error.InvalidOptions, Server.init(gpa, .{ .credentials = &credentials, .transport = transport, .alpn = &.{"h3"}, .post_handshake_auth = true }));
     }
     const server = try Server.init(gpa, .{ .credentials = &credentials, .post_handshake_auth = true });
     server.deinit();

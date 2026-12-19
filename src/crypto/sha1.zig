@@ -4,6 +4,7 @@
 //! streaming shape and padding are std's; only the compression differs. SHA-1's collisions do
 //! not touch these uses: an HMAC and a KDF need its preimage resistance alone.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const builtin = @import("builtin");
 const instructions = @import("sha1/armv8.zig");
 
@@ -198,15 +199,15 @@ test "SHA-1 matches std's over every length across three blocks, split and whole
         var theirs: [20]u8 = undefined;
         Sha1.hash(input[0..len], &ours, .{});
         std.crypto.hash.Sha1.hash(input[0..len], &theirs, .{});
-        try std.testing.expectEqualSlices(u8, &theirs, &ours);
+        try expect.equalSlices(u8, &theirs, &ours);
         var split = Sha1.init(.{});
         split.update(input[0 .. len / 3]);
         split.update(input[len / 3 .. len]);
         split.final(&ours);
-        try std.testing.expectEqualSlices(u8, &theirs, &ours);
+        try expect.equalSlices(u8, &theirs, &ours);
     }
     // FIPS 180-2's "abc".
     var abc: [20]u8 = undefined;
     Sha1.hash("abc", &abc, .{});
-    try std.testing.expectEqualSlices(u8, "\xa9\x99\x3e\x36\x47\x06\x81\x6a\xba\x3e\x25\x71\x78\x50\xc2\x6c\x9c\xd0\xd8\x9d", &abc);
+    try expect.equalSlices(u8, "\xa9\x99\x3e\x36\x47\x06\x81\x6a\xba\x3e\x25\x71\x78\x50\xc2\x6c\x9c\xd0\xd8\x9d", &abc);
 }

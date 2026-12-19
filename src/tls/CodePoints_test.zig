@@ -4,6 +4,7 @@
 //! never taken from a caller's options, a peer's selection or a sealed ticket; a peer's list may
 //! carry any number (GREASE, RFC 8701), and the rest of it is answered.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const tls = @import("../tls.zig");
 const Hello = @import("handshake/Hello.zig");
 const Messages12 = @import("handshake/Messages12.zig");
@@ -50,13 +51,13 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist (open code po
 
 test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist (open code points: options)" {
     // Listed beside ones it speaks, a number cloak does not speak is refused, at either end.
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_groups = &.{ .x25519, ffdhe2048 } }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_groups = &.{ ffdhe2048, .x25519 } }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = &.{ .aes_128_gcm_sha256, ccm8 } }));
-    try std.testing.expectError(error.InvalidOptions, Duo.init(gpa, .{ .server_suites = &.{ @fromBackingInt(@intCast(grease)), .aes_128_gcm_sha256 } }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_groups = &.{ .x25519, ffdhe2048 } }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_groups = &.{ ffdhe2048, .x25519 } }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_suites = &.{ .aes_128_gcm_sha256, ccm8 } }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_suites = &.{ @fromBackingInt(@intCast(grease)), .aes_128_gcm_sha256 } }));
     // Not even as the only TLS 1.2 or TLS 1.3 suite, where it would count toward a version.
-    try std.testing.expectError(error.InvalidOptions, Hello.validate(.{ .suites = &.{ .aes_128_gcm_sha256, @fromBackingInt(@intCast(0xc009)) } }));
-    try std.testing.expectError(error.InvalidOptions, Hello.validate(.{ .transport = .datagram, .srtp = &.{ .aes128_cm_hmac_sha1_80, srtp_null } }));
+    try expect.failure(error.InvalidOptions, Hello.validate(.{ .suites = &.{ .aes_128_gcm_sha256, @fromBackingInt(@intCast(0xc009)) } }));
+    try expect.failure(error.InvalidOptions, Hello.validate(.{ .transport = .datagram, .srtp = &.{ .aes128_cm_hmac_sha1_80, srtp_null } }));
     try Hello.validate(.{ .transport = .datagram, .srtp = &.{.aes128_cm_hmac_sha1_80} });
 }
 
@@ -80,10 +81,10 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist (open code po
     _ = try Hello.server(serverHello(&buffer, null, null), "", &shares, .{}, .{});
     // A ServerHello selecting a suite or group cloak does not speak (so never offered).
     for ([_]u16{ grease, @backingInt(ccm8), 0x0000 }) |suite| {
-        try std.testing.expectError(error.UnofferedSelection, Hello.server(serverHello(&buffer, suite, null), "", &shares, .{}, .{}));
+        try expect.failure(error.UnofferedSelection, Hello.server(serverHello(&buffer, suite, null), "", &shares, .{}, .{}));
     }
     for ([_]u16{ grease, @backingInt(ffdhe2048) }) |group| {
-        try std.testing.expectError(error.UnofferedSelection, Hello.server(serverHello(&buffer, null, group), "", &shares, .{}, .{}));
+        try expect.failure(error.UnofferedSelection, Hello.server(serverHello(&buffer, null, group), "", &shares, .{}, .{}));
     }
     // A TLS 1.2 ServerKeyExchange on a group cloak does not speak.
     var params_buf: [64]u8 = undefined;
@@ -91,17 +92,17 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist (open code po
     for ([_]tls.Group{ ffdhe2048, @fromBackingInt(@intCast(grease)) }) |group| {
         const params = try Messages12.buildParams(&params_buf, group, &share);
         const ske = try Messages12.buildServerKeyExchange(&ske_buf, params, 0x0403, "sig");
-        try std.testing.expectError(error.IllegalParameter, Messages12.serverKeyExchange(ske));
+        try expect.failure(error.IllegalParameter, Messages12.serverKeyExchange(ske));
     }
     // A CertificateVerify or ServerKeyExchange signed under a scheme cloak does not speak, even
     // when a caller's list names it.
     const offered = [_]tls.SignatureScheme{ sha1, @fromBackingInt(@intCast(grease)), .ecdsa_p256_sha256 };
     for ([_]u16{ @backingInt(sha1), grease }) |scheme| {
-        try std.testing.expectError(error.UnofferedScheme, Possession.verify(scheme, &offered, pki.p256, "content", "signature"));
-        try std.testing.expectError(error.UnofferedScheme, Possession.verifyMessage12(scheme, &offered, (try certificates.certificate.parse(pki.p256, .{})).public_key, "content", "signature"));
-        try std.testing.expectError(error.UnofferedScheme, Possession.verifyDigest12(scheme, &offered, (try certificates.certificate.parse(pki.p256, .{})).public_key, &@as([32]u8, @splat(0)), "signature"));
+        try expect.failure(error.UnofferedScheme, Possession.verify(scheme, &offered, pki.p256, "content", "signature"));
+        try expect.failure(error.UnofferedScheme, Possession.verifyMessage12(scheme, &offered, (try certificates.certificate.parse(pki.p256, .{})).public_key, "content", "signature"));
+        try expect.failure(error.UnofferedScheme, Possession.verifyDigest12(scheme, &offered, (try certificates.certificate.parse(pki.p256, .{})).public_key, &@as([32]u8, @splat(0)), "signature"));
         const leaf = try certificates.certificate.parse(pki.p256, .{});
-        try std.testing.expectError(error.UnofferedScheme, Possession.bind(@fromBackingInt(@intCast(scheme)), leaf.public_key));
+        try expect.failure(error.UnofferedScheme, Possession.bind(@fromBackingInt(@intCast(scheme)), leaf.public_key));
     }
 }
 
@@ -115,8 +116,8 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist (open code po
     }, .{});
     defer pair.deinit();
     try pair.run();
-    try std.testing.expectEqual(tls.Group.x25519, pair.conn.info().?.group);
-    try std.testing.expectEqual(@as(u16, 0x0403), pair.client.certificate_verify_scheme);
+    try expect.equal(tls.Group.x25519, pair.conn.info().?.group);
+    try expect.equal(@as(u16, 0x0403), pair.client.certificate_verify_scheme);
 }
 
 test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist (open code points: a sealed ticket)" {
