@@ -4,11 +4,14 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-20
+
 ### Changed
 
 - Development on preflight 0.23.1, the workflow generated for it; `site` in ci/preflight.json says what the package
   is in a release's `site.json`.
 - Development on preflight 0.21.1, the workflow generated for it. ci/workflow.json gives the Linux release legs' measured seconds (`legs_seconds`, from the latest nightly) in place of `release_legs`, which preflight 0.21 refuses; each tier folds the legs into the fewest jobs they fit.
+- Pins aegis 0.5.1, ladar 0.1.2 and almanac 0.1.1.
 
 ## [0.25.0] - 2026-12-19
 
