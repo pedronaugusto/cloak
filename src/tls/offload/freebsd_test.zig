@@ -302,6 +302,10 @@ fn cipherOf(suite: Suite) Keys.Cipher {
 /// The sizes each direction carries: a byte, a typical record, a full 2^14-byte record and one
 /// byte past it, which takes two.
 const sizes = [_]usize{ 1, 1200, 1 << 14, (1 << 14) + 1 };
+/// The records each of `sizes` is carried in, in order: one each, but the last, a full record and
+/// its one byte. Constants the binary holds: a slice of a literal the test built at run time
+/// would point into the frame that built it.
+const size_records = [_][]const usize{ &.{1}, &.{1200}, &.{1 << 14}, &.{ 1 << 14, 1 } };
 
 /// What a record of k plaintext bytes costs a key's AEAD limit, σ + q in 16-byte blocks (design
 /// C9.1): its blocks with TLS 1.3's inner type, and one for the tag's mask.
@@ -309,14 +313,6 @@ fn cost(version: Keys.Version, lengths: []const usize) u64 {
     var total: u64 = 0;
     for (lengths) |k| total += (k + @intFromBool(version == .tls13) + 15) / 16 + 1;
     return total;
-}
-
-fn records(size: usize) []const usize {
-    return switch (size) {
-        1 << 14 => &.{1 << 14},
-        (1 << 14) + 1 => &.{ 1 << 14, 1 },
-        else => &.{size},
-    };
 }
 
 fn run(suite: Suite) !void {
@@ -344,13 +340,13 @@ fn run(suite: Suite) !void {
     // What the server hands the kernel to seal, and what the records the client opened cost.
     var handed: u64 = 0;
     var spent: u64 = 0;
-    for (sizes, 0..) |size, round| {
+    for (sizes, size_records, 0..) |size, records, round| {
         for (message[0..size], 0..) |*b, i| b.* = @truncate(i *% 31 +% round);
         // The client's records, opened by the kernel: one a recvmsg, each whole.
         lengths.clearRetainingCapacity();
         try clientSends(duo, tcp.client, message[0..size], &sealed);
         try expect.equalSlices(u8, message[0..size], try serverReads(duo, tcp.server, size, &out, &lengths, &opened));
-        try expect.equalSlices(usize, records(size), lengths.items);
+        try expect.equalSlices(usize, records, lengths.items);
         // The kernel's records, sealed from a write of the server's plaintext and opened by the
         // client: within 2^14 bytes each, a full one at 2^14.
         lengths.clearRetainingCapacity();
@@ -358,7 +354,7 @@ fn run(suite: Suite) !void {
         try writeAll(tcp.server, message[0..size]);
         handed += size;
         try expect.equalSlices(u8, message[0..size], try client_end.read(duo, size, &out, &lengths));
-        try expect.equalSlices(usize, records(size), lengths.items);
+        try expect.equalSlices(usize, records, lengths.items);
         spent += cost(version, lengths.items);
     }
     // sendfile through the kernel's write keys: a file of more than two records, from the
