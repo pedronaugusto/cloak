@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- A server that asks for certificates after the handshake is refused at init when its `peer_schemes` leave a TLS 1.3
+  request nothing to name, or its `client_verify` limits allow no certificate.
 - A client answers a post-handshake CertificateRequest whose context is as long as 255 bytes with any certificate it
   holds, an ML-DSA-87 one included.
 - A certificate with an empty subject passes a CA's directoryName constraints, which apply to a subject that is not

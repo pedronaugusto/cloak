@@ -381,13 +381,15 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Server {
     if (options.credentials.len > 32 or (options.credentials.len == 0 and options.external_psk == null)) return error.InvalidOptions;
     if (options.require_pq_auth and (options.client_auth != .required or options.client_verify == .none)) return error.InvalidOptions;
     // The schemes taken from a client leave a CertificateRequest of some version it speaks
-    // something to list; a handshake of a version left none ends there (`NoSignatureScheme`).
+    // something to list; a handshake of a version left none ends there (`NoSignatureScheme`). A
+    // request after the handshake is TLS 1.3's.
     if (options.peer_schemes.len > Hello.max_peer_schemes) return error.InvalidOptions;
-    if (options.peer_schemes.len != 0 and options.client_auth != .none) {
+    const asks = options.client_auth != .none or options.post_handshake_auth;
+    if (options.peer_schemes.len != 0 and asks) {
         var taken: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
         const takes13 = @backingInt(options.max_version) >= @backingInt(Version.tls13) and Hello.peerSchemes(options.peer_schemes, Hello.verifySchemes(.{ .require_pq_auth = options.require_pq_auth }), &taken).len != 0;
         const takes12 = @backingInt(options.min_version) <= @backingInt(Version.tls12) and Hello.peerSchemes(options.peer_schemes, &Hello.schemes12_verify, &taken).len != 0;
-        if (!takes13 and !takes12) return error.InvalidOptions;
+        if (!takes13 and (!takes12 or options.post_handshake_auth)) return error.InvalidOptions;
     }
     switch (options.client_verify) {
         .raw_key, .leaf_key => |pinned| if (pinned.pins.len == 0 or pinned.pins.len > Verify.Pins.max_pins or options.client_auth == .none) return error.InvalidOptions,
@@ -405,7 +407,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Server {
         if (credential.ocsp.len != 0 and (credential.ocsp.len > Credential.max_ocsp or credential.identity.form() != .x509 or !ocspResponse(credential.ocsp))) return error.InvalidOptions;
     }
     if (options.accept_delegated and (options.client_auth == .none or options.client_verify != .full or options.max_version != .tls13)) return error.InvalidOptions;
-    if (options.client_auth != .none and options.client_verify == .full and bound.none(options.client_verify.full.limits.certificates)) return error.InvalidOptions;
+    if (asks and options.client_verify == .full and bound.none(options.client_verify.full.limits.certificates)) return error.InvalidOptions;
     if (options.limits.message < 1024 or options.limits.handshake < options.limits.message or options.limits.certificates == 0) return error.InvalidOptions;
     // The TLS 1.2 PSK suites are spoken only with provisioned keys to complete them.
     for (options.suites) |suite| if (suite.tls12()) |s12| if (s12.authentication() == .psk and options.external_psk == null) return error.InvalidOptions;

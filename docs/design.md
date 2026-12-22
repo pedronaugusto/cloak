@@ -832,9 +832,9 @@ preferences, the lists a FIPS or CNSA policy allows): they then restrict and reo
 for the version and never add to them, in the hello's signature_algorithms, every
 CertificateRequest, and every check of the peer's CertificateVerify or ServerKeyExchange; a list
 that leaves a hello, or a CertificateRequest of a version the server speaks, nothing to name is
-refused at init (a server's needs one version it speaks to name some; a handshake of a version
-its list leaves nothing ends with handshake_failure). `Info.peer_scheme` names the scheme the peer proved possession under
-in the handshake (null when it signed nothing, a resumption among them). `Info.credential` names the
+refused at init (a server's needs one version it speaks to name some, TLS 1.3 when it asks after
+the handshake; a handshake of a version its list leaves nothing ends with handshake_failure).
+`Info.peer_scheme` names the scheme the peer proved possession under in the handshake (null when it signed nothing, a resumption among them). `Info.credential` names the
 credential each end presented by its index (the server's answer, a client's to a
 CertificateRequest), null on a resumption, a provisioned key or an empty client Certificate;
 TLS 1.2 weighs a credential while choosing the suite and drops it when a ticket or a key then

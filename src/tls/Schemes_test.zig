@@ -115,6 +115,10 @@ test "C2 the schemes taken from the peer must leave some to list" {
     // handshake of a version its list leaves nothing ends with handshake_failure.
     const sha1: Hello.SignatureScheme = @fromBackingInt(0x0201);
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_auth = .optional, .server_peer_schemes = &.{sha1} }));
+    // So does one asking after the handshake, in TLS 1.3 whatever else it speaks.
+    for ([_]@FieldType(Duo.Options, "client_auth"){ .none, .optional }) |auth| {
+        try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_auth = auth, .server_post_auth = true, .server_peer_schemes = &.{.rsa_pkcs1_sha256} }));
+    }
     // The server speaks both versions, and SHA-512 PSS leaves its TLS 1.2 request nothing.
     const tls12 = try Duo.init(gpa, .{ .client_max = .tls12, .client_auth = .optional, .server_peer_schemes = &.{.rsa_pss_rsae_sha512} });
     defer tls12.deinit();
