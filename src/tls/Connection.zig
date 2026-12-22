@@ -471,10 +471,12 @@ fn errorOf(code: Failure) ?Error {
     return @errorCast(@errorFromInt(@backingInt(code)));
 }
 
-/// Records the first failure; a later one, from the other half, keeps it.
-fn recordFailure(self: *Connection, err: Error) void {
-    _ = self.failure.cmpxchgStrong(.none, @fromBackingInt(@intFromError(err)), .acq_rel, .acquire);
+/// Records the first failure; a later one, from the other half, keeps it. Returns whether this
+/// is the first.
+fn recordFailure(self: *Connection, err: Error) bool {
+    const earlier = self.failure.cmpxchgStrong(.none, @fromBackingInt(@intFromError(err)), .acq_rel, .acquire);
     self.phase_now.store(.failed, .release);
+    return earlier == null;
 }
 
 /// Whether the server asked this client for a certificate (or this server asks its client for
@@ -585,26 +587,37 @@ fn alerts(err: Error) bool {
 
 /// A failure of the read half (or of the handshake): it ends the connection. Before the
 /// handshake completes one task holds both halves, and the fatal alert goes out now; after it,
-/// the alert is owed to the write half, which sends it at its next call and erases its keys.
+/// the alert is owed to the write half, which sends it at its next call and erases its keys. The
+/// failure and what it owes are published together, under the lock the write half takes both
+/// under: one that sees the failure has its alert. A failure after the write half's own owes no
+/// alert, since the write half sent the connection's.
 fn failRead(self: *Connection, err: Error) void {
     @setRuntimeSafety(true);
     if (!self.split) return self.failWhole(err);
     if (self.phase() == .failed and self.rx == null) return;
-    self.recordFailure(err);
-    if (alerts(err)) self.owed_alert.store(.of(self.alertFor(err)), .release);
-    self.addOwed(if (alerts(err)) owe_fatal | owe_teardown else owe_teardown);
+    {
+        var held = self.owed.acquire();
+        defer held.deinit();
+        var bits = owe_teardown;
+        if (self.recordFailure(err) and alerts(err)) {
+            self.owed_alert.store(.of(self.alertFor(err)), .release);
+            bits |= owe_fatal;
+        }
+        held.value().* |= bits;
+    }
     if (self.rx) |*p| p.deinit();
     self.rx = null;
     self.plain_kind = null;
 }
 
 /// A failure of the write half ends the connection: one fatal alert under the write keys while
-/// they last, then they are erased. The read half sees the failure at its next call.
+/// they last, then they are erased. The read half sees the failure at its next call. When the
+/// read half failed first, the alert that goes out is the one it owes.
 fn failWrite(self: *Connection, err: Error) void {
     @setRuntimeSafety(true);
     if (!self.split) return self.failWhole(err);
     if (self.phase() == .failed and self.tx == null) return;
-    self.recordFailure(err);
+    if (!self.recordFailure(err)) return self.writeOwed();
     if (alerts(err) and self.tx != null) self.sendAlert(2, self.alertFor(err));
     if (self.tx) |*p| p.deinit();
     self.tx = null;
@@ -615,7 +628,7 @@ fn failWrite(self: *Connection, err: Error) void {
 fn failWhole(self: *Connection, err: Error) void {
     @setRuntimeSafety(true);
     if (self.phase() == .failed) return;
-    self.recordFailure(err);
+    _ = self.recordFailure(err);
     if (alerts(err)) self.sendAlert(2, self.alertFor(err));
     if (self.rx) |*p| p.deinit();
     if (self.tx) |*p| p.deinit();
@@ -645,17 +658,21 @@ fn writeAlert(self: *Connection, level: u8, alert: Alert) Error!void {
 /// KeyUpdate answering or asking for one, a warning no_renegotiation.
 fn writeOwed(self: *Connection) void {
     @setRuntimeSafety(true);
-    const bits = bits: {
+    // The phase is read under the lock the read half fails under: a failure seen here has what it
+    // owes in `bits`, and one that comes later leaves the keys for the call that writes its alert.
+    const bits, const failed = taken: {
         var held = self.owed.acquire();
         defer held.deinit();
-        const taken = held.value().*;
+        const owing = held.value().*;
         held.value().* = 0;
-        break :bits taken;
+        break :taken .{ owing, self.phase() == .failed };
     };
     if (bits & owe_fatal != 0) {
-        if (self.tx != null) self.sendAlert(2, self.owed_alert.load(.acquire).alert().?);
+        if (self.tx != null) {
+            self.sendAlert(2, self.owed_alert.load(.acquire).alert().?);
+        } else self.alert_unsent.store(@fromBackingInt(@intFromError(@as(Error, error.Closed))), .release);
     }
-    if (self.phase() == .failed) {
+    if (failed) {
         if (self.tx) |*p| p.deinit();
         self.tx = null;
         return;

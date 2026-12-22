@@ -7,8 +7,11 @@ const aegis = @import("aegis");
 const tasks = @import("shakedown").tasks;
 const certificates = @import("../certificates.zig");
 const Session = @import("Session.zig");
+const Connection = @import("Connection.zig");
+const Alert = @import("wire/Alert.zig").Alert;
 const Server = @import("handshake/Server.zig");
 const Suite = @import("crypto/Suite.zig").Suite;
+const Duo = @import("../testing/Duo.zig");
 const Pipe = @import("../testing/Pipe.zig");
 const pki = @import("../testing/Peer.zig").pki;
 
@@ -228,4 +231,45 @@ test "C5 sessions over std.Io resume: the client keeps the server's tickets as i
         try expect.equal(round == 1, resumed);
         try expect.equal(round == 1, server.resumed);
     }
+}
+
+/// Takes a record that does not open, as the reading task.
+fn receiveDamaged(conn: *Connection, wire: []const u8) !void {
+    try expect.failure(error.BadRecord, conn.receive(wire));
+}
+
+test "C4 a read failure is seen by the writing task together with the alert it owes" {
+    const io = std.testing.io;
+    const duo = try Duo.init(std.testing.allocator, .{});
+    defer duo.deinit();
+    try duo.handshake();
+    try expect.equal(@as(usize, 7), try duo.client.send("damaged"));
+    var buffer: [64]u8 = undefined;
+    const sealed = duo.client.output();
+    const wire = buffer[0..sealed.len];
+    @memcpy(wire, sealed);
+    duo.client.acknowledge(sealed.len);
+    wire[wire.len - 1] ^= 1;
+    const server = &duo.server;
+    // While the lock on what the read half owes is held, the reading task has published nothing:
+    // a writing task that saw the failure then would find no alert owed and drop its keys.
+    var held = server.owed.acquire();
+    var reading = io.concurrent(receiveDamaged, .{ server, wire }) catch |err| {
+        held.deinit();
+        return err;
+    };
+    for (0..50) |_| {
+        if (server.phase() == .failed) break;
+        io.sleep(.fromMilliseconds(1), .awake) catch break;
+    }
+    const early = server.phase() == .failed;
+    held.deinit();
+    try reading.await(io);
+    try std.testing.expect(!early);
+    // The writing task's next call finds the failure and its alert, and the peer reads it.
+    try expect.failure(error.Closed, server.send("late"));
+    try expect.failure(error.PeerAlert, duo.client.receive(server.output()));
+    try expect.equal(@as(?Alert, .bad_record_mac), duo.client.diagnostics().alert_received);
+    try expect.equal(@as(?Alert, .bad_record_mac), server.diagnostics().alert_sent);
+    try expect.equal(@as(?Connection.Error, null), server.diagnostics().alert_unsent);
 }
