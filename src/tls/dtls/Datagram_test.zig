@@ -149,6 +149,34 @@ test "C8 a server on a validated path and one held to three times what it receiv
     }
 }
 
+test "C8 a server that sent an unproven address all it may names no time that has passed, and goes on with the next datagram" {
+    const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .admission = .unvalidated });
+    defer pair.deinit();
+    const client = &pair.client.dtls;
+    const server = &pair.server.dtls;
+    var out: [2048]u8 = undefined;
+    try pair.serveClient();
+    while (try client.send(&out, pair.now)) |datagram| try server.receive(datagram, pair.now);
+    try pair.serveServer();
+    while (try server.send(&out, pair.now)) |_| {}
+    // Its answer took the whole allowance; then the hello's first fragment comes again, empty,
+    // which DTLS 1.3 ACKs a while later.
+    server.sent_bytes = 3 * server.received_bytes;
+    const again: [12]u8 = .{ 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0 };
+    var record: [64]u8 = undefined;
+    try server.receive(try Record.plaintext(.handshake, 40, &again, &record), pair.now);
+    try std.testing.expect(server.ack_at != null);
+    // Each time named lies ahead, and once the flight is due with nothing allowed there is none.
+    while (server.timeout()) |when| {
+        try std.testing.expect(when.nanoseconds > pair.now.nanoseconds);
+        pair.now = when;
+        try std.testing.expect(try server.send(&out, pair.now) == null);
+    }
+    try expect.equal(Datagram.Phase.handshaking, server.phase());
+    try pair.run();
+    try carriesData(pair);
+}
+
 test "C8 DTLS 1.3 key updates, either side and both, move both ends to the next epochs" {
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only });
     defer pair.deinit();

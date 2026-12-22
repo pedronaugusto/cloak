@@ -1723,10 +1723,18 @@ pub fn read(self: *Datagram) ?[]const u8 {
 
 // ---------------------------------------------------------------- sending
 
+/// The most bytes `send` may write now: an unproven address gets three times what it sent, and no
+/// more (RFC 9147 section 5.1).
+fn allowance(self: *const Datagram) usize {
+    if (self.validated) return std.math.maxInt(usize);
+    return (3 *| self.received_bytes) -| self.sent_bytes;
+}
+
 /// When `send` must be called again: to retransmit, if a flight waits on the peer, or to ACK.
+/// While an unproven address has had all it may get, only its next datagram lets anything go.
 pub fn timeout(self: *const Datagram) ?std.Io.Timestamp {
     if (self.phase_now == .failed or self.transmitting()) return null;
-    var earliest: ?std.Io.Timestamp = self.ack_at;
+    var earliest: ?std.Io.Timestamp = if (self.allowance() < min_mtu) null else self.ack_at;
     for (self.flights) |slot| if (slot) |flight| if (flight.deadline) |when| {
         if (earliest == null or when.compare(.lt, earliest.?)) earliest = when;
     };
@@ -1760,14 +1768,9 @@ pub fn send(self: *Datagram, out: []u8, now: std.Io.Timestamp) Error!?[]u8 {
     self.retireExpired(now);
     for (&self.flights) |*slot| if (slot.*) |*flight| try self.expire(flight, now);
     if (self.phase_now == .failed) return null;
-    var budget: usize = self.mtu;
-    if (!self.validated) {
-        // An unproven address gets three times what it sent, and no more (RFC 9147 section 5.1).
-        const allowance = (3 *| self.received_bytes) -| self.sent_bytes;
-        if (allowance < min_mtu) return null;
-        budget = @min(budget, allowance);
-    }
-    const datagram = out[0..budget];
+    const allowed = self.allowance();
+    if (allowed < min_mtu) return null;
+    const datagram = out[0..@min(self.mtu, allowed)];
     var used: usize = 0;
     // The handshake's flight first, then the ACK (it answers the peer's flight, and a peer
     // waiting on it reads it before anything newer), then the post-handshake messages in the
