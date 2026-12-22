@@ -56,10 +56,11 @@ pub fn check(path: []const C.Certificate, now: i64, policy: T.RevocationPolicy, 
         }
     }
     const count = if (policy.coverage == .whole_path) path.len -| 1 else @min(path.len, 1);
-    if (policy.mode == .required) for (covered[0..count]) |ok| {
-        if (!ok) return error.MissingRevocation;
-    };
-    return .{ .status = if (expires != null) .good else .not_present, .expires = expires, .scts = scts };
+    // Evidence for another certificate of the path is validated and bounds the receipt, and says
+    // nothing of the ones the policy covers.
+    const complete = count != 0 and std.mem.allEqual(bool, covered[0..count], true);
+    if (policy.mode == .required and count != 0 and !complete) return error.MissingRevocation;
+    return .{ .status = if (complete) .good else .not_present, .expires = expires, .scts = scts };
 }
 fn fresh(this: i64, next: ?i64, now: i64, policy: T.RevocationPolicy) Error!i64 {
     @setRuntimeSafety(true);

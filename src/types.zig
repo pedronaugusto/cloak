@@ -90,6 +90,9 @@ pub const Purpose = enum {
 pub const Mode = enum { full, none };
 pub const Revocation = enum { off, if_present, required };
 pub const Coverage = enum { leaf, whole_path };
+/// `good` when evidence covers every certificate the policy's `coverage` names, `not_present` when
+/// it does not (an answer for the intermediate alone, under `.leaf`), `unchecked` when revocation
+/// is off.
 pub const RevocationStatus = enum { unchecked, not_present, good };
 pub const RevocationPolicy = struct {
     mode: Revocation = .if_present,

@@ -3,6 +3,7 @@ const expect = @import("shakedown").expect;
 const C = @import("../certificate.zig");
 const D = @import("../wire/Der.zig");
 const R = @import("revocation.zig");
+const T = @import("../types.zig");
 const testdata = @import("testdata");
 test "revocation work requires a bounded selected path" {
     try expect.failure(error.VerificationLimit, R.check(&.{}, 0, .{}, .{}));
@@ -63,4 +64,26 @@ test "F22 catalogue_revocation_matching_entry_and_responder (signed responses se
         try expect.failure(error.Revoked, R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{response} }));
     }
     try expect.failure(error.InvalidRevocation, R.check(&path, now, .{ .mode = .required }, .{ .ocsp = &.{testdata.file("verify/fixtures/catalogue/unrelated.ocsp")} }));
+}
+
+test "the revocation status is good only when evidence covers every certificate the policy names" {
+    const offline = [_]C.Certificate{ try C.parse(testdata.file("verify/fixtures/offline/leaf.der"), .{}), try C.parse(testdata.file("verify/fixtures/offline/ca.der"), .{}) };
+    const vectors = [_]C.Certificate{ try C.parse(testdata.file("verify/fixtures/vectors/leaf.der"), .{}), try C.parse(testdata.file("verify/fixtures/vectors/p256.der"), .{}) };
+    const crl = testdata.file("verify/fixtures/offline/good.crl");
+    const ocsp = testdata.file("verify/fixtures/vectors/good.ocsp");
+    const crl_time = try std.fmt.parseInt(i64, testdata.file("verify/fixtures/offline/time.txt"), 10);
+    const ocsp_time = try std.fmt.parseInt(i64, testdata.file("verify/fixtures/vectors/time.txt"), 10);
+    // Each response covers the certificate its issuer signed, here in an intermediate's place
+    // below a leaf neither speaks of.
+    const under_crl = [_]C.Certificate{ vectors[0], offline[0], offline[1] };
+    const under_ocsp = [_]C.Certificate{ offline[0], vectors[0], vectors[1] };
+    for ([_]T.Coverage{ .leaf, .whole_path }) |coverage| {
+        const by_crl = try R.check(&under_crl, crl_time, .{ .coverage = coverage }, .{ .crls = &.{crl} });
+        try expect.equal(T.RevocationStatus.not_present, by_crl.status);
+        // What was read still bounds the verdict.
+        try std.testing.expect(by_crl.expires != null);
+        try expect.equal(T.RevocationStatus.not_present, (try R.check(&under_ocsp, ocsp_time, .{ .coverage = coverage }, .{ .ocsp = &.{ocsp} })).status);
+        try expect.failure(error.MissingRevocation, R.check(&under_crl, crl_time, .{ .mode = .required, .coverage = coverage }, .{ .crls = &.{crl} }));
+        try expect.equal(T.RevocationStatus.good, (try R.check(&offline, crl_time, .{ .coverage = coverage }, .{ .crls = &.{crl} })).status);
+    }
 }
