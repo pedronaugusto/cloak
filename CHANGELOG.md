@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- `tls.quic.Handshake`: the bytes of a `handshake_data` event stay in place until `ack` when a request is answered in
+  between, whatever the answer adds to the flight.
 - A server resumes a session only under the `peer_schemes` and `require_pq_auth` its ticket was issued under, as under
   the rest of its client-certificate policy, and a TLS 1.2 session only while its `groups` list the group the session
   agreed on.

@@ -705,7 +705,7 @@ pub fn flightBytes(self: *const Server, start: u32, len: u32) []const u8 {
 }
 
 pub fn recycle(self: *Server) void {
-    if (self.scratch) |scratch| scratch.flight.recycle();
+    if (self.scratch) |scratch| scratch.flight.recycle(self.gpa);
 }
 
 /// Queues `emit`, which carries no secret.

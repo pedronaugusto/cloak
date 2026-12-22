@@ -57,6 +57,59 @@ test "C3 quic server events install a level before data is sent at it" {
     try expect.equalSlices(u8, "pdwrddddwra", pair.server.events.items);
 }
 
+/// Runs the server of `pair`, whose key is held elsewhere, until its flight waits for the
+/// signature, none of it taken: the signing request.
+fn untilSign(pair: *QuicLoop(.aes_128_gcm_sha256)) !Handshake.Request {
+    _ = try pair.service(&pair.client);
+    _ = try pair.drain(&pair.client, &pair.server);
+    const hello = pair.server.inbox[0].items;
+    try expect.equal(hello.len, try pair.server.hs.receive(.initial, hello));
+    pair.server.inbox[0].clearRetainingCapacity();
+    // The client's transport parameters, accepted; then the flight's entropy.
+    _ = try pair.drain(&pair.server, &pair.client);
+    const drawn = pair.server.hs.request().?;
+    var bytes: [512]u8 = undefined;
+    const entropy = bytes[0..drawn.service.entropy];
+    pair.rng.random().bytes(entropy);
+    try pair.server.hs.provide(drawn.token, .{ .entropy = entropy });
+    return pair.server.hs.request().?;
+}
+
+test "C3 quic handshake data lent to the caller stays until it is acknowledged, the signature provided meanwhile" {
+    const gpa = std.testing.allocator;
+    const P = QuicLoop(.aes_128_gcm_sha256);
+    // The room reserved for EncryptedExtensions is some 1 KiB past what they take: a long name
+    // keeps it within the buffer's first 4 KiB below.
+    const protocol: [120]u8 = @splat('h');
+    var options: loop_module.Options = .{ .external = true, .client_groups = &.{.x25519}, .server_groups = &.{.x25519}, .client_alpn = &.{&protocol}, .server_alpn = &.{&protocol}, .server_parameters = "" };
+    const taken = measured: {
+        const pair = try P.init(gpa, options);
+        defer pair.deinit();
+        _ = try untilSign(pair);
+        break :measured pair.server.hs.hs.state.server.scratch.?.flight.used;
+    };
+    // Parameters that leave less of the flight buffer's first 4 KiB than the signature takes.
+    const parameters: [4096]u8 = @splat(0x5a);
+    options.server_parameters = parameters[0 .. parameters.len - 60 - taken];
+    const pair = try P.init(gpa, options);
+    defer pair.deinit();
+    const signing = try untilSign(pair);
+    const flight = &pair.server.hs.hs.state.server.scratch.?.flight;
+    const storage = flight.buf.view().ptr;
+    const lent = pair.server.hs.next().?.handshake_data.bytes;
+    const before = try gpa.dupe(u8, lent);
+    defer gpa.free(before);
+    var signature: [128]u8 = undefined;
+    const length = try pair.sign(&pair.server, signing.service.sign.content, &signature);
+    try pair.server.hs.provide(signing.token, .{ .signature = signature[0..length] });
+    // The flight went on in a larger buffer, and what was lent did not move.
+    try std.testing.expect(flight.buf.view().ptr != storage);
+    try expect.equalSlices(u8, before, lent);
+    try std.testing.expect(pair.server.hs.next().?.handshake_data.bytes.ptr == lent.ptr);
+    try pair.run();
+    try std.testing.expect(pair.client.hs.info().?.peer_authenticated);
+}
+
 test "C3 quic server accepts a client certificate and rejects what is missing or untrusted" {
     {
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .mutual = true });

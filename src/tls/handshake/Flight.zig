@@ -219,6 +219,12 @@ len: usize = 0,
 /// The messages queued, which carry handshake plaintext.
 buf: Buffer = .{},
 used: usize = 0,
+/// A message was read out by `pop` and not recycled: its bytes may still be borrowed.
+lent: bool = false,
+/// The storage a lent message is borrowed from, kept until `recycle` once the flight went on in
+/// a larger one, and how much of the flight it holds.
+outgrown: Buffer = .{},
+outgrown_used: usize = 0,
 
 /// Queues `emit`, which carries no secret.
 pub fn push(self: *Flight, emit: Emit) error{QueueFull}!void {
@@ -244,6 +250,7 @@ pub fn pop(self: *Flight, out: *Emit) bool {
     const slot = &self.queue[self.head];
     moveEmit(&slot.*.?, out);
     slot.* = null;
+    if (out.* == .message) self.lent = true;
     self.head = (self.head + 1) % self.queue.len;
     self.len -= 1;
     return true;
@@ -254,13 +261,21 @@ pub fn pending(self: *const Flight) bool {
 }
 
 /// Room for `want` more bytes at the end of the flight buffer, within `cap`. A flight past it is
-/// this end's own output: QueueFull, an internal error, never the peer's.
+/// this end's own output: QueueFull, an internal error, never the peer's. The bytes of a lent
+/// message stay where they are.
 pub fn reserve(self: *Flight, gpa: std.mem.Allocator, want: usize, cap: usize) Error![]u8 {
     @setRuntimeSafety(true);
     const needed = aegis.int.Checked(usize).init(self.used).add(want) catch return error.QueueFull;
     if (needed.compare(.init(self.buf.view().len)) == .gt) {
         if (needed.compare(.init(cap)) == .gt) return error.QueueFull;
-        _ = try self.buf.ensure(gpa, @min(cap, @max(needed.raw(), @max(4096, self.buf.view().len * 2))));
+        const size = @min(cap, @max(needed.raw(), @max(4096, self.buf.view().len * 2)));
+        if (self.lent and self.outgrown.view().len == 0) {
+            var grown: Buffer = .{};
+            @memcpy((try grown.ensure(gpa, size))[0..self.used], self.buf.view()[0..self.used]);
+            self.outgrown = self.buf;
+            self.outgrown_used = self.used;
+            self.buf = grown;
+        } else _ = try self.buf.ensure(gpa, size);
     }
     return self.buf.bytes()[self.used..];
 }
@@ -273,14 +288,20 @@ pub fn queueMessage(self: *Flight, epoch: Epoch, n: usize) error{QueueFull}!void
     self.used += n;
 }
 
-/// Bytes of a queued message; valid until `recycle` or the next reservation.
+/// Bytes of a message `pop` gave; valid until `recycle`, whatever is queued meanwhile, for a
+/// caller that recycles before it pops the next.
 pub fn bytes(self: *const Flight, start: u32, len: u32) []const u8 {
     @setRuntimeSafety(true);
-    return self.buf.view()[start..][0..len];
+    const held = if (@as(usize, start) + len <= self.outgrown_used) &self.outgrown else &self.buf;
+    return held.view()[start..][0..len];
 }
 
-/// Releases the buffer for reuse once every message queued so far was read.
-pub fn recycle(self: *Flight) void {
+/// Ends the loan of the messages read so far, and releases the buffer for reuse once every
+/// message queued so far was read.
+pub fn recycle(self: *Flight, gpa: std.mem.Allocator) void {
+    self.lent = false;
+    self.outgrown.free(gpa);
+    self.outgrown_used = 0;
     if (!self.pending()) self.used = 0;
 }
 
@@ -289,5 +310,6 @@ pub fn deinit(self: *Flight, gpa: std.mem.Allocator) void {
     @setRuntimeSafety(true);
     for (&self.queue) |*slot| if (slot.*) |*emit| eraseEmit(emit);
     self.buf.free(gpa);
+    self.outgrown.free(gpa);
     self.* = undefined;
 }

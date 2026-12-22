@@ -125,7 +125,8 @@ pub const ServerName = union(enum) {
     none,
 };
 
-/// A unit of work for the caller. Borrowed bytes stay valid until `ack`.
+/// A unit of work for the caller. Borrowed bytes stay valid until `ack`, a request answered
+/// meanwhile included; a failure alone ends them sooner, an `alert` taking the event's place.
 pub const Event = union(enum) {
     /// Handshake bytes to send as CRYPTO data at `level`. `flight_end` hints that nothing
     /// more is queued now: a scheduling hint, not a packet boundary.

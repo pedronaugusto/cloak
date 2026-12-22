@@ -1183,14 +1183,14 @@ pub fn pending(self: *const Client) bool {
     return scratch.flight.pending();
 }
 
-/// Bytes of a queued message; valid until `recycle` or the next input.
+/// Bytes of a message `pop` gave; valid until `recycle`.
 pub fn flightBytes(self: *const Client, start: u32, len: u32) []const u8 {
     return self.scratch.?.flight.bytes(start, len);
 }
 
 /// Releases the flight buffer for reuse once every message emitted so far was read.
 pub fn recycle(self: *Client) void {
-    if (self.scratch) |scratch| scratch.flight.recycle();
+    if (self.scratch) |scratch| scratch.flight.recycle(self.gpa);
 }
 
 /// RFC 8449: a server that answered record_size_limit bounds the records sealed for it, and the
