@@ -1262,6 +1262,38 @@ test "C8 a repeated flight is answered once, at its last message, however its re
     try expect.equal(@as(usize, 1), answers);
 }
 
+test "C8 a hello of any size comes again with the longest cookie of a HelloVerifyRequest" {
+    // Protocol names fill the hello past the 4 KiB its buffer starts at.
+    var names: [16][255]u8 = undefined;
+    var alpn: [names.len][]const u8 = undefined;
+    for (&names, &alpn, 0..) |*name, *protocol, i| {
+        name.* = @splat('a' + @as(u8, @intCast(i))); // sixteen names
+        protocol.* = name;
+    }
+    var lonely = try Datagram.client(gpa, .{ .identity = .none, .verify = .none, .alpn = &alpn });
+    defer lonely.deinit();
+    const now: std.Io.Timestamp = .fromNanoseconds(0);
+    var buffer: [2048]u8 = @splat(0x5a);
+    while (lonely.request()) |request| try lonely.provide(request.token, .{ .entropy = buffer[0..request.service.entropy] });
+    while (try lonely.send(&buffer, now)) |_| {}
+    const cookie: [255]u8 = @splat(0xc0);
+    var request_buf: [300]u8 = undefined;
+    const message = try @import("../handshake/Hello.zig").buildHelloVerify(&request_buf, &cookie);
+    // The whole message as one fragment: type and length, message_seq 0, offset 0, length.
+    var fragment: [12 + request_buf.len]u8 = undefined;
+    fragment[0..4].* = message[0..4].*;
+    @memset(fragment[4..9], 0);
+    fragment[9..12].* = message[1..4].*;
+    @memcpy(fragment[12..][0 .. message.len - 4], message[4..]);
+    var record: [400]u8 = undefined;
+    try lonely.receive(try Record.plaintext(.handshake, 0, fragment[0 .. 12 + message.len - 4], &record), now);
+    const again = (try lonely.send(&buffer, now)).?;
+    // The second hello, message_seq 1, with the cookie in the cookie field of its first fragment.
+    try expect.equal(@as(u8, 1), again[13]);
+    try expect.equal(@as(u16, 1), std.mem.readInt(u16, again[17..19], .big));
+    try std.testing.expect(std.mem.find(u8, again, &cookie) != null);
+}
+
 // ---------------------------------------------------------------- Encrypted Client Hello
 
 const EchKeys = @import("../../testing/EchKeys.zig");
@@ -1287,6 +1319,21 @@ test "C8 ECH over DTLS 1.3 accepted however the server meets its client: a state
         try exportersAgree(pair);
         try carriesData(pair);
     }
+}
+
+test "C8 ECH over DTLS 1.3, accepted or GREASE, with a connection ID of any length offered" {
+    var keys: EchKeys = undefined;
+    try keys.init(5, 3, public_name);
+    defer keys.deinit();
+    const longest: [Record.max_cid]u8 = @splat(0xc1);
+    for ([_]usize{ 0, 160, 176, 200, Record.max_cid }) |len| for ([_]bool{ false, true }) |accepted| {
+        const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .admission = .validated, .client_cid = longest[0..len], .server_cid = "srv", .client_ech = if (accepted) .{ .config_list = keys.list } else .grease, .server_ech = &.{keys.key()} });
+        defer pair.deinit();
+        try pair.run();
+        try expect.equal(accepted, pair.client.dtls.info().?.ech_accepted);
+        try expect.equalSlices(u8, longest[0..len], pair.server.dtls.connectionIds().?.send);
+        try carriesData(pair);
+    };
 }
 
 test "C8 ECH over DTLS 1.3 accepted across a retry request asking for a group, stateless or the association's own, and with a small MTU" {

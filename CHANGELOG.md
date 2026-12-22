@@ -6,6 +6,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- A client hello's buffer counts the connection ID, the session id and a HelloVerifyRequest's cookie: a DTLS 1.3 client
+  offering ECH or ECH GREASE takes connection IDs up to their 255 bytes, where one past some 160 failed with
+  `BufferTooSmall` before it sent anything.
 - A client's session is resumed only under the `peer_schemes` it was made with, and a TLS 1.2 session only under the
   same `groups` too: both are part of the `SessionCache` key, as the rest of the client's policy is.
 - `dtls.Datagram.timeout` leaves out the ACK a server may not send yet, having sent an unproven address three times what

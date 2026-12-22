@@ -1236,10 +1236,15 @@ fn sendCompatCcs(self: *Client) Error!void {
 }
 
 /// An upper bound on the encoded ClientHello: its fixed fields and extensions, plus every
-/// variable part.
+/// variable part. Those of fixed size, the longest lists of suites, groups and schemes among
+/// them, come to some 300 bytes with every option on.
 fn helloCapacity(self: *const Client, shares: []const Hello.Share) usize {
     @setRuntimeSafety(true);
-    var n: usize = 256 + self.options.hello.sni.len + self.options.hello.parameters.len + self.scratch.?.cookie_len;
+    const scratch = self.scratch.?;
+    var n: usize = 384 + self.options.hello.sni.len + self.options.hello.parameters.len + scratch.cookie_len;
+    // A datagram hello's cookie of a HelloVerifyRequest and connection ID, and the session id.
+    n += @as(usize, scratch.legacy_cookie_len) + scratch.session_len;
+    if (self.options.hello.connection_id) |cid| n += cid.len;
     // GREASE: a suite, a group with its share, a version, a scheme and two extensions.
     if (self.options.hello.grease != null) n += 32;
     var offers_buf: [Hello.max_psk_offers]Offer = undefined;
