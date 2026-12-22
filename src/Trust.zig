@@ -26,6 +26,8 @@ pub const Limits = struct {
     roots: types.Limit(.roots) = .fromRaw(4096),
     bytes: aegis.units.Bytes(usize) = .literal("16MiB"),
     file_bytes: aegis.units.Bytes(usize) = .literal("1MiB"),
+    /// How large one root may be. A chain that ends in a root larger than a verification's own
+    /// `chain_bytes` and `receipt_bytes` needs those raised too.
     certificate_bytes: aegis.units.Bytes(usize) = .literal("64KiB"),
     directory_entries: types.Limit(.directory_entries) = .fromRaw(8192),
 };
