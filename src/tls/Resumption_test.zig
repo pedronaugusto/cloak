@@ -756,6 +756,52 @@ test "C5 a session resumes only under the signature schemes and, for TLS 1.2, th
     }
 }
 
+test "C5 a server's ticket resumes only under the client policy and, for TLS 1.2, the groups it was issued with" {
+    for ([_]bool{ false, true }) |tls12| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        var base = if (tls12) options12(&fixture, 1) else fixture.options(1);
+        base.client_auth = .optional;
+        base.client_cert = true;
+        // Other schemes taken from the client's key: it proves itself again.
+        var strict = base;
+        strict.seed = 2;
+        strict.server_peer_schemes = &.{.ecdsa_p384_sha384};
+        try std.testing.expect(!try resumes(base, strict));
+        fixture.cache.clear();
+        var again = strict;
+        again.seed = 3;
+        try std.testing.expect(try resumes(strict, again));
+        // A TLS 1.3 resumption makes its exchange anew under the groups of now; an abbreviated
+        // TLS 1.2 handshake would keep the one the first made.
+        fixture.cache.clear();
+        var narrow = base;
+        narrow.seed = 4;
+        narrow.server_groups = &.{.p384};
+        try expect.equal(!tls12, try resumes(base, narrow));
+    }
+    // Where client authentication must be post-quantum, a session a classical certificate
+    // authenticated is no substitute: a full handshake asks for one, and the client has none.
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var classical = fixture.options(5);
+    classical.cert = .mldsa65;
+    classical.client_auth = .required;
+    classical.client_cert = true;
+    const first = try connect(classical);
+    try std.testing.expect(first.server.info().?.peer_authenticated);
+    first.deinit();
+    try std.testing.expect(fixture.cache.count() != 0);
+    var quantum = classical;
+    quantum.seed = 6;
+    quantum.server_require_pq_auth = true;
+    const second = try Duo.init(gpa, quantum);
+    defer second.deinit();
+    try expect.failure(error.CertificateRequired, second.handshake());
+}
+
 /// The server's handshake traffic secret, taken from its key log.
 const HandshakeLog = struct {
     secret: [48]u8 = undefined,

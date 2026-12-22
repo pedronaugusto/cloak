@@ -970,8 +970,9 @@ pair repeats however many processes or restarts share a ring key. The ticket is 
 ring key's identifier (from its material), the salt and the ciphertext of the session's suite,
 PSK, issue time, the session's expiry, the age obfuscator, the ALPN protocol and server name,
 the client's authentication and its expiry, and a digest of the server's client-certificate
-policy. A server with tickets holds a ClientHello until the clock answers. It looks at the
-first eight identities offered and takes the first that its ring opens and that matches: a suite
+policy (the schemes it takes and `require_pq_auth` among it). A server with tickets holds a
+ClientHello until the clock answers. It looks at the first eight identities offered and takes
+the first that its ring opens and that matches: a suite
 of the same hash, not expired, the same server name (ignoring case) and ALPN protocol, the same
 policy digest, a client certificate still valid if there was one, and one there if the server
 requires it. That identity's binder is checked in constant time and a wrong one is fatal
@@ -999,7 +1000,8 @@ A client with TLS 1.2 tickets sends the SessionTicket extension (empty, or with 
 cache key and a suite it offers) and a session id, which the server echoes to resume. A ticket's
 format byte names its version, so a TLS 1.3 ticket never opens as TLS 1.2 state or the reverse.
 The server resumes a ticket under the same rules as in TLS 1.3, with the ticket's own suite,
-which both sides must still accept; the client refuses a resumption with any other suite. The
+which both sides must still accept, and only while it lists the group of the session's exchange;
+the client refuses a resumption with any other suite. The
 resumed flight is the ServerHello, a NewSessionTicket when the ServerHello said one follows, and
 the server's ChangeCipherSpec and Finished, then the client's two. A NewSessionTicket comes
 exactly when promised and before the server's ChangeCipherSpec, in a full handshake too, and the

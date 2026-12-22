@@ -6,6 +6,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- A server resumes a session only under the `peer_schemes` and `require_pq_auth` its ticket was issued under, as under
+  the rest of its client-certificate policy, and a TLS 1.2 session only while its `groups` list the group the session
+  agreed on.
 - A client that fails erases its application write secret at once, with its other secrets.
 - A client hello's buffer counts the connection ID, the session id and a HelloVerifyRequest's cookie: a DTLS 1.3 client
   offering ECH or ECH GREASE takes connection IDs up to their 255 bytes, where one past some 160 failed with

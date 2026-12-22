@@ -1177,12 +1177,18 @@ fn choosePsk(self: *Server, msg: []const u8, hello: *const ClientHello) Client.E
 }
 
 /// What a ticket's resumption depends on beyond its session: how this server treats client
-/// certificates, by mode and by the whole verification policy.
+/// certificates, by mode, by the schemes it takes from the client's key, by whether their
+/// signatures must be post-quantum and by the whole verification policy.
 pub fn policyDigest(self: *const Server) [32]u8 {
     @setRuntimeSafety(true);
     var h = std.crypto.hash.sha2.Sha256.init(.{});
     h.update("cloak ticket policy v1");
-    h.update(&.{ @backingInt(self.options.client_auth), @backingInt(std.meta.activeTag(self.options.client_verify)), @intFromBool(self.options.accept_delegated) });
+    h.update(&.{ @backingInt(self.options.client_auth), @backingInt(std.meta.activeTag(self.options.client_verify)), @intFromBool(self.options.accept_delegated), @intFromBool(self.options.require_pq_auth), @intCast(self.options.peer_schemes.len) }); // `init` bounds the list at `max_peer_schemes`
+    for (self.options.peer_schemes) |scheme| {
+        var code: [2]u8 = undefined;
+        std.mem.writeInt(u16, &code, @backingInt(scheme), .big);
+        h.update(&code);
+    }
     switch (self.options.client_verify) {
         .none => {},
         .raw_key, .leaf_key => |pinned| {

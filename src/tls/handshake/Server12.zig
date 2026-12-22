@@ -19,6 +19,7 @@ const certificates = @import("../../certificates.zig");
 const suites = @import("../crypto/Suite.zig");
 const Prf = @import("../crypto/Prf.zig");
 const Exchange = @import("../crypto/Exchange.zig");
+const Group = @import("../crypto/Group.zig").Group;
 const ClientHello = @import("ClientHello.zig");
 const Hello = @import("Hello.zig");
 const Flight = @import("Flight.zig");
@@ -201,7 +202,8 @@ pub fn answer(self: anytype, msg: []const u8, hello: *const ClientHello) Error!v
 }
 
 /// Resumes the session of a ticket this server opens and may resume: a TLS 1.2 ticket, of a suite
-/// both sides still accept, for this name, protocol and client-certificate policy, before its and
+/// both sides still accept and a key exchange group this server still lists (the session keeps
+/// that exchange's secret), for this name, protocol and client-certificate policy, before its and
 /// the client authentication's expiry. Anything else is a full handshake.
 fn resumeTicket(self: anytype, ring: *const @import("../resumption/TicketKeys.zig").Ring, hello: *const ClientHello, now: i64) Error!void {
     @setRuntimeSafety(true);
@@ -213,6 +215,7 @@ fn resumeTicket(self: anytype, ring: *const @import("../resumption/TicketKeys.zi
     if (state.version != .tls12 or state.datagram != (self.options.transport == .datagram)) return;
     const suite = state.suite.tls12() orelse return;
     if (!hello.offersSuite(@backingInt(suite)) or !std.mem.containsAtLeast(suites.Suite, self.options.suites, 1, &.{state.suite})) return;
+    if (!std.mem.containsAtLeast(Group, self.options.groups, 1, &.{state.group})) return;
     if (now >= state.expires or state.issued > now +| 60) return;
     if (!std.ascii.eqlIgnoreCase(state.serverName(), scratch.server_name[0..scratch.server_name_len])) return;
     if (!std.mem.eql(u8, state.alpnBytes(), self.alpn)) return;
