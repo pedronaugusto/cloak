@@ -25,7 +25,9 @@ fn imposed(cert: *const C.Certificate, encoded: []const u8, work: *Work) Error!v
     const permitted = if (r.peek() == 0xa0) (try r.next()).value else &.{};
     const excluded = if (r.peek() == 0xa1) (try r.next()).value else &.{};
     try r.finish();
-    try checkName(.{ .tag = 0xa4, .encoded = &.{}, .value = cert.subject }, permitted, excluded, work);
+    // RFC 5280 section 4.2.1.10: a directoryName subtree applies to the subject of a certificate
+    // whose subject is not empty; an empty one names nothing.
+    if ((try Der.single(cert.subject, 0x30)).value.len != 0) try checkName(.{ .tag = 0xa4, .encoded = &.{}, .value = cert.subject }, permitted, excluded, work);
     if (cert.x509(17)) |san| {
         var names = try C.Extensions.sequence(san.value);
         while (!names.empty()) try checkName(try names.next(), permitted, excluded, work);

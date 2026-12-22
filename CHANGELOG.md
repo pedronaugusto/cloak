@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- A certificate with an empty subject passes a CA's directoryName constraints, which apply to a subject that is not
+  empty (RFC 5280 section 4.2.1.10); its alternative names stay constrained.
 - A verification's `revocation` is `.good` only when evidence covers every certificate the policy's `coverage` names;
   evidence for another certificate of the path alone reads `.not_present`.
 - `tls.quic.Handshake`: the bytes of a `handshake_data` event stay in place until `ack` when a request is answered in

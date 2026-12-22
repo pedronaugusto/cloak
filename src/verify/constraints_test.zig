@@ -27,6 +27,22 @@ test "F16 catalogue_wildcard_constraint_intersection_and_case (wildcard constrai
     try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
 }
 
+test "an empty subject answers to no directoryName subtree, and the certificate's other names to theirs" {
+    var work: Work = .{ .remaining = 4 * 1024 * 1024 };
+    // A subject alternative name of example.com, under a CA permitting O=Example and example.com.
+    var leaf = try C.parse(testdata.file("verify/fixtures/vectors/leaf.der"), .{});
+    var ca = try C.parse(testdata.file("verify/fixtures/vectors/p256.der"), .{});
+    const directory = "\x30\x16\xa4\x14\x30\x12\x31\x10\x30\x0e\x06\x03\x55\x04\x0a\x0c\x07Example";
+    ca.extensions[ca.extension_count] = .{ .oid = "\x55\x1d\x1e", .critical = true, .value = "\x30\x29\xa0\x27" ++ directory ++ "\x30\x0d\x82\x0bexample.com" };
+    ca.extension_count += 1;
+    // The subject the leaf was parsed with is outside the permitted directory.
+    try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
+    leaf.subject = "\x30\x00";
+    try constraints.check(&.{ leaf, ca }, &.{}, &work);
+    ca.extensions[ca.extension_count - 1].value = "\x30\x29\xa0\x27" ++ directory ++ "\x30\x0d\x82\x0binvalid.com";
+    try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
+}
+
 test "F15 catalogue_constraints_across_all_cas (an excluded-only predecessor cannot disable later permitted subtrees)" {
     var work: Work = .{ .remaining = 4 * 1024 * 1024 };
     const leaf = try C.parse(testdata.file("verify/fixtures/vectors/leaf.der"), .{});
