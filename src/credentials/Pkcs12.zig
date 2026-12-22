@@ -1,8 +1,9 @@
 //! The PKCS#12 container (RFC 7292): its MAC checked before anything is decrypted, then the
 //! authenticated safe's contents, plain or password-encrypted, and their bags handed to a sink
 //! as they are met. BER is normalised to DER once per encoded layer, so the strict reader reads
-//! every byte; each layer sits in a secret owner, since a key bag may be unencrypted. This file owns the walk; the key bags' parsing is the key parser's and the
-//! certificates' ordering is `Pkcs12`'s.
+//! every byte; each layer sits in a secret owner, since a key bag may be unencrypted. This file
+//! owns the walk; the key bags' parsing is the key parser's and the certificates' ordering is
+//! `Pkcs12`'s.
 const std = @import("std");
 const bound = @import("../limit.zig");
 const aegis = @import("aegis");
