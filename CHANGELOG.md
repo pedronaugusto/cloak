@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- DTLS 1.3: `newConnectionIds` and `requestConnectionIds` called while a key update of this end waits for its ACK send
+  their message once the update took effect, under its keys; a peer ends the association over one sent before.
 - DTLS: `Timing.retransmissions` may be any value it can hold: at 255 a silent peer ends the handshake with
   `HandshakeTimeout`, as at every other limit.
 - A `Session`'s writer seals the slices of one vectored or repeated write together, in its own buffer or 1 KiB at a

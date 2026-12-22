@@ -957,11 +957,18 @@ fn queueMessage(self: *Datagram, epoch: Flight.Epoch, message: []const u8) Error
     const number: u64 = switch (epoch) {
         .initial => 0,
         .handshake => 2,
-        .application => if (self.dtls13()) self.write_current else 1,
+        .application => if (self.dtls13()) self.messageEpoch() else 1,
     };
     // DTLS 1.2's NewSessionTicket is part of the server's handshake flight (RFC 5077).
     const category: Category = if (self.dtls13() and message[0] == 4) .ticket else .handshake;
     try self.queueOwn(category, number, message);
+}
+
+/// The epoch this end's next message after the handshake goes under: the current one, or while a
+/// KeyUpdate waits for its ACK, the one it brings. No handshake message follows a KeyUpdate under
+/// the keys it ends (RFC 8446 section 5.1, F150).
+fn messageEpoch(self: *Datagram) u64 {
+    return self.write_current + @intFromBool(self.flightOf(.key_update) != null);
 }
 
 /// Copies `message` into a new entry of a flight of `category` under record epoch `epoch`.
@@ -1003,7 +1010,8 @@ fn queue(self: *Datagram, entry: Sent, category: Category) Error!void {
     try flight.entries.append(self.gpa, entry);
     flight.bytes += entry.bytes.view().len;
     self.flight_bytes += entry.bytes.view().len;
-    flight.transmitting = true;
+    // A message behind a KeyUpdate waits for the keys it goes under (`flightAcknowledged`).
+    flight.transmitting = category == .handshake or entry.epoch <= self.write_current;
     flight.deadline = null;
     // The peer's answer to this flight starts at the message it sends next.
     if (category == .handshake) self.answer_from = self.receive_sequence;
@@ -1544,7 +1552,8 @@ fn cover(self: *Datagram, flight: *Outgoing, sent: Sent_record) Error!void {
     entry.acked = true;
 }
 
-/// A whole flight is acknowledged: it is done with, and a KeyUpdate moves the write keys on.
+/// A whole flight is acknowledged: it is done with, and a KeyUpdate moves the write keys on and
+/// sends the messages made behind it.
 fn flightAcknowledged(self: *Datagram, flight: *Outgoing) Error!void {
     @setRuntimeSafety(true);
     const updated = flight.category == .key_update;
@@ -1556,6 +1565,7 @@ fn flightAcknowledged(self: *Datagram, flight: *Outgoing) Error!void {
         const number = current.number + 1;
         current.next(claim(&self.writers, number));
         self.write_current = number;
+        for (&self.flights) |*slot| if (slot.*) |*held| for (held.entries.items) |entry| if (entry.epoch == number) restartTransmission(held);
     }
 }
 
@@ -1620,7 +1630,8 @@ fn onCidMessage(self: *Datagram, kind: u8, body: []const u8, epoch: u64) Error!v
 /// DTLS 1.3: hands the peer connection IDs to send with, `usage` saying when (RFC 9147 section
 /// 9). Each must have the length of this end's own, by which its records are parsed; the caller
 /// routes datagrams carrying any of them to this association. One NewConnectionId at a time;
-/// it also answers the peer's request (`connectionIdsRequested`).
+/// it also answers the peer's request (`connectionIdsRequested`). While a KeyUpdate of this end
+/// waits for its ACK, the message waits behind it.
 pub fn newConnectionIds(self: *Datagram, cids: []const []const u8, usage: Usage) Error!void {
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();
@@ -1643,12 +1654,13 @@ pub fn newConnectionIds(self: *Datagram, cids: []const []const u8, usage: Usage)
         at += 1 + cid.len;
     }
     buffer[at] = @backingInt(usage);
-    try self.queueOwn(.new_cid, self.write_current, buffer[0 .. at + 1]);
+    try self.queueOwn(.new_cid, self.messageEpoch(), buffer[0 .. at + 1]);
     self.cids_requested -|= @intCast(@min(cids.len, 255)); // bounded just above
 }
 
 /// DTLS 1.3: asks the peer for `count` connection IDs to send with (RFC 9147 section 9); they
-/// arrive as spares (`useSpareConnectionId`). One request at a time, until the peer answers.
+/// arrive as spares (`useSpareConnectionId`). One request at a time, until the peer answers. While
+/// a KeyUpdate of this end waits for its ACK, the request waits behind it.
 pub fn requestConnectionIds(self: *Datagram, count: u8) Error!void {
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();
@@ -1658,7 +1670,7 @@ pub fn requestConnectionIds(self: *Datagram, count: u8) Error!void {
     // Never while sending with an empty connection ID.
     if (!self.cids_agreed or self.peer_cid_len == 0 or count == 0) return error.NoConnectionIds;
     if (self.cid_request_open or self.flightOf(.request_cid) != null) return error.ConnectionIdPending;
-    try self.queueOwn(.request_cid, self.write_current, &.{ request_connection_id, 0, 0, 1, count });
+    try self.queueOwn(.request_cid, self.messageEpoch(), &.{ request_connection_id, 0, 0, 1, count });
     self.cid_request_open = true;
 }
 

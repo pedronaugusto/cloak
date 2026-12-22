@@ -455,6 +455,49 @@ test "C8 a NewConnectionId and a key update in flight together both arrive" {
     try carriesData(pair);
 }
 
+test "C8 a connection ID message made while a key update waits for its ACK goes under the keys the update brings" {
+    // No handshake message follows a KeyUpdate under the epoch it ends (RFC 8446 section 5.1).
+    const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "cc", .server_cid = "ss" });
+    defer pair.deinit();
+    try pair.run();
+    pair.settle = true;
+    // A NewConnectionId behind the server's own update.
+    try pair.server.dtls.keyUpdate(false);
+    try pair.server.dtls.newConnectionIds(&.{"s1"}, .spare);
+    try pair.run();
+    try expect.equal(@as(usize, 1), pair.client.dtls.spareConnectionIds());
+    // A RequestConnectionId behind the client's, which asks the server for one too, and the answer
+    // behind another of the server's.
+    try pair.client.dtls.keyUpdate(true);
+    try pair.client.dtls.requestConnectionIds(1);
+    try pair.run();
+    try expect.equal(@as(u8, 1), pair.server.dtls.connectionIdsRequested());
+    try pair.server.dtls.keyUpdate(false);
+    try pair.server.dtls.newConnectionIds(&.{"s2"}, .spare);
+    try pair.run();
+    try expect.equal(@as(usize, 2), pair.client.dtls.spareConnectionIds());
+    // The server updated three times from epoch 3, the client once.
+    var out: [256]u8 = undefined;
+    try expect.equal(@as(u8, 2), (try pair.server.dtls.write("x", &out))[0] & 3);
+    try expect.equal(@as(u8, 0), (try pair.client.dtls.write("x", &out))[0] & 3);
+    for (pair.server.dtls.flights) |slot| try std.testing.expect(slot == null);
+    try carriesData(pair);
+    // The KeyUpdate is lost: the message waits until the one sent again is ACKed.
+    const lossy = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "cc", .server_cid = "ss" });
+    defer lossy.deinit();
+    try lossy.run();
+    lossy.settle = true;
+    try lossy.server.dtls.keyUpdate(false);
+    var datagram: [2048]u8 = undefined;
+    while (try lossy.server.dtls.send(&datagram, lossy.now)) |_| {}
+    try lossy.server.dtls.newConnectionIds(&.{"s1"}, .immediate);
+    // The update's timer stands, and nothing goes before it.
+    try std.testing.expect(lossy.server.dtls.timeout() != null);
+    try std.testing.expect(try lossy.server.dtls.send(&datagram, lossy.now) == null);
+    try lossy.run();
+    try std.testing.expect(carriesCid(try lossy.client.dtls.write("x", &out), true, "s1"));
+}
+
 test "C8 a server's application data does not stand for the ACK of the client's final flight" {
     // The client's final flight (its third datagram) is lost.
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .drop_client = &.{3} });

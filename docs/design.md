@@ -1779,7 +1779,9 @@ data is one record per datagram (`write`), and what `receive` opened is read in 
   one, RFC 5705 section 4) in RFC 5764 section 4.2's layout, split into this end's and the
   peer's, in a value the caller erases; the SRTP itself is the application's.
 - Key updates (DTLS 1.3): one at a time (`UpdatePending` until its ACK); the KeyUpdate goes
-  under the old keys and the sender switches when it is acknowledged; a peer's update adds
+  under the old keys and the sender switches when it is acknowledged; a message made while it
+  waits goes after the switch, under the new keys, since none may follow it under the old
+  (RFC 8446 section 5.1); a peer's update adds
   the next read epoch beside the current, and the first record under the new one sets the old
   to go four minutes later (two maximum segment lifetimes, as BoringSSL keeps it): records of an
   older epoch SHOULD still be read (RFC 9147 section 8), and the keys are erased at the next
