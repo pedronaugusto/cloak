@@ -4,6 +4,12 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+### Added
+
+- `Pkcs12.Limits.derivations`: the most password derivations one file may ask for, 8 by default.
+- `verify.nativePathTo`: `nativePath` with the explicit anchors the system chose among, so a request's
+  `anchor_policies` hold; `services.Job.explicitAnchors` gives a job's own copies of them.
+
 ### Fixed
 
 - `Limits.message` and `Limits.handshake` raised past their defaults hold for the whole handshake, its transcript
