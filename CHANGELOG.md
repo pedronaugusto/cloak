@@ -72,6 +72,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   INTEGER then written with a leading zero byte), where it was `SignerNotFound`.
 - `cms.verify` reads an RFC 3161 timestamp that states a fraction of a second (`20240514191406.385Z`), and
   `Verified.time` carries it to the nanosecond.
+- `Trust.Limits` raised above its defaults holds through `Trust.freeze`: every root the builder admitted, whatever
+  their count, total size or `certificate_bytes`, is in the snapshot and found as an issuer.
 
 ## [0.25.1] - 2026-12-20
 

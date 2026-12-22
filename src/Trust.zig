@@ -57,7 +57,7 @@ pub fn deinit(t: *Trust) void {
 pub fn addDer(t: *Trust, der: []const u8, limits: Limits) AddDerError!void {
     @setRuntimeSafety(true);
     if (bound.over(der.len, limits.certificate_bytes)) return error.TrustLimit;
-    _ = try certificate.parse(der, .{});
+    _ = try certificate.parse(der, .{ .bytes = limits.certificate_bytes.raw() });
     for (t.roots.items) |root| if (std.mem.eql(u8, root, der)) return;
     if (bound.reached(t.roots.items.len, limits.roots) or bound.over(der.len +| t.bytes, limits.bytes)) return error.TrustLimit;
     const copy = try t.gpa.dupe(u8, der);
@@ -306,7 +306,8 @@ pub fn freeze(t: *Trust) FreezeError!Snapshot {
     const following = t.next_generation.successor() catch return error.GenerationExhausted;
     const roots = try t.gpa.dupe([]const u8, t.roots.items);
     errdefer t.gpa.free(roots);
-    var index = try certificate.Issuers.init(t.gpa, roots, .{});
+    // The caller's limits bounded the store as it was built: the index takes all it admitted.
+    var index = try certificate.Issuers.init(t.gpa, roots, .{ .anchors = roots.len, .bytes = t.bytes });
     errdefer index.deinit();
     const state: Handle = try .create(t.gpa, .{ .gpa = t.gpa, .roots = roots, .index = index, .generation = t.next_generation, .system = t.system });
     t.roots.clearRetainingCapacity();

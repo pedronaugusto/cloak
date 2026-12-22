@@ -6,6 +6,8 @@ const shakedown = @import("shakedown");
 const Trust = @import("Trust.zig");
 const builtin = @import("builtin");
 const testdata = @import("testdata");
+const certificate = @import("certificate.zig");
+const Builder = @import("wire/Builder.zig");
 
 test "F11 catalogue_untrusted_self_signed_and_verifier_error (an empty portable store fails closed)" {
     @setRuntimeSafety(true);
@@ -64,6 +66,81 @@ test "trust byte identical dedup transactional PEM and immutable input ownership
     const snapshot = try trust.freeze();
     defer snapshot.deinit();
     try expect.equalSlices(u8, testdata.file("credentials/testdata/p256.cert.der"), snapshot.anchors()[0]);
+}
+
+/// A root as a trust store reads one, told apart by `serial`: a real key, a signature no store
+/// checks, and when `padding` is not empty an extension of that size.
+fn rootOf(b: *Builder, serial: u64, padding: []const u8) !void {
+    @setRuntimeSafety(true);
+    const key = (try certificate.parse(testdata.file("credentials/testdata/p256.cert.der"), .{})).spki;
+    const name = "\x30\x0f\x31\x0d\x30\x0b\x06\x03\x55\x04\x03\x0c\x04Test";
+    const ed25519 = "\x30\x05\x06\x03\x2b\x65\x70";
+    const whole = try b.open(0x30);
+    const tbs = try b.open(0x30);
+    const version = try b.open(0xa0);
+    try b.small(2);
+    try b.close(version);
+    try b.small(serial);
+    try b.raw(ed25519);
+    try b.raw(name);
+    const validity = try b.open(0x30);
+    try b.element(0x17, "250101000000Z");
+    try b.element(0x17, "350101000000Z");
+    try b.close(validity);
+    try b.raw(name);
+    try b.raw(key);
+    if (padding.len != 0) {
+        const wrapper = try b.open(0xa3);
+        const list = try b.open(0x30);
+        const extension = try b.open(0x30);
+        try b.element(0x06, "\x2a\x03\x04");
+        const value = try b.open(0x04);
+        try b.element(0x04, padding);
+        try b.close(value);
+        try b.close(extension);
+        try b.close(list);
+        try b.close(wrapper);
+    }
+    try b.close(tbs);
+    try b.raw(ed25519);
+    try b.bits(&@as([64]u8, @splat(0)));
+    try b.close(whole);
+}
+
+test "trust freezes every root its builder's limits admitted, past the default counts and sizes" {
+    @setRuntimeSafety(true);
+    const gpa = std.testing.allocator;
+    const defaults: Trust.Limits = .{};
+    var many = Trust.init(gpa);
+    defer many.deinit();
+    const count = defaults.roots.raw() + 1;
+    for (0..count) |i| {
+        var b = Builder.init(gpa);
+        defer b.deinit();
+        try rootOf(&b, i + 1, "");
+        try many.addDer(b.written(), .{ .roots = .fromRaw(count) });
+    }
+    const held = try many.freeze();
+    defer held.deinit();
+    try expect.equal(count, held.anchors().len);
+    try expect.equal(count, held.issuers().entries.len);
+
+    // One root larger than a certificate and a store are by default.
+    const padding = try gpa.alloc(u8, defaults.bytes.raw() + 1);
+    defer gpa.free(padding);
+    @memset(padding, 0);
+    var b = Builder.init(gpa);
+    defer b.deinit();
+    try rootOf(&b, 1, padding);
+    const size = b.written().len;
+    var large = Trust.init(gpa);
+    defer large.deinit();
+    try expect.failure(error.TrustLimit, large.addDer(b.written(), .{ .bytes = .fromRaw(size) }));
+    try expect.failure(error.TrustLimit, large.addDer(b.written(), .{ .certificate_bytes = .fromRaw(size) }));
+    try large.addDer(b.written(), .{ .bytes = .fromRaw(size), .certificate_bytes = .fromRaw(size) });
+    const one = try large.freeze();
+    defer one.deinit();
+    try expect.equal(@as(usize, 1), one.issuers().entries.len);
 }
 
 test "trust file bounds errors cancellation and deadline preserve prior state" {
