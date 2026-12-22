@@ -1480,6 +1480,12 @@ pub fn receive(self: *Client, bytes_in: []const u8, epoch: Epoch, boundary: bool
     }
     const parsed = try Messages.body(bytes_in);
     if (self.version == .tls12) return Client12.receive(self, parsed.kind, bytes_in, epoch, boundary);
+    // What a server sends a connected client: the handshake's messages are read with the scratch
+    // and options `settle` released.
+    if (self.established) switch (parsed.kind) {
+        .new_session_ticket, .certificate_request, .key_update => {},
+        else => return error.UnexpectedMessage,
+    };
     switch (parsed.kind) {
         .server_hello => try self.onServerHello(bytes_in, epoch, boundary),
         .hello_verify_request => try self.onHelloVerify(bytes_in, epoch, boundary),

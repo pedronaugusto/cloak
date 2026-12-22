@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- A connected TLS 1.3 client answers any handshake message but a ticket, a CertificateRequest or a KeyUpdate with
+  unexpected_message.
 - A server's `Info.server_name` is the name its client sent whenever the handshake completes: with no memory to keep it,
   the handshake ends with `error.OutOfMemory`.
 - `tls.SessionCache` makes room for a long ticket among short ones: a ticket within the cache's bounds is kept, however

@@ -640,6 +640,20 @@ test "F129 catalogue_alert_any_level_error_alert (an alert whose level is not wa
     try expect.equal(@as(?Alert, null), pair.conn.diagnostics().alert_sent);
 }
 
+test "C2 a handshake message to a connected client is unexpected_message, whatever its type" {
+    // ServerHello, EncryptedExtensions, Certificate, CertificateVerify, Finished and
+    // CompressedCertificate: only tickets, requests and key updates follow the handshake.
+    for ([_]u8{ 2, 8, 11, 15, 20, 25 }) |kind| {
+        const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tickets = 0 }, .{});
+        defer pair.deinit();
+        try pair.handshake();
+        try pair.peer.sealOne(.handshake, &.{ kind, 0, 0, 0 });
+        var buf: [8]u8 = undefined;
+        try expect.failure(error.UnexpectedMessage, pair.read(&buf));
+        try expect.equal(@as(?Alert, .unexpected_message), pair.conn.diagnostics().alert_sent);
+    }
+}
+
 test "F133 catalogue_warning_flood_refused_here (past the warnings passed over, the next is a flood this end refuses, not the peer's alert)" {
     // A warning ends nothing (RFC 5246 section 7.2): the bound on how many are passed over is
     // this end's, so the one past it is answered unexpected_message as ControlFlood, the
