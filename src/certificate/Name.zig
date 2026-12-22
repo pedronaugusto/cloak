@@ -197,13 +197,14 @@ pub fn canonicalDns(input: []const u8, wildcard: bool) Error![]const u8 {
     if (name[0] == '*' and index < 3) return error.InvalidName;
     return name;
 }
+/// Whether the certificate's dNSName `san` names `reference`: the same name, or a wildcard, whose
+/// `*` is a whole label standing for any one label, an A-label included (RFC 9525 6.3).
 pub fn dnsMatch(reference: []const u8, san: []const u8) bool {
     @setRuntimeSafety(true);
     const ref = canonicalDns(reference, false) catch return false;
     const name = canonicalDns(san, true) catch return false;
     if (name[0] != '*') return std.ascii.eqlIgnoreCase(ref, name);
     const dot = std.mem.findScalar(u8, ref, '.') orelse return false;
-    if (std.ascii.startsWithIgnoreCase(ref[0..dot], "xn--")) return false;
     return std.ascii.eqlIgnoreCase(ref[dot + 1 ..], name[2..]);
 }
 /// Decode enough RFC 3492 to reject malformed A-labels and overflow. IDNA mapping

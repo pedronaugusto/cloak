@@ -66,6 +66,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - A host name with `--` in a label's third and fourth places that is no A-label (`r1---sn-ab5l6nrk.example.com`,
   `v2--mysite.example.com`) is a name like any other, as the identity a client asks for and as a certificate's
   subjectAltName: only an `xn--` label's encoding is checked.
+- A wildcard certificate (`*.example.com`) covers an internationalised subdomain (`xn--bcher-kva.example.com`): the
+  wildcard is a whole label and stands for any one label.
 
 ## [0.25.1] - 2026-12-20
 
