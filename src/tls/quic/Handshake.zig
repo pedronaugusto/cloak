@@ -448,6 +448,10 @@ fn advance(self: *Handshake) void {
             return;
         },
         .complete => {
+            // Every message and secret was taken: the handshake's scratch goes, and the buffers of
+            // the levels that ended with it.
+            self.hs.settle();
+            for (self.partial[0..@backingInt(Level.application)]) |*ended| ended.buf.free(self.gpa);
             self.current = .authenticated;
             return;
         },

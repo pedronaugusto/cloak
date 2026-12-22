@@ -282,3 +282,29 @@ fn feedLevels(input: []const u8, mutual: bool) !void {
     try std.testing.expect(!pair.server.authenticated);
     try std.testing.expect(pair.server.hs.info() == null);
 }
+
+test "C3 quic an authenticated handshake keeps what its connection uses and releases the rest, both roles" {
+    const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .mutual = true });
+    defer pair.deinit();
+    try pair.run();
+    try std.testing.expect(pair.client.hs.hs.state.client.scratch == null);
+    try std.testing.expect(pair.server.hs.hs.state.server.scratch == null);
+    for ([_]*const Handshake{ &pair.client.hs, &pair.server.hs }) |hs| {
+        for (hs.partial[0..2]) |*ended| try expect.equal(@as(usize, 0), ended.buf.view().len);
+        const info = hs.info().?;
+        try std.testing.expect(info.peer_authenticated);
+        try expect.equalSlices(u8, "h3", info.alpn);
+        try expect.equalSlices(u8, "example.com", info.server_name);
+    }
+    try expect.equalSlices(u8, "server-params", pair.client.hs.info().?.peer_parameters);
+    try expect.equalSlices(u8, "client-params", pair.server.hs.info().?.peer_parameters);
+    var ours: [16]u8 = undefined;
+    var theirs: [16]u8 = undefined;
+    try pair.client.hs.exportKeyingMaterial(&ours, "EXPERIMENTAL quic", "");
+    try pair.server.hs.exportKeyingMaterial(&theirs, "EXPERIMENTAL quic", "");
+    try expect.equalSlices(u8, &theirs, &ours);
+    // The levels that ended take nothing more, and a message of the handshake at the last one is
+    // refused.
+    try expect.failure(error.UnexpectedMessage, pair.client.hs.receive(.application, "\x02\x00\x00\x00"));
+    try expect.failure(error.LevelClosed, pair.server.hs.receive(.handshake, "\x14\x00\x00\x00"));
+}
