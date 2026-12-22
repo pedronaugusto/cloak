@@ -191,10 +191,8 @@ pub fn canonicalDns(input: []const u8, wildcard: bool) Error![]const u8 {
         if (wildcard and index == 0 and std.mem.eql(u8, label, "*")) continue;
         if (label[0] == '-' or label[label.len - 1] == '-') return error.InvalidName;
         for (label) |c| if (!std.ascii.isAlphanumeric(c) and c != '-') return error.InvalidName;
-        if (label.len >= 4 and label[2] == '-' and label[3] == '-') {
-            if (!std.ascii.eqlIgnoreCase(label[0..4], "xn--")) return error.InvalidName;
-            try punycode(label[4..]);
-        }
+        // Only an A-label's encoding is checked: "--" elsewhere is a host name's as any hyphen is.
+        if (std.ascii.startsWithIgnoreCase(label, "xn--")) try punycode(label[4..]);
     }
     if (name[0] == '*' and index < 3) return error.InvalidName;
     return name;

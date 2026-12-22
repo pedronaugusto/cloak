@@ -63,6 +63,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `Diagnostics.alert_unsent` says why not: the failure and its alert reach the writing half together. A connection whose
   two halves fail at once sends one fatal alert, the first failure's, which is the one `diagnostics` reports.
 - A connection whose reading and writing halves close at the same moment, on two tasks, always reaches `Phase.closed`.
+- A host name with `--` in a label's third and fourth places that is no A-label (`r1---sn-ab5l6nrk.example.com`,
+  `v2--mysite.example.com`) is a name like any other, as the identity a client asks for and as a certificate's
+  subjectAltName: only an `xn--` label's encoding is checked.
 
 ## [0.25.1] - 2026-12-20
 

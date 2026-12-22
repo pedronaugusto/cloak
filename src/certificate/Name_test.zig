@@ -7,3 +7,13 @@ test "F17 catalogue_nul_san_and_no_cn_fallback (SAN DNS identity uses complete l
     for ([_][]const u8{ "", "a..b", "-a.com", "a-.com", "xn--.com", "xn--abc-.com", "a\x00.com", "*.example.com" }) |name| try expect.failure(error.InvalidName, N.canonicalDns(name, false));
     _ = try N.canonicalDns("xn--bcher-kva.example", false);
 }
+
+test "a host name keeps hyphens in a label's third and fourth places" {
+    for ([_][]const u8{ "r1---sn-ab5l6nrk.example.com", "v2--mysite.example.com", "ab--c.example.com" }) |name| {
+        try expect.equalSlices(u8, name, try N.canonicalDns(name, false));
+        try std.testing.expect(N.dnsMatch(name, name));
+        try std.testing.expect(N.dnsMatch(name, "*.example.com"));
+    }
+    // The label length and edge rules hold for them as for any other.
+    for ([_][]const u8{ "ab--.example.com", "--ab.example.com", "ab--cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.example.com" }) |name| try expect.failure(error.InvalidName, N.canonicalDns(name, false));
+}
