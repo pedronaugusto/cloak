@@ -22,7 +22,7 @@ patch release never breaks.
 
 ## Usage
 
-Load trust before traffic and retain a snapshot while using its issuer index. The verifier takes explicit time, name, policy generations and a completion token:
+Load trust before traffic, freeze it, and verify chains against the snapshot. The time and the identity are always said; a client's or a signer's chain, which has no name to check, says `.identity = .none`:
 
 <!-- BEGIN GENERATED zig build docs -- usage -->
 ```zig
@@ -35,7 +35,6 @@ pub fn authenticate(
     chain: []const []const u8,
     name: []const u8,
     time: std.Io.Timestamp,
-    token: cloak.types.Token,
 ) !cloak.types.Verification {
     @setRuntimeSafety(true);
     var trust = cloak.Trust.init(gpa);
@@ -43,19 +42,12 @@ pub fn authenticate(
     for (roots) |der| try trust.addDer(der, .{});
     const snapshot = try trust.freeze();
     defer snapshot.deinit();
-    return cloak.verify.indexed(gpa, .{
-        .chain = chain,
-        .identity = .{ .dns = name },
-        .time = time,
-        .trust_generation = snapshot.generation(),
-        .policy_generation = .fromRaw(1),
-        .token = token,
-    }, snapshot.issuers());
+    return snapshot.verify(gpa, .{ .chain = chain, .time = time, .identity = .{ .dns = name } });
 }
 ```
 <!-- END GENERATED zig build docs -- usage -->
 
-The returned receipt owns the selected DER path; its caller calls `deinit()`. Check it against the unchanged request before accepting a service completion. Snapshot generations are scoped to their builder; reload across owners also changes the caller's policy generation and completion token.
+The returned receipt owns the selected DER path; its caller calls `deinit()`. A snapshot of the system's policy (`Trust.addSystem`) is verified by the same call: on macOS and Windows the system is asked, on the calling task, then the snapshot's own roots. A caller that keeps generations of its own, or completes verifications elsewhere, builds a `types.Request` for `verify.indexed` or `NativeVerification` and checks the receipt against the unchanged request before accepting the completion. Snapshot generations are scoped to their builder; reload across owners also changes the caller's policy generation and completion token.
 
 `PrivateKey.parse` owns its material and wipes it on final release. An RSA key's numbers are checked to agree; that its factors are prime is its generator's to ensure, and every RSA signature is checked against the public key before it leaves. A passphrase is borrowed only for the parse call. `Identity.init` copies the chain, checks the leaf key and retains the key; `ClientAuth` shares that immutable identity.
 

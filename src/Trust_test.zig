@@ -245,6 +245,127 @@ test "trust native system policy keeps explicit anchors besides it" {
     try expect.equal(@as(usize, 1), snapshot.anchors().len);
 }
 
+/// A leaf for example.com, the root it was issued by, and a time both are valid at.
+const vector = struct {
+    const root = testdata.file("verify/fixtures/vectors/p256.der");
+    const leaf = testdata.file("verify/fixtures/vectors/leaf.der");
+
+    fn options() !Trust.Snapshot.VerifyOptions {
+        const seconds = try std.fmt.parseInt(i64, testdata.file("verify/fixtures/vectors/time.txt"), 10);
+        return .{ .chain = &.{leaf}, .time = .fromNanoseconds(@as(i96, seconds) * std.time.ns_per_s), .identity = .{ .dns = "example.com" } };
+    }
+};
+
+test "a snapshot verifies a chain, and the receipt outlives it" {
+    @setRuntimeSafety(true);
+    const gpa = std.testing.allocator;
+    const options = try vector.options();
+    var receipt = receipt: {
+        var trust = Trust.init(gpa);
+        defer trust.deinit();
+        // The second snapshot of a builder, so its generation is not every builder's first.
+        try trust.addDer(vector.root, .{});
+        (try trust.freeze()).deinit();
+        try trust.addDer(vector.root, .{});
+        const snapshot = try trust.freeze();
+        defer snapshot.deinit();
+        const receipt = try snapshot.verify(gpa, options);
+        try expect.equal(snapshot.generation(), receipt.trust_generation);
+        break :receipt receipt;
+    };
+    defer receipt.deinit();
+    try std.testing.expect(receipt.authenticated);
+    try expect.equal(@as(usize, 2), receipt.path.len);
+    try expect.equalSlices(u8, vector.leaf, receipt.path[0]);
+    try expect.equalSlices(u8, vector.root, receipt.path[1]);
+    try expect.equal(options.time, receipt.validation_time);
+    try expect.equal(@as(u64, 0), receipt.policy_generation.raw());
+    try std.testing.expect(receipt.token.eql(.{}));
+}
+
+test "a snapshot verifies by every option it is given" {
+    @setRuntimeSafety(true);
+    const gpa = std.testing.allocator;
+    var trust = Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(vector.root, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    const good = try vector.options();
+    var options = good;
+    options.identity = .{ .dns = "other.example" };
+    try expect.failure(error.IdentityMismatch, snapshot.verify(gpa, options));
+    options.identity = .none;
+    try expect.failure(error.IdentityRequired, snapshot.verify(gpa, options));
+    options = good;
+    options.time = .fromNanoseconds(0);
+    try expect.failure(error.InvalidValidity, snapshot.verify(gpa, options));
+    options = good;
+    options.purpose = .code_signing;
+    options.identity = .none;
+    try expect.failure(error.InvalidPurpose, snapshot.verify(gpa, options));
+    options = good;
+    options.policy.revocation.mode = .required;
+    try expect.failure(error.MissingRevocation, snapshot.verify(gpa, options));
+    options = good;
+    options.pins = &.{@splat(0)};
+    try expect.failure(error.PinMismatch, snapshot.verify(gpa, options));
+    options = good;
+    options.evidence = .{ .ocsp = &.{testdata.file("verify/fixtures/vectors/revoked.ocsp")} };
+    try expect.failure(error.Revoked, snapshot.verify(gpa, options));
+    options = good;
+    options.limits.candidates = .fromRaw(0);
+    try expect.failure(error.VerificationLimit, snapshot.verify(gpa, options));
+    options = good;
+    options.anchor_policies = &.{.{ .server = false }};
+    try expect.failure(error.NoTrustedPath, snapshot.verify(gpa, options));
+}
+
+test "a snapshot of the system's policy trusts its own roots besides the system's" {
+    @setRuntimeSafety(true);
+    const gpa = std.testing.allocator;
+    var trust = Trust.init(gpa);
+    defer trust.deinit();
+    // No system knows the test root, and one other than macOS or Windows has no verifier to ask.
+    trust.system = if (builtin.target.os.tag == .windows) .windows else .macos;
+    const system_only = try trust.freeze();
+    defer system_only.deinit();
+    var options = try vector.options();
+    try expect.failure(error.NoTrustedPath, system_only.verify(gpa, options));
+    try trust.addDer(vector.root, .{});
+    const besides = try trust.freeze();
+    defer besides.deinit();
+    var receipt = try besides.verify(gpa, options);
+    defer receipt.deinit();
+    try std.testing.expect(receipt.authenticated);
+    try expect.equal(besides.generation(), receipt.trust_generation);
+    // A root's own policy holds here too.
+    options.anchor_policies = &.{.{ .server = false }};
+    try expect.failure(error.NoTrustedPath, besides.verify(gpa, options));
+}
+
+test "a snapshot of the system's policy verifies a public server by the system's own roots" {
+    @setRuntimeSafety(true);
+    if (builtin.target.os.tag != .macos) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    var trust = Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addSystem(std.testing.io, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    const seconds = try std.fmt.parseInt(i64, std.mem.trimEnd(u8, testdata.file("services/fixtures/public/time.txt"), "\n"), 10);
+    var options: Trust.Snapshot.VerifyOptions = .{
+        .chain = &.{ testdata.file("services/fixtures/public/leaf.der"), testdata.file("services/fixtures/public/intermediate.der"), testdata.file("services/fixtures/public/cross.der") },
+        .time = .fromNanoseconds(@as(i96, seconds) * std.time.ns_per_s),
+        .identity = .{ .dns = "github.com" },
+    };
+    var receipt = try snapshot.verify(gpa, options);
+    defer receipt.deinit();
+    try std.testing.expect(receipt.authenticated);
+    options.identity = .{ .dns = "example.com" };
+    try expect.failure(error.NoTrustedPath, snapshot.verify(gpa, options));
+}
+
 test "trust Linux system bundle freezes into the indexed explicit store" {
     @setRuntimeSafety(true);
     if (builtin.target.os.tag != .linux) return error.SkipZigTest;

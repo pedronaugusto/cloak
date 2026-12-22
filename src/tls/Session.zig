@@ -736,10 +736,10 @@ fn verify(session: *Session, token: certificates.types.Token, request: certifica
     const result: VerifyError!certificates.types.Verification = switch (session.trust) {
         // A pinned key is checked by the engine and never asks.
         .none, .raw_keys, .leaf_keys => error.Failed,
-        .snapshot => |snapshot| switch (snapshot.systemPolicy()) {
-            .portable => certificates.verify.indexed(session.gpa, request, snapshot.issuers()),
-            .macos, .windows => session.verifyNative(request, snapshot),
-        },
+        .snapshot => |snapshot| snapshot.judge(session.gpa, request, switch (session.clock) {
+            .real => .{ .real = session.io },
+            .fixed => |at| .{ .fixed = at },
+        }),
         .custom => |custom| custom.verify(custom, session.io, session.gpa, request),
     };
     if (result) |verified| {
@@ -766,34 +766,6 @@ fn verify(session: *Session, token: certificates.types.Token, request: certifica
             else => return provide_err,
         };
     }
-}
-
-/// The system's verdict on `request`, then the portable verifier's over the path the system
-/// chose; failing that, a path to one of the snapshot's own roots.
-fn verifyNative(session: *Session, request: certificates.types.Request, snapshot: certificates.Trust.Snapshot) VerifyError!certificates.types.Verification {
-    @setRuntimeSafety(true);
-    const native = session.systemVerdict(request);
-    if (native) |receipt| return receipt else |err| {
-        if (err == error.OutOfMemory) return error.OutOfMemory;
-        if (snapshot.anchors().len != 0) return certificates.verify.indexed(session.gpa, request, snapshot.issuers());
-        return switch (err) {
-            error.VerificationExpired => error.InvalidValidity,
-            else => error.NoTrustedPath,
-        };
-    }
-}
-
-fn systemVerdict(session: *Session, request: certificates.types.Request) (certificates.NativeVerification.InitError || certificates.NativeVerification.TakeError)!certificates.types.Verification {
-    @setRuntimeSafety(true);
-    // One job at a time, run here: no executor means the system is asked on this task.
-    var budget: certificates.services.Budget = .init(.{ .max_jobs = 1 });
-    const job = try certificates.NativeVerification.init(session.gpa, &budget, request, .{});
-    defer job.deinit();
-    const now = switch (session.clock) {
-        .real => std.Io.Clock.real.now(session.io),
-        .fixed => |at| at,
-    };
-    return job.take(session.gpa, request, now);
 }
 
 /// Moves the handshake's ciphertext to the transport and flushes it, when any moved or

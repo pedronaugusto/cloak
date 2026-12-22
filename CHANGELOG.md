@@ -15,6 +15,13 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   (also as `TicketKeys` of `tls.Connection`, `tls.Session` and `tls.dtls.Datagram`). Rotate less often: a lifetime of
   seven days takes a rotation of 19510 seconds or longer.
 
+### Added
+
+- `Trust.Snapshot.verify`: a chain checked against a snapshot, given the chain, the time and the identity
+  (`Trust.Snapshot.VerifyOptions`), with the purpose, policy, pins, evidence, limits and anchor policies optional. A
+  snapshot of the system's policy asks the system on the calling task and then trusts its own roots, as `tls.Session`
+  does. `verify.indexed` and `types.Request` are for a caller that keeps generations and tokens.
+
 ### Fixed
 
 - `tls.TicketKeys` keeps every key a live ticket names, for a lifetime of up to 31 rotations: a ticket within its

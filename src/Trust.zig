@@ -7,6 +7,9 @@ const types = @import("types.zig");
 const TrustGeneration = types.TrustGeneration;
 const builtin = @import("builtin");
 const certificate = @import("certificate.zig");
+const verifier = @import("verify.zig");
+const services = @import("services.zig");
+const NativeVerification = @import("NativeVerification.zig");
 const Pem = @import("credentials/Pem.zig");
 const Trust = @This();
 const tests = @import("Trust_test.zig");
@@ -390,6 +393,83 @@ pub const Snapshot = struct {
     pub fn systemPolicy(s: Snapshot) System {
         @setRuntimeSafety(true);
         return s.state.get().system;
+    }
+
+    /// What `verify` checks, all of it borrowed for the call.
+    pub const VerifyOptions = struct {
+        /// The leaf first; the rest are its possible issuers, in any order.
+        chain: []const []const u8,
+        /// The calendar time the chain is checked at.
+        time: std.Io.Timestamp,
+        /// The name or address the leaf must be for. `.none` checks none, and is `IdentityRequired`
+        /// for the purpose `.server`.
+        identity: types.Identity,
+        purpose: types.Purpose = .server,
+        policy: types.Policy = .{},
+        /// SHA-256 of the SubjectPublicKeyInfo the leaf may hold, any one of them; empty pins none.
+        pins: []const [32]u8 = &.{},
+        evidence: types.Evidence = .{},
+        limits: types.Limits = .{},
+        /// One for each root of the snapshot, in the order of `anchors`, or none. The system has no
+        /// such policies: with them it is not asked, and only the snapshot's own roots are trusted.
+        anchor_policies: []const types.AnchorPolicy = &.{},
+    };
+    pub const VerifyError = verifier.VerifyError;
+
+    /// Checks a chain against this snapshot: by the portable verifier, or, for the system's policy
+    /// on macOS and Windows, by the system's verifier on the calling task and then the portable one
+    /// over the path it chose, with the snapshot's own roots trusted besides. The snapshot is
+    /// borrowed for the call; the result is the caller's, to `deinit`.
+    pub fn verify(s: Snapshot, gpa: std.mem.Allocator, options: VerifyOptions) VerifyError!types.Verification {
+        @setRuntimeSafety(true);
+        return s.judge(gpa, .{
+            .chain = options.chain,
+            .identity = options.identity,
+            .purpose = options.purpose,
+            .time = options.time,
+            // Only a completion told apart from others needs a policy generation and a token.
+            .trust_generation = s.generation(),
+            .policy_generation = .fromRaw(0),
+            .token = .{},
+            .policy = options.policy,
+            .pins = options.pins,
+            .evidence = options.evidence,
+            .limits = options.limits,
+            .anchor_policies = options.anchor_policies,
+        }, .{ .fixed = options.time });
+    }
+
+    /// Private: the clock the system's verdict is held to once it is in.
+    pub const Clock = union(enum) { real: std.Io, fixed: std.Io.Timestamp };
+
+    /// Private: `verify` for a caller that keeps generations and a token of its own, as a TLS
+    /// session does.
+    pub fn judge(s: Snapshot, gpa: std.mem.Allocator, request: types.Request, clock: Clock) VerifyError!types.Verification {
+        @setRuntimeSafety(true);
+        // The system knows no policy for an anchor, so it cannot answer for a path held to one.
+        if (s.systemPolicy() == .portable or request.anchor_policies.len != 0) return verifier.indexed(gpa, request, s.issuers());
+        return systemVerdict(gpa, request, clock) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            if (s.anchors().len != 0) return verifier.indexed(gpa, request, s.issuers());
+            return switch (err) {
+                error.VerificationExpired => error.InvalidValidity,
+                else => error.NoTrustedPath,
+            };
+        };
+    }
+
+    /// The system's verdict on `request`, then the portable verifier's over the path it chose.
+    fn systemVerdict(gpa: std.mem.Allocator, request: types.Request, clock: Clock) (NativeVerification.InitError || NativeVerification.TakeError)!types.Verification {
+        @setRuntimeSafety(true);
+        // One job at a time, run here: no executor means the system is asked on this task.
+        var budget: services.Budget = .init(.{ .max_jobs = 1 });
+        const job = try NativeVerification.init(gpa, &budget, request, .{});
+        defer job.deinit();
+        const now = switch (clock) {
+            .real => |io| std.Io.Clock.real.now(io),
+            .fixed => |at| at,
+        };
+        return job.take(gpa, request, now);
     }
 };
 

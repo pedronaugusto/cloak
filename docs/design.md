@@ -111,9 +111,13 @@ owners, without depending on public verification orchestration.
 
 `Trust` builds explicit roots and freezes immutable retained snapshots. A
 snapshot owns its index and certificates; verification borrows a retained
-snapshot. Atomic reference counts control lifetime. Mutable admission and
-native completion payloads each have one owner behind one `aegis.Guarded`
-lock. There is no hidden root store, background network fetch or thread owner.
+snapshot. `Snapshot.verify` is the whole of it for a caller that waits for the
+answer: it asks the portable verifier, or the system and then the snapshot's own
+roots, as its policy says, and a `Session` asks through the same function under its
+connection's generations and token. Atomic reference counts control lifetime.
+Mutable admission and native completion payloads each have one owner behind one
+`aegis.Guarded` lock. There is no hidden root store, background network fetch or
+thread owner.
 
 What a caller supplies to be called back is an interface of function pointers only: a key log
 (`Connection.KeyLog`), a certificate codec (`certificate_compression.Codec`), a verifier
