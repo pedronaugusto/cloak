@@ -13,7 +13,9 @@ pub fn Transcript(comptime Hash: type) type {
         const Self = @This();
         hash: Hash = .init(.{}),
         bytes: usize = 0,
-        messages: usize = 0,
+        /// Only none, one or more is asked, so it saturates. Narrow, it leaves `bounds` room: an idle
+        /// connection that keeps a transcript has 2 KiB for all it holds.
+        messages: u32 = 0,
         retried: bool = false,
         bounds: Bounds = .{},
         pub fn digest(self: Self) [Hash.digest_length]u8 {
@@ -28,7 +30,7 @@ pub fn Transcript(comptime Hash: type) type {
             if (count.compare(.init(self.bounds.handshake)) == .gt) return error.HandshakeLimit;
             self.hash.update(message);
             self.bytes = count.raw();
-            self.messages += 1;
+            self.messages +|= 1;
         }
         /// Commits a TLS-form message in its DTLS 1.2 form: the twelve-byte header with
         /// `sequence`, offset zero and the whole length, as if sent unfragmented (RFC 6347
@@ -44,7 +46,7 @@ pub fn Transcript(comptime Hash: type) type {
             self.hash.update(&header);
             self.hash.update(message[4..]);
             self.bytes = count.raw();
-            self.messages += 1;
+            self.messages +|= 1;
         }
         /// Starts the transcript of a handshake whose first ClientHello was answered with a
         /// retry request statelessly: the hello's hash as its synthetic message_hash, then the
