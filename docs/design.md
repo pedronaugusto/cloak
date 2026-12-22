@@ -936,8 +936,10 @@ age (seven days by default; `Session` makes it an hour when the system verifies,
 change without a generation to say so). The cache key is a SHA-256 over everything the session's
 authority depended on: the namespace, the server name and reference identity, ALPN, QUIC or not,
 `require_hybrid`, the whole verification policy (through the digest of a verification request
-with no chain, time or token: trust and policy generations, pins, evidence, limits, anchors) and
-the client certificate chain. A change in any of them finds no ticket. The client asks for the
+with no chain, time or token: trust and policy generations, pins, evidence, limits, anchors), the
+signature schemes the caller takes from its peer (`peer_schemes`), the client certificate chain
+and, where TLS 1.2 tickets are on, the groups, since an abbreviated TLS 1.2 handshake reuses the
+exchange of the first. A change in any of them finds no ticket. The client asks for the
 time before its hello, takes the newest live ticket for its key, removing it, so a ticket is
 offered once (it is a bearer token that links the connections that use it), and offers it if one
 of its suites has the ticket's hash: one identity with its obfuscated age and a binder over the

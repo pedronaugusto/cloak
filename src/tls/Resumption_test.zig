@@ -729,6 +729,33 @@ test "F69 TLS 1.2 tickets bind the same authority as TLS 1.3's" {
     }));
 }
 
+test "C5 a session resumes only under the signature schemes and, for TLS 1.2, the groups it was made with" {
+    for ([_]bool{ false, true }) |tls12| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        var base = if (tls12) options12(&fixture, 1) else fixture.options(1);
+        base.cert = .rsa;
+        // The server signs under SHA-256 by its own choice, and under SHA-384 for a client that
+        // takes that alone: a full handshake, whatever the first client left in the cache.
+        var strict = base;
+        strict.seed = 2;
+        strict.client_peer_schemes = &.{.rsa_pss_rsae_sha384};
+        try std.testing.expect(!try resumes(base, strict));
+        fixture.cache.clear();
+        var again = strict;
+        again.seed = 3;
+        try std.testing.expect(try resumes(strict, again));
+        // A TLS 1.3 resumption makes its exchange anew under the groups of now; an abbreviated
+        // TLS 1.2 handshake would keep the one the first made.
+        fixture.cache.clear();
+        var narrow = base;
+        narrow.seed = 4;
+        narrow.client_groups = &.{.p384};
+        try expect.equal(!tls12, try resumes(base, narrow));
+    }
+}
+
 /// The server's handshake traffic secret, taken from its key log.
 const HandshakeLog = struct {
     secret: [48]u8 = undefined,

@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- A client's session is resumed only under the `peer_schemes` it was made with, and a TLS 1.2 session only under the
+  same `groups` too: both are part of the `SessionCache` key, as the rest of the client's policy is.
 - `dtls.Datagram.timeout` leaves out the ACK a server may not send yet, having sent an unproven address three times what
   it received: it named a time already past, at which `send` had nothing to write.
 - DTLS 1.3: a NewSessionTicket, KeyUpdate or connection ID message is never given up on: past the last retransmission

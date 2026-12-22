@@ -54,7 +54,8 @@ pub const Resumption = struct {
     cache: *SessionCache,
     /// Separates callers sharing a cache whose tickets must never cross: tenants, or a proxy and
     /// the origins behind it. The server name, identity, ALPN, transport, verification policy,
-    /// trust generation and client certificate are in the cache key already.
+    /// trust generation, `peer_schemes`, client certificate and, with `tls12`, the groups are in
+    /// the cache key already.
     namespace: []const u8 = "",
     /// The longest a session is resumed after the full handshake that authenticated it.
     max_age: std.Io.Duration = types.secondsSpan(7 * 24 * 60 * 60),
@@ -872,7 +873,6 @@ pub fn provideTime(self: *Client, now: std.Io.Timestamp) Error!void {
     self.need_now = .verify;
 }
 
-/// The cache key: SHA-256 over every input a session's authority depended on, each length-prefixed.
 /// The certificate types `credentials` can present, in the order their forms first appear.
 fn clientTypes(credentials: []const Credential) Hello.ClientTypes {
     if (credentials.len == 0) return .x509;
@@ -883,6 +883,7 @@ fn clientTypes(credentials: []const Credential) Hello.ClientTypes {
     return if (first_raw) .raw else .x509;
 }
 
+/// The cache key: SHA-256 over every input a session's authority depended on, each length-prefixed.
 fn cacheKey(options: Options, namespace: []const u8) [32]u8 {
     @setRuntimeSafety(true);
     var h = std.crypto.hash.sha2.Sha256.init(.{});
@@ -949,6 +950,12 @@ fn cacheKey(options: Options, namespace: []const u8) [32]u8 {
     }
     // A session a delegated credential authenticated resumes only where one is taken.
     part(&h, if (options.hello.accept_delegated) "delegated credentials" else "no delegated credentials");
+    // The schemes the server's key may have signed under, as the caller restricts them.
+    part(&h, std.mem.sliceAsBytes(options.hello.peer_schemes));
+    // An abbreviated TLS 1.2 handshake reuses the master secret one of these groups agreed on; a
+    // TLS 1.3 resumption makes a fresh exchange under this connection's own.
+    const reuses_exchange = if (options.resumption) |resumption| resumption.tls12 else false;
+    part(&h, if (reuses_exchange) std.mem.sliceAsBytes(options.hello.groups) else "");
     return h.finalResult();
 }
 
