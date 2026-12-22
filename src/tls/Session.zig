@@ -878,10 +878,13 @@ fn plaintext(session: *Session, input: *std.Io.Reader) (ReadError || OpenError)!
 }
 
 /// Waits for the transport's next bytes and takes them into the connection, answering what they
-/// ask and pushing what they owe the peer. A clean close is `EndOfStream`.
+/// ask and pushing what they owe the peer. A request an earlier read was canceled in the middle of
+/// answering is answered first, for the peer may send nothing until it is. A clean close is
+/// `EndOfStream`.
 fn readMore(session: *Session, input: *std.Io.Reader) (ReadError || OpenError)!void {
     @setRuntimeSafety(true);
     if (session.conn.readClosed()) return error.EndOfStream;
+    if (session.conn.request() != null) return session.answerPeer();
     // About to wait: an idle session holds no record or message buffers.
     session.conn.trim();
     const data = input.peekGreedy(1) catch |err| switch (err) {
@@ -892,18 +895,28 @@ fn readMore(session: *Session, input: *std.Io.Reader) (ReadError || OpenError)!v
         },
         error.ReadFailed => return session.transportFailed(error.ReadFailed),
     };
-    const n = session.conn.receive(data) catch |err| {
-        // The fatal alert the failure owes the peer.
-        session.pushOwed() catch |push_err| return session.remember(push_err);
-        return session.remember(err);
-    };
+    const n = session.conn.receive(data) catch |err| return session.failRead(err);
     input.toss(n);
+    return session.answerPeer();
+}
+
+/// Answers what the connection asks and pushes what the read half owes the peer.
+fn answerPeer(session: *Session) (ReadError || OpenError)!void {
+    @setRuntimeSafety(true);
     _ = session.serve() catch |err| switch (err) {
         error.Canceled => return error.Canceled,
-        else => return session.remember(err),
+        else => return session.failRead(err),
     };
     // A KeyUpdate, a post-handshake answer or a warning the read owes the peer.
     if (session.conn.owes()) session.pushOwed() catch |err| return session.remember(err);
+}
+
+/// A read that ends the connection: its cause is recorded, and the peer sent the fatal alert it
+/// owes.
+fn failRead(session: *Session, err: anyerror) error{ReadFailed} {
+    session.noteFailure(err);
+    session.pushOwed() catch |push_err| session.noteFailure(push_err);
+    return error.ReadFailed;
 }
 
 pub const AwaitError = ReadError || std.Io.Cancelable || error{

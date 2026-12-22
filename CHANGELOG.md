@@ -6,6 +6,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- A `Session` read canceled while it answers the peer (a signer, an entropy draw or a verifier that was canceled)
+  leaves the request to the next read, which answers it before it waits for the peer; and a request answered with a
+  failure sends the peer its fatal alert at once.
 - A `Session`'s transport write that fails or is canceled ends the session's writing, as a canceled session stays failed
   by design: every later write, flush, `keyUpdate`, `requestCertificate` and `finish` is `WriteFailed` with the first
   cause in `failure`, and no byte is sealed or sent twice. What the peer sent can still be read.

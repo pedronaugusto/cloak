@@ -589,6 +589,71 @@ test "C10 session answers a post-handshake CertificateRequest from the reading t
     try expect.equal(Connection.PostAuthOutcome{ .generation = 1, .authenticated = true }, session.postAuthentication().?);
 }
 
+/// A client signer whose first call returns `first`, as a canceled or refused remote call does,
+/// and whose later ones sign.
+const SecondCallSigner = struct {
+    first: Session.SignError,
+    calls: usize = 0,
+    signer: Session.Signer = .{ .sign = sign },
+
+    fn sign(signer: *Session.Signer, _: std.Io, request: Session.SignRequest, out: []u8) Session.SignError!usize {
+        const self: *SecondCallSigner = @fieldParentPtr("signer", signer);
+        self.calls += 1;
+        if (self.calls == 1) return self.first;
+        const Ecdsa = std.crypto.sign.ecdsa.EcdsaP256Sha256;
+        const secret = Ecdsa.SecretKey.fromBytes(pki.client_secret[0..32].*) catch return error.SigningFailed;
+        const kp = Ecdsa.KeyPair.fromSecretKey(secret) catch return error.SigningFailed;
+        var der: [Ecdsa.Signature.der_encoded_length_max]u8 = undefined;
+        const sig = (kp.sign(request.content, null) catch return error.SigningFailed).toDer(&der);
+        @memcpy(out[0..sig.len], sig);
+        return sig.len;
+    }
+};
+
+test "C10 session answers on its next read the CertificateRequest a canceled signer left, and a signer's failure is told to the peer" {
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    const auth = try certificates.ClientAuth.initExternal(gpa, &.{pki.client}, .{});
+    defer auth.deinit();
+    for ([_]Session.SignError{ error.Canceled, error.SigningFailed }) |first| {
+        var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{});
+        defer peer.deinit();
+        var transport: Loopback(@TypeOf(peer)) = undefined;
+        var transport_read: [4096]u8 = undefined;
+        transport.init(&peer, &transport_read, &.{});
+        var session: Session = undefined;
+        var read_buffer: [256]u8 = undefined;
+        var write_buffer: [256]u8 = undefined;
+        var remote: SecondCallSigner = .{ .first = first };
+        var settings = options(snapshot);
+        settings.credentials = &.{.{ .auth = auth }};
+        settings.signer = &remote.signer;
+        settings.post_handshake_auth = true;
+        try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings);
+        defer session.deinit();
+        try peer.requestCertificate("session");
+        var line: [8]u8 = undefined;
+        try expect.failure(error.ReadFailed, session.reader().readSliceShort(line[0..5]));
+        try expect.equal(@as(?anyerror, first), session.failure());
+        if (first == error.SigningFailed) {
+            // internal_error, sent by the read that failed.
+            try expect.equal(@as(?u8, 80), peer.alert);
+            continue;
+        }
+        // Nothing went out, and the peer sends no more until it has its answer.
+        try std.testing.expect(!peer.post_finished_ok and peer.alert == null);
+        try expect.equal(Connection.PostAuthOutcome{ .generation = 1, .authenticated = true }, try session.awaitCertificate(1));
+        try std.testing.expect(peer.post_finished_ok and peer.post_signature_ok and peer.alert == null);
+        try expect.equal(@as(usize, 2), remote.calls);
+        try peer.send("after");
+        try expect.equalSlices(u8, "after", line[0..try session.reader().readSliceShort(line[0..5])]);
+    }
+}
+
 /// A transport whose reads fail the way a cancelled `std.Io` read does: `ReadFailed`, with the
 /// cause kept by the transport.
 const CancelledTransport = struct {
