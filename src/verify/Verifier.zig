@@ -323,9 +323,10 @@ pub fn nativePath(gpa: std.mem.Allocator, request: T.Request, selected_chain: []
     return nativePathTo(gpa, request, selected_chain, &.{});
 }
 
-/// `nativePath` over a chain the OS selected among explicit `anchors`, each with its own of the
-/// request's `anchor_policies` when there are any: the chain ends at one of them, byte for byte,
-/// and is held to that anchor's policy.
+/// `nativePath` over a chain the OS selected among explicit `anchors`. When the request has
+/// `anchor_policies`, one per anchor, the chain must end at one of them, byte for byte, and is
+/// held to that anchor's policy. Without policies the end is not compared: the OS verdict alone
+/// says the chain reaches an anchor, as in `nativePath`.
 pub fn nativePathTo(gpa: std.mem.Allocator, request: T.Request, selected_chain: []const []const u8, anchors: []const []const u8) VerifyError!V {
     @setRuntimeSafety(true);
     try bounds(request, anchors.len);
