@@ -826,6 +826,8 @@ fn pushOwed(session: *Session) OpenError!void {
     @setRuntimeSafety(true);
     var held = session.writing.tryAcquire() orelse return;
     defer session.releaseWrite(&held);
+    // The write that failed has its cause recorded: what is owed can go nowhere, and the read goes on.
+    if (session.write_failed) return;
     try session.pushOutput(held.value().*);
 }
 

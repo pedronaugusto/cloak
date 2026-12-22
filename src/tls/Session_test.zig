@@ -848,7 +848,9 @@ test "a transport write that is canceled is the session's last, and the peer's d
         var session: Session = undefined;
         var read_buffer: [256]u8 = undefined;
         var write_buffer: [256]u8 = undefined;
-        try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.inner.reader), transport.writeEnd(), &read_buffer, &write_buffer, options(snapshot));
+        var settings = options(snapshot);
+        settings.post_handshake_auth = true;
+        try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.inner.reader), transport.writeEnd(), &read_buffer, &write_buffer, settings);
         defer session.deinit();
         try session.writer().writeAll("PAY 100");
         transport.takes = takes;
@@ -862,6 +864,8 @@ test "a transport write that is canceled is the session's last, and the peer's d
         try expect.equalSlices(u8, "", peer.received.items);
         try expect.equal(takes, peer.input.items.len);
         try std.testing.expect(!peer.close_notify and peer.alert == null);
+        // A request for a certificate comes first: its answer can go nowhere, and the read goes on.
+        try peer.requestCertificate("session");
         try peer.send("receipt");
         var line: [8]u8 = undefined;
         try expect.equalSlices(u8, "receipt", line[0..try session.reader().readSliceShort(line[0..7])]);
