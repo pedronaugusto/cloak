@@ -89,6 +89,7 @@ const Parsed = struct {
 const Signer = struct {
     /// Exactly one of them names the certificate.
     issuer: ?[]const u8 = null,
+    /// Its magnitude, as `Certificate.serial` is: an INTEGER's sign byte is not of it.
     serial: ?[]const u8 = null,
     key_id: ?[]const u8 = null,
     digest: Algorithm.Hash,
@@ -160,7 +161,7 @@ fn parseSigner(element: Der.Element) Error!Signer {
         0x30 => {
             var named = id.reader();
             signer.issuer = (try named.expect(0x30)).encoded;
-            signer.serial = (try named.expect(2)).value;
+            signer.serial = try Der.integer((try named.expect(2)).value);
             try named.finish();
         },
         0x80 => signer.key_id = id.value,

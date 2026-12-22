@@ -1,12 +1,19 @@
 //! CMS against a real signature: Microsoft's on the D3D12 Agility SDK 1.619.6 as nuget.org
 //! serves it, its time proved by DigiCert's timestamp; and that signature tampered with,
-//! byte by byte where each check stands.
+//! byte by byte where each check stands. Signatures and timestamps made here, by certificates
+//! issued here, for the forms that file does not hold.
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const cms = @import("cms.zig");
 const testdata = @import("testdata");
+const Issue = @import("Issue.zig");
+const PrivateKey = @import("PrivateKey.zig");
+const Template = @import("certificate/Template.zig");
+const certificate = @import("certificate.zig");
+const Builder = @import("wire/Builder.zig");
 const gpa = std.testing.allocator;
+const io = std.testing.io;
 
 const real = testdata.file("testdata/nuget-d3d12-1.619.6.p7s");
 const root = testdata.file("testdata/digicert-trusted-root-g4.der");
@@ -118,4 +125,175 @@ test "CMS property: a signature cut short anywhere is refused" {
 fn cutShort(_: void, case: *shakedown.Case) !void {
     const len = shakedown.gen.intRange(case.source, usize, 0, real.len - 1);
     if (cms.verify(gpa, real[0..len], options)) |_| return error.TestUnexpectedResult else |_| {}
+}
+
+/// 2026-01-01T00:00:00Z, and a year either side of it.
+const now_s: i64 = 1_767_225_600;
+const now = instant(now_s);
+fn instant(seconds: i64) std.Io.Timestamp {
+    return .fromNanoseconds(@as(i96, seconds) * std.time.ns_per_s);
+}
+
+/// An Ed25519 key and its certificate.
+const Party = struct {
+    key: PrivateKey,
+    der: []u8,
+
+    /// Issued by `issuer` for `purposes`; a root when there is none.
+    fn init(name: []const u8, serial: []const u8, purposes: []const Template.Purpose, issuer: ?*const Party) !Party {
+        const key = try PrivateKey.generate(gpa, io, .ed25519);
+        errdefer key.deinit();
+        var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+        const template: Template.Certificate = .{
+            .serial = serial,
+            .subject = .{ .attributes = &.{.{ .common_name = name }} },
+            .not_before = instant(now_s - 365 * 86400),
+            .not_after = instant(now_s + 365 * 86400),
+            .ca = if (issuer == null) .{} else null,
+            .key_usage = if (issuer == null) .{ .key_cert_sign = true } else .{ .digital_signature = true },
+            .purposes = purposes,
+        };
+        const from: Issue.Issuer = if (issuer) |i| .{ .key = i.key, .certificate = i.der } else .{ .key = key };
+        return .{ .key = key, .der = try Issue.issue(gpa, io, &template, key.publicKeyInfo(&buffer), from) };
+    }
+
+    fn deinit(party: *const Party) void {
+        party.key.deinit();
+        gpa.free(party.der);
+    }
+};
+
+const data_oid = "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01";
+const tst_info_oid = "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x10\x01\x04";
+const sha256_algorithm = "\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01\x05\x00";
+
+/// One attribute, its one value `value`'s DER.
+fn attribute(b: *Builder, oid: []const u8, value: []const u8) !void {
+    const pair = try b.open(0x30);
+    try b.element(0x06, oid);
+    const values = try b.open(0x31);
+    try b.raw(value);
+    try b.close(values);
+    try b.close(pair);
+}
+
+/// `content` of `content_type` signed by `party`, which it names by issuer and serial number,
+/// with a timestamp over the signature by `authority` at `time` when there is one.
+fn signedData(party: *const Party, content_type: []const u8, content: []const u8, authority: ?*const Party, time: []const u8) anyerror![]u8 {
+    const cert = try certificate.parse(party.der, .{});
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(content, &digest, .{});
+    var type_value = Builder.init(gpa);
+    defer type_value.deinit();
+    try type_value.element(0x06, content_type);
+    var digest_value = Builder.init(gpa);
+    defer digest_value.deinit();
+    try digest_value.element(0x04, &digest);
+    var attributes = Builder.init(gpa);
+    defer attributes.deinit();
+    const set = try attributes.open(0x31);
+    try attribute(&attributes, "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x03", type_value.written());
+    try attribute(&attributes, "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x04", digest_value.written());
+    try attributes.close(set);
+    var buffer: [PrivateKey.max_signature]u8 = undefined;
+    const signature = try party.key.sign(.ed25519, attributes.written(), &.{}, &buffer);
+    // The SET OF that is signed is written as an implicit [0].
+    const implicit = try gpa.dupe(u8, attributes.written());
+    defer gpa.free(implicit);
+    implicit[0] = 0xa0;
+
+    var b = Builder.init(gpa);
+    defer b.deinit();
+    const info = try b.open(0x30);
+    try b.element(0x06, "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02");
+    const wrapper = try b.open(0xa0);
+    const data = try b.open(0x30);
+    try b.small(3);
+    const algorithms = try b.open(0x31);
+    try b.raw(sha256_algorithm);
+    try b.close(algorithms);
+    const encapsulated = try b.open(0x30);
+    try b.element(0x06, content_type);
+    const explicit = try b.open(0xa0);
+    try b.element(0x04, content);
+    try b.close(explicit);
+    try b.close(encapsulated);
+    const certificates = try b.open(0xa0);
+    try b.raw(party.der);
+    try b.close(certificates);
+    const signers = try b.open(0x31);
+    const signer = try b.open(0x30);
+    try b.small(1);
+    const named = try b.open(0x30);
+    try b.raw(cert.issuer);
+    try b.unsigned(cert.serial);
+    try b.close(named);
+    try b.raw(sha256_algorithm);
+    try b.raw(implicit);
+    try b.raw("\x30\x05\x06\x03\x2b\x65\x70");
+    try b.element(0x04, signature);
+    if (authority) |tsa| {
+        const token = try timestampToken(tsa, signature, time);
+        defer gpa.free(token);
+        const unsigned = try b.open(0xa1);
+        try attribute(&b, "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x10\x02\x0e", token);
+        try b.close(unsigned);
+    }
+    try b.close(signer);
+    try b.close(signers);
+    try b.close(data);
+    try b.close(wrapper);
+    try b.close(info);
+    return b.toOwnedSlice();
+}
+
+/// An RFC 3161 token by `authority` over `covered`, its genTime `time` as written.
+fn timestampToken(authority: *const Party, covered: []const u8, time: []const u8) anyerror![]u8 {
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(covered, &digest, .{});
+    var b = Builder.init(gpa);
+    defer b.deinit();
+    const info = try b.open(0x30);
+    try b.small(1);
+    try b.element(0x06, "\x2a\x03\x04");
+    const imprint = try b.open(0x30);
+    try b.raw(sha256_algorithm);
+    try b.element(0x04, &digest);
+    try b.close(imprint);
+    try b.small(7);
+    try b.element(0x18, time);
+    try b.close(info);
+    return signedData(authority, tst_info_oid, b.written(), null, "");
+}
+
+test "a signer and a timestamp's are found by issuer and serial number, whatever the serial's top bit" {
+    const authority = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer authority.deinit();
+    const roots: []const []const u8 = &.{authority.der};
+    for ([_][]const u8{ "\x41\x02", "\x80\x01", "\xff" }) |serial| {
+        const signer = try Party.init("cloak test signer", serial, &.{.code_signing}, &authority);
+        defer signer.deinit();
+        const tsa = try Party.init("cloak test timestamps", serial, &.{.time_stamping}, &authority);
+        defer tsa.deinit();
+        const plain = try signedData(&signer, data_oid, "content", null, "");
+        defer gpa.free(plain);
+        const verified = try cms.verify(gpa, plain, .{ .roots = roots, .time = now });
+        try expect.equalSlices(u8, "content", verified.content);
+        try expect.equalSlices(u8, signer.der, verified.signer);
+        const stamped = try signedData(&signer, data_oid, "content", &tsa, "20260101000000Z");
+        defer gpa.free(stamped);
+        const proved = try cms.verify(gpa, stamped, .{ .roots = roots });
+        try std.testing.expect(proved.timestamped);
+        try expect.equal(now.toNanoseconds(), proved.time.toNanoseconds());
+    }
+    // Another certificate of the same issuer is not the signer named.
+    const signer = try Party.init("cloak test signer", "\x80\x01", &.{.code_signing}, &authority);
+    defer signer.deinit();
+    const der = try signedData(&signer, data_oid, "content", null, "");
+    defer gpa.free(der);
+    const cert = try certificate.parse(signer.der, .{});
+    // The signer's name, then its serial number: tag, length, sign byte, 80 01.
+    const named = std.mem.findLast(u8, der, cert.issuer).?;
+    der[named + cert.issuer.len + 4] ^= 2;
+    try expect.failure(error.SignerNotFound, cms.verify(gpa, der, .{ .roots = roots, .time = now }));
 }
