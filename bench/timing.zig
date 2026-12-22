@@ -197,7 +197,8 @@ pub const HpkeOpen = struct {
         }
     }
     pub fn call(self: *HpkeOpen, slot: usize) void {
-        var context = Hpke.setupRecipient(.{ .kdf = .hkdf_sha256, .aead = .aes_128_gcm }, &self.enc, &self.secrets[slot], "tls ech") catch {
+        var context: Hpke.Context = undefined;
+        Hpke.setupRecipient(&context, .{ .kdf = .hkdf_sha256, .aead = .aes_128_gcm }, &self.enc, &self.secrets[slot], "tls ech") catch {
             self.failures += 1;
             return;
         };

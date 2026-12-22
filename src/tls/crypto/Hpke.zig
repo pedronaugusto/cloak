@@ -154,12 +154,13 @@ pub const Context = struct {
 };
 
 /// SetupBaseS: encapsulates to `public` with the ephemeral key derived from `ikm_e`, writing the
-/// encapsulated key to `enc`.
-pub fn setupSender(suite: Suite, public: *const [public_length]u8, info: []const u8, ikm_e: []const u8, enc: *[enc_length]u8) Error!Context {
-    return aegis.secret.scrubbed(secret_stack, encapsulate, .{ suite, public, info, ikm_e, enc });
+/// encapsulated key to `enc` and the context, whose key is made in place, to `context`. A failure
+/// leaves `context` as it was.
+pub fn setupSender(context: *Context, suite: Suite, public: *const [public_length]u8, info: []const u8, ikm_e: []const u8, enc: *[enc_length]u8) Error!void {
+    return aegis.secret.scrubbed(secret_stack, encapsulate, .{ context, suite, public, info, ikm_e, enc });
 }
 
-fn encapsulate(suite: Suite, public: *const [public_length]u8, info: []const u8, ikm_e: []const u8, enc: *[enc_length]u8) Error!Context {
+fn encapsulate(context: *Context, suite: Suite, public: *const [public_length]u8, info: []const u8, ikm_e: []const u8, enc: *[enc_length]u8) Error!void {
     @setRuntimeSafety(true);
     try check(suite);
     var ephemeral = derivePair(ikm_e);
@@ -170,15 +171,15 @@ fn encapsulate(suite: Suite, public: *const [public_length]u8, info: []const u8,
     var shared = aegis.Secret([32]u8).init(undefined);
     defer shared.deinit();
     extractAndExpand(shared.exposeMut(), dh.expose(), enc, public);
-    return keySchedule(suite, shared.expose(), info);
+    keySchedule(context, suite, shared.expose(), info);
 }
 
-/// SetupBaseR: decapsulates `enc` with the recipient's secret key.
-pub fn setupRecipient(suite: Suite, enc: []const u8, secret: *const [secret_length]u8, info: []const u8) Error!Context {
-    return aegis.secret.scrubbed(secret_stack, decapsulate, .{ suite, enc, secret, info });
+/// SetupBaseR: decapsulates `enc` with the recipient's secret key, the context as `setupSender`'s.
+pub fn setupRecipient(context: *Context, suite: Suite, enc: []const u8, secret: *const [secret_length]u8, info: []const u8) Error!void {
+    return aegis.secret.scrubbed(secret_stack, decapsulate, .{ context, suite, enc, secret, info });
 }
 
-fn decapsulate(suite: Suite, enc: []const u8, secret: *const [secret_length]u8, info: []const u8) Error!Context {
+fn decapsulate(context: *Context, suite: Suite, enc: []const u8, secret: *const [secret_length]u8, info: []const u8) Error!void {
     @setRuntimeSafety(true);
     try check(suite);
     if (enc.len != enc_length) return error.InvalidKey;
@@ -188,7 +189,7 @@ fn decapsulate(suite: Suite, enc: []const u8, secret: *const [secret_length]u8, 
     var shared = aegis.Secret([32]u8).init(undefined);
     defer shared.deinit();
     extractAndExpand(shared.exposeMut(), dh.expose(), enc[0..32], &public);
-    return keySchedule(suite, shared.expose(), info);
+    keySchedule(context, suite, shared.expose(), info);
 }
 
 fn check(suite: Suite) Error!void {
@@ -211,7 +212,7 @@ fn extractAndExpand(out: *[32]u8, dh: *const [32]u8, enc: *const [32]u8, public:
     labeledExpand(out, prk.expose(), kem_suite, "shared_secret", &.{ enc, public });
 }
 
-fn keySchedule(suite: Suite, shared: *const [32]u8, info: []const u8) Context {
+fn keySchedule(out: *Context, suite: Suite, shared: *const [32]u8, info: []const u8) void {
     @setRuntimeSafety(true);
     const id = hpkeSuite(suite);
     // mode_base, psk_id_hash, info_hash (RFC 9180 section 5.1).
@@ -222,10 +223,9 @@ fn keySchedule(suite: Suite, shared: *const [32]u8, info: []const u8) Context {
     var secret = aegis.Secret([32]u8).init(undefined);
     defer secret.deinit();
     labeledExtract(secret.exposeMut(), &id, shared, "secret", &.{});
-    var self: Context = .{ .aead = suite.aead, .key = .init(@splat(0)), .base_nonce = .init(undefined) };
-    labeledExpand(self.key.exposeMut()[0..suite.aead.keyLength()], secret.expose(), &id, "key", &.{&context});
-    labeledExpand(self.base_nonce.exposeMut(), secret.expose(), &id, "base_nonce", &.{&context});
-    return self;
+    out.* = .{ .aead = suite.aead, .key = .init(@splat(0)), .base_nonce = .init(undefined) };
+    labeledExpand(out.key.exposeMut()[0..suite.aead.keyLength()], secret.expose(), &id, "key", &.{&context});
+    labeledExpand(out.base_nonce.exposeMut(), secret.expose(), &id, "base_nonce", &.{&context});
 }
 
 /// LabeledExtract(salt, label, ikm) = HKDF-Extract(salt, "HPKE-v1" || suite_id || label || ikm).
@@ -273,11 +273,13 @@ test "the HPKE key derivations and encapsulations reach less stack than the dept
     var pair = derivePair(&ikm);
     defer pair.deinit();
     var enc: [enc_length]u8 = undefined;
+    var context: Context = undefined;
+    defer context.deinit();
     const reach = [4]usize{
         aegis.secret.stackReach(4 * secret_stack, derivePair, .{&ikm}),
         aegis.secret.stackReach(4 * secret_stack, recoverPublic, .{pair.secret.expose()}),
-        aegis.secret.stackReach(4 * secret_stack, encapsulate, .{ suite, &pair.public, "info", &ikm, &enc }),
-        aegis.secret.stackReach(4 * secret_stack, decapsulate, .{ suite, &pair.public, pair.secret.expose(), "info" }),
+        aegis.secret.stackReach(4 * secret_stack, encapsulate, .{ &context, suite, &pair.public, "info", &ikm, &enc }),
+        aegis.secret.stackReach(4 * secret_stack, decapsulate, .{ &context, suite, &pair.public, pair.secret.expose(), "info" }),
     };
     std.testing.expect(@max(@max(reach[0], reach[1]), @max(reach[2], reach[3])) < secret_stack) catch |err| {
         std.debug.print("HPKE stack: derive {d}, public {d}, encapsulate {d}, decapsulate {d} of {d}\n", .{ reach[0], reach[1], reach[2], reach[3], secret_stack });

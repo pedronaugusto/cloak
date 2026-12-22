@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- Encrypted Client Hello's HPKE contexts are made where they are kept, at both ends and in a server's stateless retry:
+  their keys and nonces are erased with their owner and no copy of them stays on the stack.
 - A server that asks for certificates after the handshake is refused at init when its `peer_schemes` leave a TLS 1.3
   request nothing to name, or its `client_verify` limits allow no certificate.
 - A client answers a post-handshake CertificateRequest whose context is as long as 255 bytes with any certificate it

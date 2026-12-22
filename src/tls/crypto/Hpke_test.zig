@@ -26,12 +26,14 @@ test "C6 HPKE matches RFC 9180 A.1.1: key derivation, encapsulation, key schedul
 
     const suite: Hpke.Suite = .{ .kdf = .hkdf_sha256, .aead = .aes_128_gcm };
     var enc: [Hpke.enc_length]u8 = undefined;
-    var sender = try Hpke.setupSender(suite, &r.public, &info, &hex("7268600d403fce431561aef583ee1613527cff655c1343f29812e66706df3234"), &enc);
+    var sender: Hpke.Context = undefined;
+    try Hpke.setupSender(&sender, suite, &r.public, &info, &hex("7268600d403fce431561aef583ee1613527cff655c1343f29812e66706df3234"), &enc);
     defer sender.deinit();
     try expect.equalSlices(u8, &hex("37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431"), &enc);
     try expect.equalSlices(u8, &hex("4531685d41d65f03dc48f6b8302c05b0"), sender.key.expose()[0..16]);
     try expect.equalSlices(u8, &hex("56d890e5accaaf011cff4b7d"), sender.base_nonce.expose());
-    var recipient = try Hpke.setupRecipient(suite, &enc, r.secret.expose(), &info);
+    var recipient: Hpke.Context = undefined;
+    try Hpke.setupRecipient(&recipient, suite, &enc, r.secret.expose(), &info);
     defer recipient.deinit();
 
     const pt = hex("4265617574792069732074727574682c20747275746820626561757479");
@@ -85,10 +87,12 @@ test "C6 HPKE matches the base-mode vectors of every supported AEAD over 1,000 m
         try expect.equalSlices(u8, unhex(&b[3], v.sk_r), r.secret.expose());
         const suite: Hpke.Suite = .{ .kdf = .hkdf_sha256, .aead = v.aead };
         var enc: [Hpke.enc_length]u8 = undefined;
-        var sender = try Hpke.setupSender(suite, &r.public, info, unhex(&b[4], v.ikm_e), &enc);
+        var sender: Hpke.Context = undefined;
+        try Hpke.setupSender(&sender, suite, &r.public, info, unhex(&b[4], v.ikm_e), &enc);
         defer sender.deinit();
         try expect.equalSlices(u8, unhex(&b[5], v.enc), &enc);
-        var recipient = try Hpke.setupRecipient(suite, &enc, r.secret.expose(), info);
+        var recipient: Hpke.Context = undefined;
+        try Hpke.setupRecipient(&recipient, suite, &enc, r.secret.expose(), info);
         defer recipient.deinit();
         var source = std.crypto.hash.sha3.Shake128.init(.{});
         var sink = std.crypto.hash.sha3.Shake128.init(.{});
@@ -116,9 +120,11 @@ test "C6 HPKE seals and opens its last sequence number and none after (RFC 9180 
     defer r.deinit();
     const suite: Hpke.Suite = .{ .kdf = .hkdf_sha256, .aead = .aes_128_gcm };
     var enc: [Hpke.enc_length]u8 = undefined;
-    var sender = try Hpke.setupSender(suite, &r.public, "info", &(@as([32]u8, @splat(9))), &enc);
+    var sender: Hpke.Context = undefined;
+    try Hpke.setupSender(&sender, suite, &r.public, "info", &(@as([32]u8, @splat(9))), &enc);
     defer sender.deinit();
-    var recipient = try Hpke.setupRecipient(suite, &enc, r.secret.expose(), "info");
+    var recipient: Hpke.Context = undefined;
+    try Hpke.setupRecipient(&recipient, suite, &enc, r.secret.expose(), "info");
     defer recipient.deinit();
     sender.seq = std.math.maxInt(u64) - 1;
     recipient.seq = std.math.maxInt(u64) - 1;
@@ -136,9 +142,11 @@ test "C6 HPKE refuses what it must: a forged ciphertext, a wrong AAD, an odd sui
     defer r.deinit();
     const suite: Hpke.Suite = .{ .kdf = .hkdf_sha256, .aead = .chacha20_poly1305 };
     var enc: [Hpke.enc_length]u8 = undefined;
-    var sender = try Hpke.setupSender(suite, &r.public, "info", &(@as([32]u8, @splat(9))), &enc);
+    var sender: Hpke.Context = undefined;
+    try Hpke.setupSender(&sender, suite, &r.public, "info", &(@as([32]u8, @splat(9))), &enc);
     defer sender.deinit();
-    var recipient = try Hpke.setupRecipient(suite, &enc, r.secret.expose(), "info");
+    var recipient: Hpke.Context = undefined;
+    try Hpke.setupRecipient(&recipient, suite, &enc, r.secret.expose(), "info");
     defer recipient.deinit();
     var ct: [5 + Hpke.tag_length]u8 = undefined;
     try sender.seal(&ct, "aad", "hello");
@@ -154,16 +162,19 @@ test "C6 HPKE refuses what it must: a forged ciphertext, a wrong AAD, an odd sui
     // The next message needs the next nonce: a replay of the first fails.
     try expect.failure(error.AuthenticationFailed, recipient.open(&out, "aad", &ct));
     // Another info is another key.
-    var other = try Hpke.setupRecipient(suite, &enc, r.secret.expose(), "inf0");
+    var other: Hpke.Context = undefined;
+    try Hpke.setupRecipient(&other, suite, &enc, r.secret.expose(), "inf0");
     defer other.deinit();
     try expect.failure(error.AuthenticationFailed, other.open(&out, "aad", &ct));
-    try expect.failure(error.UnsupportedSuite, Hpke.setupRecipient(.{ .kdf = @fromBackingInt(@intCast(2)), .aead = .aes_128_gcm }, &enc, r.secret.expose(), ""));
-    try expect.failure(error.UnsupportedSuite, Hpke.setupRecipient(.{ .kdf = .hkdf_sha256, .aead = @fromBackingInt(@intCast(0xffff)) }, &enc, r.secret.expose(), ""));
-    try expect.failure(error.InvalidKey, Hpke.setupRecipient(suite, &(@as([32]u8, @splat(0))), r.secret.expose(), ""));
-    try expect.failure(error.InvalidKey, Hpke.setupRecipient(suite, enc[0..31], r.secret.expose(), ""));
-    try expect.failure(error.InvalidKey, Hpke.setupSender(suite, &(@as([32]u8, @splat(0))), "", &(@as([32]u8, @splat(9))), &enc));
+    var refused: Hpke.Context = undefined;
+    try expect.failure(error.UnsupportedSuite, Hpke.setupRecipient(&refused, .{ .kdf = @fromBackingInt(@intCast(2)), .aead = .aes_128_gcm }, &enc, r.secret.expose(), ""));
+    try expect.failure(error.UnsupportedSuite, Hpke.setupRecipient(&refused, .{ .kdf = .hkdf_sha256, .aead = @fromBackingInt(@intCast(0xffff)) }, &enc, r.secret.expose(), ""));
+    try expect.failure(error.InvalidKey, Hpke.setupRecipient(&refused, suite, &(@as([32]u8, @splat(0))), r.secret.expose(), ""));
+    try expect.failure(error.InvalidKey, Hpke.setupRecipient(&refused, suite, enc[0..31], r.secret.expose(), ""));
+    try expect.failure(error.InvalidKey, Hpke.setupSender(&refused, suite, &(@as([32]u8, @splat(0))), "", &(@as([32]u8, @splat(9))), &enc));
     // An erased context seals and opens nothing.
-    var spent = try Hpke.setupSender(suite, &r.public, "", &(@as([32]u8, @splat(3))), &enc);
+    var spent: Hpke.Context = undefined;
+    try Hpke.setupSender(&spent, suite, &r.public, "", &(@as([32]u8, @splat(3))), &enc);
     spent.deinit();
     try expect.failure(error.MessageLimit, spent.seal(&ct, "", "hello"));
 }
@@ -198,7 +209,8 @@ fn changedMessage(_: void, case: *shakedown.Case) !void {
     var r = Hpke.deriveKeyPair(&ikm_r);
     defer r.deinit();
     var enc: [Hpke.enc_length]u8 = undefined;
-    var sender = try Hpke.setupSender(suite, &r.public, info, &ikm_e, &enc);
+    var sender: Hpke.Context = undefined;
+    try Hpke.setupSender(&sender, suite, &r.public, info, &ikm_e, &enc);
     defer sender.deinit();
     var sealed_buf: [plain_buf.len + Hpke.tag_length]u8 = undefined;
     const sealed = sealed_buf[0 .. plaintext.len + Hpke.tag_length];
@@ -227,7 +239,8 @@ fn changedMessage(_: void, case: *shakedown.Case) !void {
         else => other_enc[shakedown.gen.intRange(s, usize, 0, other_enc.len - 1)] ^= flip,
     }
     const enc_changed = !std.mem.eql(u8, &enc, &other_enc);
-    var recipient = Hpke.setupRecipient(suite, &other_enc, r.secret.expose(), info) catch |err| {
+    var recipient: Hpke.Context = undefined;
+    Hpke.setupRecipient(&recipient, suite, &other_enc, r.secret.expose(), info) catch |err| {
         // An encapsulated key changed to a low-order point agrees on nothing.
         try std.testing.expect(enc_changed and err == error.InvalidKey);
         return;

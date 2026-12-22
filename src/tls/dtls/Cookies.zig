@@ -174,10 +174,10 @@ fn retry13(self: *const Cookies, gpa: std.mem.Allocator, policy: Hello.Options, 
             .inner => return .drop,
             .outer => |o| o,
         };
-        if (Ech.open(gpa, keys, outer_message, offer, offer.enc, 0, .datagram) catch return .drop) |opened| {
-            var context = opened.context;
+        var context: Hpke.Context = undefined;
+        if (Ech.open(gpa, keys, outer_message, offer, offer.enc, 0, .datagram, &context) catch return .drop) |opened| {
             context.deinit();
-            inner = opened.inner;
+            inner = opened;
             inner_hello = ClientHello.parse(inner.expose(), .datagram) catch return .drop;
             Server.checkInner(&inner_hello) catch return .drop;
             ech = .{ .accepted = .{ .config_id = offer.config_id, .suite = offer.suite, .enc = offer.enc[0..Hpke.enc_length].*, .random = inner_hello.random[0..32].* } };

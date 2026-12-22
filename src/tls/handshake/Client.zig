@@ -1418,7 +1418,9 @@ fn sendEchHello(self: *Client) Error!void {
     if (first) {
         const info_buf = try self.gpa.alloc(u8, 8 + config.raw.len);
         defer self.gpa.free(info_buf);
-        e.context = Hpke.setupSender(suite, config.public_key[0..Hpke.public_length], Ech.info(info_buf, config.raw), e.ikm.?.expose(), &e.enc) catch return error.InvalidOptions;
+        e.context = @as(Hpke.Context, undefined);
+        errdefer e.context = null;
+        Hpke.setupSender(&e.context.?, suite, config.public_key[0..Hpke.public_length], Ech.info(info_buf, config.raw), e.ikm.?.expose(), &e.enc) catch return error.InvalidOptions;
         e.ikm.?.deinit();
         e.ikm = null;
         echStep(e, .offer);

@@ -444,9 +444,11 @@ test "F93 catalogue_secret_diagnostics_and_release_campaign (HPKE: an ECH contex
         var recipient_pair = Hpke.deriveKeyPair("the recipient's key pair, F93");
         defer recipient_pair.deinit();
         var enc: [Hpke.enc_length]u8 = undefined;
-        var sender = try Hpke.setupSender(suite, &recipient_pair.public, "info", "the sender's ephemeral key, F93", &enc);
+        var sender: Hpke.Context = undefined;
+        try Hpke.setupSender(&sender, suite, &recipient_pair.public, "info", "the sender's ephemeral key, F93", &enc);
         defer sender.deinit();
-        var recipient = try Hpke.setupRecipient(suite, &enc, recipient_pair.secret.expose(), "info");
+        var recipient: Hpke.Context = undefined;
+        try Hpke.setupRecipient(&recipient, suite, &enc, recipient_pair.secret.expose(), "info");
         defer recipient.deinit();
         var sealed: [64 + Hpke.tag_length]u8 = undefined;
         var opened: [64]u8 = undefined;
@@ -467,4 +469,69 @@ test "F93 catalogue_secret_diagnostics_and_release_campaign (HPKE: an ECH contex
             return err;
         };
     }
+}
+
+test "F93 catalogue_secret_diagnostics_and_release_campaign (ECH: opening a hello and releasing both ends leave neither side's context on the stack or in released memory)" {
+    const Ech = @import("handshake/Ech.zig");
+    const ClientHello = @import("handshake/ClientHello.zig");
+    const EchKeys = @import("../testing/EchKeys.zig");
+    var stack: Stack = try .init();
+    defer stack.deinit();
+    var keys: EchKeys = undefined;
+    try keys.init(9, 7, "public.example");
+    defer keys.deinit();
+    const options: Duo.Options = .{ .client_ech = .{ .config_list = keys.list }, .server_ech = &.{keys.key()} };
+    // The keys' configuration names AES-128-GCM.
+    const key_len = 16;
+    {
+        // A context is made where its caller keeps it, so nothing below that frame holds it.
+        const gpa = std.testing.allocator;
+        const duo = try Duo.init(gpa, options);
+        defer duo.deinit();
+        try duo.serveClient();
+        const record = duo.client.output();
+        const message = record[5..][0..std.mem.readInt(u16, record[3..5], .big)];
+        const hello = try ClientHello.parse(message, .stream);
+        const offer = (try Ech.parseOffer(hello.ech.?)).outer;
+        var context: Hpke.Context = undefined;
+        aegis.secret.scrubStack(Stack.window + Stack.margin);
+        var inner = (try Ech.open(gpa, options.server_ech, message, offer, offer.enc, 0, .stream, &context)).?;
+        stack.capture();
+        inner.deinit(gpa);
+        defer context.deinit();
+        var needles: Needles = .{};
+        defer needles.deinit();
+        try needles.add(context.key.expose()[0..key_len]);
+        try needles.add(context.base_nonce.expose());
+        try needles.expectAbsent(stack.bytes, "the stack");
+    }
+    aegis.secret.scrubStack(Stack.window + Stack.margin);
+    var grave: Graveyard = .{ .child = std.testing.allocator };
+    defer grave.deinit();
+    // The contexts' keys and nonces, copied while the server's flight waits: both ends hold theirs.
+    const Held = struct { key: [32]u8, base_nonce: [12]u8 };
+    const held = try std.testing.allocator.create([2]Held);
+    defer std.testing.allocator.destroy(held);
+    defer std.crypto.secureZero(u8, std.mem.asBytes(held));
+    {
+        const duo = try Duo.init(grave.allocator(), options);
+        defer duo.deinit();
+        try duo.handshakeUntilServerFlight();
+        for (held, [_]*const Hpke.Context{ &duo.client.hs.state.client.scratch.?.ech.context.?, &duo.server.hs.state.server.scratch.?.ech.context.? }) |*to, context| {
+            @memcpy(&to.key, context.key.expose());
+            @memcpy(&to.base_nonce, context.base_nonce.expose());
+        }
+        try duo.handshake();
+        try std.testing.expect(duo.client.info().?.ech_accepted and duo.server.info().?.ech_accepted);
+    }
+    stack.capture();
+    var needles: Needles = .{};
+    defer needles.deinit();
+    for (held) |*one| {
+        try needles.add(one.key[0..key_len]);
+        try needles.add(&one.base_nonce);
+    }
+    try needles.expectAbsent(stack.bytes, "the stack");
+    if (heap_searched) try needles.expectAbsent(grave.buried.items, "released memory");
+    try grave.expectUntouched();
 }

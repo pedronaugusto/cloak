@@ -1611,16 +1611,22 @@ fn openEch(self: *Server, wire: []const u8, outer: *const ClientHello, second: b
         }
         // A stateless retry request opened the first hello (`resumeRetry`): its context again,
         // from the enc it kept, at the second nonce.
-        var opened = (try Ech.open(self.gpa, self.options.ech_keys, wire, offer, &e.enc, 1, transport)) orelse return error.EchDecryptFailed;
-        opened.context.deinit();
-        break :inner opened.inner;
+        var context: Hpke.Context = undefined;
+        const opened = (try Ech.open(self.gpa, self.options.ech_keys, wire, offer, &e.enc, 1, transport, &context)) orelse return error.EchDecryptFailed;
+        context.deinit();
+        break :inner opened;
     } else inner: {
-        const opened = (try Ech.open(self.gpa, self.options.ech_keys, wire, offer, offer.enc, 0, transport)) orelse return self.notDecrypted();
-        e.context = opened.context;
+        // Made in the scratch, which keeps it for a second hello.
+        e.context = @as(Hpke.Context, undefined);
+        errdefer e.context = null;
+        const opened = (try Ech.open(self.gpa, self.options.ech_keys, wire, offer, offer.enc, 0, transport, &e.context.?)) orelse {
+            e.context = null;
+            return self.notDecrypted();
+        };
         e.suite = offer.suite;
         e.config_id = offer.config_id;
         e.status = .accepted;
-        break :inner opened.inner;
+        break :inner opened;
     };
     e.inner.deinit(self.gpa);
     e.inner = inner;

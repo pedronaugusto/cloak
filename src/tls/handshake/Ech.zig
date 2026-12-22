@@ -287,16 +287,14 @@ pub fn extensionSpan(message: []const u8, transport: Transport) ?struct { start:
 pub const ReconstructError = error{ IllegalParameter, OutOfMemory };
 pub const OpenError = ReconstructError || error{DecryptFailed};
 
-/// A first hello's ECH opened: the context it opened under, past that nonce, and the
-/// ClientHelloInner, the caller's to free.
-pub const Opened = struct { context: Hpke.Context, inner: aegis.SecretBytes };
-
 /// Opens the encrypted_client_hello `offer` of the ClientHelloOuter `wire` (a whole handshake
 /// message of `transport`) under each of `keys` with its config id and suite, a bounded trial,
 /// the HPKE context set up from `enc` and at its nonce `seq`: zero for a first hello, one for a
-/// second whose first a stateless retry request answered. Null when no key opens it, which is no
-/// error: the server goes on with the outer hello.
-pub fn open(gpa: std.mem.Allocator, keys: []const Key, wire: []const u8, offer: Offer.Outer, enc: []const u8, seq: u64, transport: Transport) ReconstructError!?Opened {
+/// second whose first a stateless retry request answered. The ClientHelloInner is the caller's to
+/// free, and `context`, made in place, then holds the context it opened under, past that nonce.
+/// Null when no key opens it, which is no error: the server goes on with the outer hello. On null
+/// and on an error `context` holds no secret.
+pub fn open(gpa: std.mem.Allocator, keys: []const Key, wire: []const u8, offer: Offer.Outer, enc: []const u8, seq: u64, transport: Transport, context: *Hpke.Context) ReconstructError!?aegis.SecretBytes {
     @setRuntimeSafety(true);
     if (offer.payload.len <= Hpke.tag_length) return null;
     const aad = try outerAad(gpa, wire, offer.payload);
@@ -305,23 +303,23 @@ pub fn open(gpa: std.mem.Allocator, keys: []const Key, wire: []const u8, offer: 
     defer encoded_owner.deinit(gpa);
     encoded_owner.resizeWithinCapacity(encoded_owner.capacity()) catch aegis.assert.never("the live prefix grows to the capacity it is within");
     const encoded = encoded_owner.exposeMut();
-    var context = for (keys) |key| {
+    for (keys) |key| {
         // A configured key whose config does not parse cannot open this offer: the next key is tried.
         const config = (if (parseConfig(key.config)) |parsed| parsed.config else |_| null) orelse continue;
         if (config.id != offer.config_id or !config.lists(offer.suite)) continue;
         const info_buf = try gpa.alloc(u8, 8 + key.config.len);
         defer gpa.free(info_buf);
         // A key whose HPKE context cannot be set up for this offer cannot open it: the next key is tried.
-        var context = (Hpke.setupRecipient(offer.suite, enc, key.secret, info(info_buf, key.config)) catch null) orelse continue;
+        Hpke.setupRecipient(context, offer.suite, enc, key.secret, info(info_buf, key.config)) catch continue;
         context.seq = seq;
         context.open(encoded, aad, offer.payload) catch {
             context.deinit();
             continue;
         };
-        break context;
+        break;
     } else return null;
     errdefer context.deinit();
-    return .{ .context = context, .inner = try reconstruct(gpa, wire, encoded, transport) };
+    return try reconstruct(gpa, wire, encoded, transport);
 }
 
 /// Opens a second hello's `offer` under the first one's `context`, at its next nonce: the
