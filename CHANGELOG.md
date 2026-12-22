@@ -4,6 +4,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+## [0.25.3] - 2026-12-22
+
 ### Added
 
 - `Session.takeArrived` takes in what the transport's reader already holds, never waiting, and says whether the session is
