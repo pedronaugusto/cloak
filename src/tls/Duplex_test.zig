@@ -43,21 +43,27 @@ fn writeAll(session: *Session, direction: u8, update_every: usize) !void {
     try session.finish();
 }
 
-fn readAll(session: *Session, direction: u8) !void {
+/// `taking` looks at what has arrived before every read.
+fn readAll(session: *Session, direction: u8, taking: bool) !void {
     var buffer: [4096]u8 = undefined;
     var at: usize = 0;
     while (true) {
+        const found: Session.Arrived = if (taking) try session.takeArrived() else .open;
+        if (found == .failed) return error.SessionFailed;
         const n = try session.reader().readSliceShort(&buffer);
         if (n == 0) break;
+        if (found == .closed) return error.ReadPastClose;
         for (buffer[0..n], at..) |byte, i| if (byte != pattern(direction, i)) return error.Corrupted;
         at += n;
     }
     if (at != volume) return error.ShortRead;
     if (!session.closeNotified()) return error.Truncated;
+    if (taking and try session.takeArrived() != .closed) return error.CloseForgotten;
 }
 
 const End = struct {
     session: Session = undefined,
+    taking: bool,
     read_buffer: [512]u8 = undefined,
     write_buffer: [512]u8 = undefined,
 };
@@ -76,7 +82,7 @@ fn acceptAndRun(end: *End, io: std.Io, input: *std.Io.Reader, output: *std.Io.Wr
 
 /// Reads `in_direction` on a task of its own while this task writes `out_direction`.
 fn run(end: *End, io: std.Io, out_direction: u8, in_direction: u8, update_every: usize) !void {
-    var reading = try io.concurrent(readAll, .{ &end.session, in_direction });
+    var reading = try io.concurrent(readAll, .{ &end.session, in_direction, end.taking });
     errdefer tasks.reap(tasks.Result(readAll), io, &reading);
     try writeAll(&end.session, out_direction, update_every);
     try reading.await(io);
@@ -84,7 +90,7 @@ fn run(end: *End, io: std.Io, out_direction: u8, in_direction: u8, update_every:
 
 /// `records` lowers the key limits so that both ends update keys on their own as well as when
 /// asked; TLS 1.2, which has no key update, keeps the default.
-fn duplex(suites: []const Suite, update_every: usize, records: u64) !void {
+fn duplex(suites: []const Suite, update_every: usize, records: u64, taking: bool) !void {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
     var trust = certificates.Trust.init(gpa);
@@ -108,9 +114,9 @@ fn duplex(suites: []const Suite, update_every: usize, records: u64) !void {
     var down: Pipe = undefined;
     down.init(io, &down_ring, &down_bufs[0], &down_bufs[1]);
 
-    var server: End = .{};
+    var server: End = .{ .taking = taking };
     var serving = try io.concurrent(acceptAndRun, .{ &server, io, &up.reader, &down.writer, &down, &credentials, suites, records });
-    var client: End = .{};
+    var client: End = .{ .taking = taking };
     var opened = true;
     client.session.open(gpa, io, aegis.io.ReadEnd.causeless(&down.reader), aegis.io.WriteEnd.causeless(&up.writer), &client.read_buffer, &client.write_buffer, .{
         .identity = .{ .dns = "example.com" },
@@ -137,11 +143,16 @@ fn duplex(suites: []const Suite, update_every: usize, records: u64) !void {
 }
 
 test "C4 concurrent reading and writing of a TLS 1.3 session, through key updates and a close mid-stream" {
-    try duplex(Suite.tls13_only, 64 * 1024, 1500);
+    try duplex(Suite.tls13_only, 64 * 1024, 1500, false);
 }
 
 test "C4 concurrent reading and writing of a TLS 1.2 session, with a close mid-stream" {
-    try duplex(&.{.ecdhe_ecdsa_aes_128_gcm_sha256}, 0, 1 << 24);
+    try duplex(&.{.ecdhe_ecdsa_aes_128_gcm_sha256}, 0, 1 << 24, false);
+}
+
+test "a session's reading task takes what has arrived between its reads while another task writes, through key updates and a close" {
+    try duplex(Suite.tls13_only, 64 * 1024, 1500, true);
+    try duplex(&.{.ecdhe_ecdsa_aes_128_gcm_sha256}, 0, 1 << 24, true);
 }
 
 const ResumeEnd = struct {

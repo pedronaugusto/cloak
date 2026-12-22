@@ -672,9 +672,19 @@ fn transportFailed(session: *Session, err: error{ ReadFailed, WriteFailed }) (@T
 
 /// Answers every open request. Returns whether any was answered.
 fn serve(session: *Session) OpenError!bool {
+    return session.serveUpTo(.waiting);
+}
+
+/// Answers the open requests, `.at_once` as far as one that may wait on someone else: a verifier
+/// or a signer. Returns whether any was answered.
+fn serveUpTo(session: *Session, most: enum { at_once, waiting }) OpenError!bool {
     @setRuntimeSafety(true);
     var answered = false;
     while (session.conn.request()) |request| {
+        if (most == .at_once) switch (request.service) {
+            .entropy, .time => {},
+            .verify, .sign => return answered,
+        };
         answered = true;
         switch (request.service) {
             .entropy => |len| {
@@ -919,6 +929,64 @@ fn failRead(session: *Session, err: anyerror) error{ReadFailed} {
     session.noteFailure(err);
     session.pushOwed() catch |push_err| session.noteFailure(push_err);
     return error.ReadFailed;
+}
+
+/// What `takeArrived` found the session to be.
+pub const Arrived = enum {
+    /// Open, with nothing for `reader()`. The start of a record may be here, or a request whose
+    /// answer waits on a signer or a verifier: the next read goes on with it.
+    open,
+    /// Open, with plaintext waiting for `reader()`. What came after it has not been looked at.
+    plaintext,
+    /// The peer ended its writing with close_notify.
+    closed,
+    /// The session failed, now or before; `failure` has the cause.
+    failed,
+};
+
+/// Takes in, as the reading task, what the transport's reader already holds in its buffer, and
+/// says how that leaves the session: for one kept idle, whose peer may have closed it meanwhile.
+/// Tickets, key updates and alerts are handled as a read handles them, and plaintext is kept for
+/// `reader()`. It never waits. The transport is not read: a caller that knows it has bytes reads
+/// them into its reader's buffer first, and again until it has none. Nor is it written: what the
+/// peer is owed goes out with the next write or read. `failed` leaves the alert unsent: fine for a
+/// connection that is closed next. While another task reads, nothing is taken. `Canceled` leaves
+/// the session as it was.
+pub fn takeArrived(session: *Session) std.Io.Cancelable!Arrived {
+    @setRuntimeSafety(true);
+    var held = session.reading.tryAcquire() orelse return session.standing();
+    defer held.deinit(session.io);
+    const input = held.value().*;
+    while (true) {
+        if (session.reader_interface.bufferedLen() != 0 or session.conn.readable().len != 0) return .plaintext;
+        if (session.standing() != .open) return session.standing();
+        _ = session.serveUpTo(.at_once) catch |err| switch (err) {
+            error.Canceled => return error.Canceled,
+            else => {
+                session.noteFailure(err);
+                return .failed;
+            },
+        };
+        const arrived = input.buffered();
+        const n = session.conn.receive(arrived) catch |err| switch (session.standing()) {
+            // The request just answered let a close_notify behind it through.
+            .closed => return .closed,
+            else => {
+                session.noteFailure(err);
+                return .failed;
+            },
+        };
+        input.toss(n);
+        if (n != 0 or session.conn.readable().len != 0) continue;
+        if (session.standing() == .open) session.conn.trim();
+        return session.standing();
+    }
+}
+
+/// How the session stands, its unread plaintext aside.
+fn standing(session: *const Session) Arrived {
+    if (session.conn.phase() == .failed) return .failed;
+    return if (session.conn.readClosed()) .closed else .open;
 }
 
 pub const AwaitError = ReadError || std.Io.Cancelable || error{

@@ -798,6 +798,14 @@ the transport's deadline (reactor's streams do) or by cancelling the task runnin
 `WriteFailed` (the transport keeps `error.Canceled`), `open` has already released
 the connection, and one caller deadline covers every flight and service.
 
+A kept connection is looked at with `Session.takeArrived`: the reading task takes in what the
+transport's reader already holds, whole records and the start of one, and hears whether the session
+is open, has plaintext to read, was ended by close_notify or failed. A server that closes an idle
+connection sends close_notify first, so to a look at the socket alone its bytes are a ticket's. The
+call waits for nobody: it reads and writes no transport, leaves what the peer is owed to the next
+write or read, and leaves a request that a signer or a verifier answers to the next read. A close
+that crosses the next request on the wire is still possible; no look can rule it out.
+
 `quic.Handshake` takes contiguous CRYPTO bytes per level and yields events: handshake
 data per level, traffic secrets (each once, erased on acknowledgement), the peer's
 transport parameters (provisional until accepted), authentication, and an alert. It

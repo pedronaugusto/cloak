@@ -937,3 +937,211 @@ test "awaitCertificate cancelled waiting for the read lock is Canceled" {
     try expect.failure(error.Canceled, session.awaitCertificate(1));
     try expect.equal(@as(?anyerror, null), session.failure());
 }
+
+/// A client session over a `Loopback` whose reader's buffer is filled by hand, as a caller that
+/// looked at a socket fills it.
+const Idle = struct {
+    const Scripted = peer_module.Peer(.aes_128_gcm_sha256);
+
+    peer: Scripted,
+    transport: Loopback(Scripted),
+    transport_read: [4096]u8,
+    session: Session,
+    read_buffer: [256]u8,
+    write_buffer: [256]u8,
+
+    fn open(idle: *Idle, tickets: usize, settings: Session.Options) !void {
+        const gpa = std.testing.allocator;
+        idle.peer = .init(gpa, .{ .tickets = tickets });
+        errdefer idle.peer.deinit();
+        idle.transport.init(&idle.peer, &idle.transport_read, &.{});
+        try idle.session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&idle.transport.reader), aegis.io.WriteEnd.causeless(&idle.transport.writer), &idle.read_buffer, &idle.write_buffer, settings);
+    }
+
+    fn deinit(idle: *Idle) void {
+        idle.session.deinit();
+        idle.peer.deinit();
+    }
+
+    /// Everything the peer has sent, read into the transport reader's buffer.
+    fn arrive(idle: *Idle) !void {
+        while (idle.peer.pending().len != 0) try idle.transport.reader.fillMore();
+    }
+
+    /// The session still carries data both ways.
+    fn expectWorks(idle: *Idle) !void {
+        const before = idle.peer.received.items.len;
+        try idle.session.writer().writeAll("ping");
+        try idle.session.writer().flush();
+        try expect.equalSlices(u8, "ping", idle.peer.received.items[before..]);
+        try idle.peer.send("pong");
+        var line: [4]u8 = undefined;
+        try idle.session.reader().readSliceAll(&line);
+        try expect.equalSlices(u8, "pong", &line);
+    }
+};
+
+test "takeArrived takes in every kind of record that waits, and says how it leaves the session" {
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    const Sent = enum { nothing, ticket, key_update, key_update_asked, warning, plaintext, plaintext_then_close, close, ticket_then_close, fatal_alert, damaged };
+    for (std.enums.values(Sent)) |sent| {
+        errdefer std.debug.print("with {t} waiting\n", .{sent});
+        var idle: Idle = undefined;
+        try idle.open(switch (sent) {
+            .ticket, .ticket_then_close => 2,
+            else => 0,
+        }, options(snapshot));
+        defer idle.deinit();
+        // What the handshake's last read left is no part of this.
+        if (sent != .ticket and sent != .ticket_then_close) try expect.equal(Session.Arrived.open, try idle.session.takeArrived());
+        switch (sent) {
+            .nothing, .ticket => {},
+            .key_update => try idle.peer.keyUpdate(false),
+            .key_update_asked => try idle.peer.keyUpdate(true),
+            // user_canceled, which ends nothing in TLS 1.3 (RFC 8446 section 6.1).
+            .warning => try idle.peer.sealOne(.alert, &.{ 1, 90 }),
+            .plaintext => try idle.peer.send("unasked"),
+            .plaintext_then_close => {
+                try idle.peer.send("unasked");
+                try idle.peer.closeNotify();
+            },
+            .close, .ticket_then_close => try idle.peer.closeNotify(),
+            .fatal_alert => try idle.peer.sealOne(.alert, &.{ 2, 40 }),
+            .damaged => {
+                try idle.peer.send("unasked");
+                idle.peer.out.items[idle.peer.out.items.len - 1] ^= 1;
+            },
+        }
+        try idle.arrive();
+        const expected: Session.Arrived = switch (sent) {
+            .nothing, .ticket, .key_update, .key_update_asked, .warning => .open,
+            .plaintext, .plaintext_then_close => .plaintext,
+            .close, .ticket_then_close => .closed,
+            .fatal_alert, .damaged => .failed,
+        };
+        // Asked again, it says the same.
+        for (0..2) |_| try expect.equal(expected, try idle.session.takeArrived());
+        // Nothing was written: no alert, no answer to a key update.
+        try std.testing.expect(idle.peer.alert == null and idle.peer.key_updates_seen == 0);
+        var line: [16]u8 = undefined;
+        switch (sent) {
+            .nothing, .ticket, .key_update, .warning => try idle.expectWorks(),
+            .key_update_asked => {
+                try idle.expectWorks();
+                try expect.equal(@as(usize, 1), idle.peer.key_updates_seen);
+            },
+            .plaintext => {
+                try idle.session.reader().readSliceAll(line[0..7]);
+                try expect.equalSlices(u8, "unasked", line[0..7]);
+                try expect.equal(Session.Arrived.open, try idle.session.takeArrived());
+                try idle.expectWorks();
+            },
+            .plaintext_then_close => {
+                // Read in two parts: what the reader still holds is plaintext too.
+                try idle.session.reader().readSliceAll(line[0..3]);
+                try expect.equal(Session.Arrived.plaintext, try idle.session.takeArrived());
+                try idle.session.reader().readSliceAll(line[3..7]);
+                try expect.equalSlices(u8, "unasked", line[0..7]);
+                try expect.equal(Session.Arrived.closed, try idle.session.takeArrived());
+                try expect.equal(@as(usize, 0), try idle.session.reader().readSliceShort(&line));
+            },
+            .close, .ticket_then_close => {
+                try std.testing.expect(idle.session.closeNotified());
+                try expect.equal(null, idle.session.failure());
+                try expect.equal(@as(usize, 0), try idle.session.reader().readSliceShort(&line));
+            },
+            .fatal_alert => {
+                try expect.equal(@as(?anyerror, error.PeerAlert), idle.session.failure());
+                try expect.equal(@as(?Alert, .handshake_failure), idle.session.diagnostics().alert_received);
+            },
+            .damaged => try expect.equal(@as(?anyerror, error.BadRecord), idle.session.failure()),
+        }
+    }
+}
+
+test "takeArrived keeps the part of a record that came for the rest, wherever it is cut" {
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    var cut: usize = 1;
+    while (true) : (cut += 1) {
+        errdefer std.debug.print("cut after {d} bytes\n", .{cut});
+        var idle: Idle = undefined;
+        try idle.open(0, options(snapshot));
+        defer idle.deinit();
+        try idle.peer.closeNotify();
+        if (cut == idle.peer.pending().len) break;
+        idle.transport.deliver_limit = idle.transport.delivered + cut;
+        try idle.transport.reader.fillMore();
+        for (0..2) |_| try expect.equal(Session.Arrived.open, try idle.session.takeArrived());
+        idle.transport.deliver_limit = std.math.maxInt(usize);
+        // The rest by a take, or by the read that follows.
+        if (cut % 2 == 0) {
+            try idle.arrive();
+            try expect.equal(Session.Arrived.closed, try idle.session.takeArrived());
+        }
+        var line: [4]u8 = undefined;
+        try expect.equal(@as(usize, 0), try idle.session.reader().readSliceShort(&line));
+        try std.testing.expect(idle.session.closeNotified());
+    }
+    try std.testing.expect(cut > 5);
+}
+
+test "takeArrived neither reads the transport nor waits for a writer, a reader or a signer" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    const auth = try certificates.ClientAuth.initExternal(gpa, &.{pki.client}, .{});
+    defer auth.deinit();
+    // Past its first call, which would fail: every one from here signs.
+    var remote: SecondCallSigner = .{ .first = error.SigningFailed, .calls = 1 };
+    var settings = options(snapshot);
+    settings.credentials = &.{.{ .auth = auth }};
+    settings.signer = &remote.signer;
+    settings.post_handshake_auth = true;
+    var idle: Idle = undefined;
+    try idle.open(0, settings);
+    defer idle.deinit();
+    // On the transport, and not in its reader's buffer.
+    try idle.peer.keyUpdate(true);
+    const delivered = idle.transport.delivered;
+    try expect.equal(Session.Arrived.open, try idle.session.takeArrived());
+    try expect.equal(delivered, idle.transport.delivered);
+    try idle.arrive();
+    {
+        // A task reads: what is there is its to take.
+        var reading = idle.session.reading.acquireUncancelable(io);
+        defer reading.deinit(io);
+        const waiting = idle.transport.reader.bufferedLen();
+        try expect.equal(Session.Arrived.open, try idle.session.takeArrived());
+        try expect.equal(waiting, idle.transport.reader.bufferedLen());
+    }
+    {
+        // A task writes, held up by the peer: the answer owed is left to it.
+        var writing = idle.session.writing.acquireUncancelable(io);
+        defer writing.deinit(io);
+        try expect.equal(Session.Arrived.open, try idle.session.takeArrived());
+        try expect.equal(@as(usize, 0), idle.transport.reader.bufferedLen());
+    }
+    // A signature may take a remote call: the next read asks for it.
+    try idle.peer.requestCertificate("session");
+    try idle.arrive();
+    for (0..2) |_| try expect.equal(Session.Arrived.open, try idle.session.takeArrived());
+    try expect.equal(@as(usize, 1), remote.calls);
+    try expect.equal(Connection.PostAuthOutcome{ .generation = 1, .authenticated = true }, try idle.session.awaitCertificate(1));
+    try expect.equal(@as(usize, 2), remote.calls);
+    try std.testing.expect(idle.peer.post_finished_ok and idle.peer.post_signature_ok);
+    try idle.expectWorks();
+}
