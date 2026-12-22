@@ -320,9 +320,21 @@ test {
 /// This checks its selected chain; it never searches or authorizes an anchor.
 pub fn nativePath(gpa: std.mem.Allocator, request: T.Request, selected_chain: []const []const u8) VerifyError!V {
     @setRuntimeSafety(true);
-    try bounds(request, 0);
+    return nativePathTo(gpa, request, selected_chain, &.{});
+}
+
+/// `nativePath` over a chain the OS selected among explicit `anchors`, each with its own of the
+/// request's `anchor_policies` when there are any: the chain ends at one of them, byte for byte,
+/// and is held to that anchor's policy.
+pub fn nativePathTo(gpa: std.mem.Allocator, request: T.Request, selected_chain: []const []const u8, anchors: []const []const u8) VerifyError!V {
+    @setRuntimeSafety(true);
+    try bounds(request, anchors.len);
     if (selected_chain.len == 0 or bound.over(selected_chain.len, request.limits.depth) or !std.mem.eql(u8, selected_chain[0], request.chain[0])) return error.InvalidAnchorPolicy;
-    if (request.mode == .none) return verify(gpa, request, &.{});
+    if (request.mode == .none) return verify(gpa, request, anchors);
+    const last = selected_chain[selected_chain.len - 1];
+    const anchor: usize = if (request.anchor_policies.len == 0) 0 else for (anchors, 0..) |der, index| {
+        if (std.mem.eql(u8, der, last)) break index;
+    } else return error.InvalidAnchorPolicy;
     try identity.validate(request.identity, request.purpose);
     const state = try Search.init(gpa, request, &.{}, null, selected_chain.len);
     defer state.deinit();
@@ -337,6 +349,6 @@ pub fn nativePath(gpa: std.mem.Allocator, request: T.Request, selected_chain: []
     }
     try leafFloors(&state.path[0], request);
     try identity.pins(&state.path[0], request.pins);
-    if (!try state.accept(0)) return state.failure();
+    if (!try state.accept(anchor)) return state.failure();
     return state.receipt.?;
 }

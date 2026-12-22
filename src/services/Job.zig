@@ -130,6 +130,11 @@ pub fn take(job: Job, request: types.Request) TakeError!Path {
         .refused => |err| err,
     };
 }
+/// The explicit anchors the job was given, its own copies: valid while this handle is held.
+pub fn explicitAnchors(job: Job) []const []const u8 {
+    @setRuntimeSafety(true);
+    return job.state.get().inputs.anchors;
+}
 fn ready(phase: Phase) error{ ServicePending, ServiceAbandoned, ServiceAcknowledged }!void {
     @setRuntimeSafety(true);
     switch (phase) {

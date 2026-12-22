@@ -3,6 +3,7 @@ const Verifier = @import("verify/Verifier.zig");
 pub const verify = Verifier.verify;
 pub const indexed = Verifier.indexed;
 pub const nativePath = Verifier.nativePath;
+pub const nativePathTo = Verifier.nativePathTo;
 pub const VerifyError = Verifier.VerifyError;
 pub const Request = @import("types.zig").Request;
 pub const Verification = @import("types.zig").Verification;

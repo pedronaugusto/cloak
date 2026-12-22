@@ -92,6 +92,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   among them.
 - `PrivateKey.parse` reads the file `openssl ecparam -genkey` writes: an `EC PARAMETERS` block beside the key is checked
   as DER and left, as a certificate is, where the file was `UnsupportedKey`.
+- `NativeVerification` takes a request's `anchor_policies`, one per explicit anchor as the portable verifier does, and
+  holds the path the system chose to the policy of the anchor it ends at (`verify.nativePathTo`), where every such
+  request was `InvalidAnchorPolicy`.
 
 ## [0.25.1] - 2026-12-20
 

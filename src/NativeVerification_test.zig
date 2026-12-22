@@ -24,6 +24,26 @@ test "F23 catalogue_native_receipt_path_token_and_clock (a native receipt binds 
     try expect.failure(error.VerificationExpired, late.take(std.testing.allocator, request, .fromNanoseconds(std.math.maxInt(i96))));
 }
 
+test "native verification holds a path to the policy of the scoped anchor it ends at" {
+    @setRuntimeSafety(true);
+    if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const root = testdata.file("verify/fixtures/vectors/p256.der");
+    var request: types.Request = .{ .chain = &.{testdata.file("verify/fixtures/vectors/leaf.der")}, .identity = .{ .dns = "example.com" }, .time = types.instant(try std.fmt.parseInt(i64, testdata.file("verify/fixtures/vectors/time.txt"), 10)), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1), .anchor_policies = &.{.{}} };
+    var budget: services.Budget = .init(.{});
+    const native = try Native.init(gpa, &budget, request, .{ .anchors = &.{root} });
+    defer native.deinit();
+    var receipt = try native.take(gpa, request, request.time);
+    defer receipt.deinit();
+    try receipt.check(request);
+    try std.testing.expect(receipt.authenticated);
+    // An anchor whose policy allows no server does not vouch for one.
+    request.anchor_policies = &.{.{ .server = false }};
+    const refused = try Native.init(gpa, &budget, request, .{ .anchors = &.{root} });
+    defer refused.deinit();
+    try expect.failure(error.NoTrustedPath, refused.take(gpa, request, request.time));
+}
+
 test "native verification checks a public server against the system's own authorities" {
     @setRuntimeSafety(true);
     if (builtin.target.os.tag != .macos) return error.SkipZigTest;

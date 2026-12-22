@@ -42,6 +42,25 @@ test "portable selected path identity pins limits and native floors" {
     req.limits.candidates = .fromRaw(0);
     try expect.failure(error.VerificationLimit, V.verify(std.testing.allocator, req, &.{root}));
 }
+test "a native selected path is held to the policy of the explicit anchor it ends at" {
+    const gpa = std.testing.allocator;
+    const other = testdata.file("verify/fixtures/vectors/p384.der");
+    const anchors: []const []const u8 = &.{ other, root };
+    var req = request();
+    req.anchor_policies = &.{ .{ .server = false }, .{ .check_validity = true } };
+    var receipt = try V.nativePathTo(gpa, req, &.{ leaf, root }, anchors);
+    defer receipt.deinit();
+    try receipt.check(req);
+    try std.testing.expect(receipt.authenticated);
+    // The same policies the other way round: this anchor's allows no server.
+    req.anchor_policies = &.{ .{}, .{ .server = false } };
+    try expect.failure(error.NoTrustedPath, V.nativePathTo(gpa, req, &.{ leaf, root }, anchors));
+    // One policy per anchor, and an end that is an anchor.
+    req.anchor_policies = &.{.{}};
+    try expect.failure(error.InvalidAnchorPolicy, V.nativePathTo(gpa, req, &.{ leaf, root }, anchors));
+    try expect.failure(error.InvalidAnchorPolicy, V.nativePathTo(gpa, req, &.{ leaf, root }, &.{other}));
+    try expect.failure(error.InvalidAnchorPolicy, V.nativePath(gpa, req, &.{ leaf, root }));
+}
 test "F153 catalogue_revocation_verdict_surfaces (a path refused by its revocation evidence reports why, not that no path was found)" {
     // Found by the OCSP stapling interop rows: a revocation refusal was reported as NoTrustedPath,
     // and a revoked certificate went out as unknown_ca.
