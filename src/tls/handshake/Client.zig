@@ -618,9 +618,10 @@ pub fn wipe(self: *Client) void {
         },
     };
     self.keys = null;
+    if (self.app_write) |*traffic| traffic.secret.deinit();
+    self.app_write = null;
     if (self.tls12) |secrets| secrets.destroy(self.gpa);
     self.tls12 = null;
-    self.keys = null;
     if (self.held.len != 0) {
         self.gpa.free(self.held);
         self.held = &.{};

@@ -882,6 +882,21 @@ fn clientSignature(content: []const u8, out: *[std.crypto.sign.ecdsa.EcdsaP256Sh
     return (try kp.sign(content, null)).toDer(out);
 }
 
+test "C3 a client that fails while its signature is made elsewhere holds no traffic secret afterwards" {
+    const gpa = std.testing.allocator;
+    const auth = try certificates.ClientAuth.initExternal(gpa, &.{pki.client}, .{});
+    defer auth.deinit();
+    const pair = try Pair(.aes_128_gcm_sha256).init(gpa, .{ .request_client_cert = true }, .{ .client_auth = auth, .hold_sign = true });
+    defer pair.deinit();
+    const sign = try untilSign(pair);
+    // The server's Finished made the client's application write secret, which waits for the flight
+    // the signature belongs to.
+    const hs = pair.conn.hs.state.client;
+    try std.testing.expect(hs.app_write != null);
+    try expect.failure(error.SigningFailed, pair.conn.provide(sign.token, .signing_failed));
+    try std.testing.expect(hs.app_write == null and hs.keys == null and hs.tls12 == null);
+}
+
 test "F40 catalogue_partial_output_identity_swap_and_late_sign (the caller's identity released mid-handshake, partial output kept exact, stale and late sign answers refused)" {
     const gpa = std.testing.allocator;
     {
