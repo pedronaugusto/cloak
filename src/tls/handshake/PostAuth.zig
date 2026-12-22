@@ -266,7 +266,7 @@ pub fn onRequest(self: *PostAuth, msg: []const u8, credentials: []const Terms.Cl
     const scheme = if (choice) |c| c.value else null;
     if (choice) |c| ex.credential = @intCast(c.index); // at most 32 credentials
     const entries: []const []const u8 = if (choice) |c| credentials[c.index].auth.entries() else &.{};
-    var total: usize = 64 + 8 + certificates.PrivateKey.max_signature;
+    var total: usize = 64 + 8 + parsed.context.len + certificates.PrivateKey.max_signature;
     for (entries) |der| total += der.len + 5;
     const certificate = try Messages.buildCertificate(try ex.flight.ensure(self.gpa, total), parsed.context, entries, .{});
     ex.flight_len = certificate.len;

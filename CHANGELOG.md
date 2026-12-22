@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- A client answers a post-handshake CertificateRequest whose context is as long as 255 bytes with any certificate it
+  holds, an ML-DSA-87 one included.
 - A certificate with an empty subject passes a CA's directoryName constraints, which apply to a subject that is not
   empty (RFC 5280 section 4.2.1.10); its alternative names stay constrained.
 - A verification's `revocation` is `.good` only when evidence covers every certificate the policy's `coverage` names;

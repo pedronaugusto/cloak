@@ -77,3 +77,29 @@ test "C10 post-handshake requests stop at the most a connection counts: no conte
     try expect.equal(PostAuth.Outcome{ .generation = PostAuth.max_generation, .authenticated = false }, client.result());
     try std.testing.expect(client.exchange == null);
 }
+
+test "C10 a post-handshake answer holds the longest context beside the largest signature" {
+    const Hello = @import("Hello.zig");
+    const Messages = @import("Messages.zig");
+    const Terms = @import("Terms.zig");
+    const certificates = @import("../../certificates.zig");
+    const pki = @import("../../testing/Peer.zig").pki;
+    const gpa = std.testing.allocator;
+    const key = try certificates.PrivateKey.parse(gpa, pki.mldsa87_pem, .{});
+    defer key.deinit();
+    const auth = try certificates.ClientAuth.init(gpa, &.{ pki.mldsa87, pki.mldsa_ca }, key, .{});
+    defer auth.deinit();
+    const credentials = [_]Terms.ClientCredential{.{ .auth = auth }};
+    const transcripts = base();
+    const post = try PostAuth.init(gpa, .client, .aes_128_gcm_sha256, &transcripts, false, false, &.{}, &.{});
+    defer post.deinit();
+    // A context is a vector<0..255>, the server's to choose.
+    const context: [255]u8 = @splat(0xc7);
+    var buf: [512]u8 = undefined;
+    const request = try Messages.buildCertificateRequest(&buf, &context, &.{@backingInt(Hello.SignatureScheme.mldsa87)}, &.{}, &.{});
+    try post.onRequest(request, &credentials);
+    const noise: [512]u8 = @splat(7);
+    try post.provideEntropy(noise[0..post.need.entropy.len], &credentials);
+    try std.testing.expect(post.answerReady());
+    try expect.equalSlices(u8, &context, post.response().flight[5..][0..context.len]);
+}
