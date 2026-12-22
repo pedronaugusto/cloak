@@ -183,7 +183,8 @@ const Needles = struct {
     fn expectAbsent(self: *const Needles, memory: []const u8, where: []const u8) !void {
         for (self.list.items, 0..) |needle, i| {
             if (std.mem.find(u8, memory, needle.bytes[0..needle.len])) |at| {
-                std.debug.print("\nneedle {d} ({d} bytes) left in {s} at {d}\n", .{ i, needle.len, where, at });
+                // The bytes before it tell whose copy it is: the fields of the struct that held it.
+                std.debug.print("\nneedle {d} ({d} bytes) left in {s} at {d}, after {x}\n", .{ i, needle.len, where, at, memory[at - @min(at, 16) .. at] });
                 return error.SecretLeft;
             }
         }
