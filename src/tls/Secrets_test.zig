@@ -126,10 +126,11 @@ const Needles = struct {
         self.list.deinit(std.testing.allocator);
     }
 
+    /// Copies `bytes` into the list alone: a local would leave them in the stack being searched.
     fn add(self: *Needles, bytes: []const u8) !void {
-        var needle: Needle = .{ .len = bytes.len };
+        const needle = try self.list.addOne(std.testing.allocator);
+        needle.* = .{ .len = bytes.len };
         @memcpy(needle.bytes[0..bytes.len], bytes);
-        try self.list.append(std.testing.allocator, needle);
     }
 
     /// A traffic secret with its record key and IV (and DTLS 1.3's sequence number key), and
@@ -419,7 +420,7 @@ test "F93 catalogue_secret_diagnostics_and_release_campaign (QUIC: both handshak
             for (0..step) |_| if (!try pair.step()) break;
             done = !try pair.step();
             for ([_]*const @TypeOf(pair.client){ &pair.client, &pair.server }) |side| {
-                for (side.secrets.items) |secret| try needles.add(secret.bytes[0..secret.len]);
+                for (side.secrets.items) |*secret| try needles.add(secret.bytes[0..secret.len]);
             }
         }
         stack.capture();

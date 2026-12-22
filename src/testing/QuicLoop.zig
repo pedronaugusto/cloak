@@ -221,9 +221,10 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                         side.hs.ack(take);
                     },
                     .secret => |s| {
-                        var entry: Secret = .{ .level = s.level, .direction = s.direction, .bytes = @splat(0), .len = s.bytes.len };
+                        // Copied into the list alone: a local would leave the secret in this frame.
+                        const entry = try side.secrets.addOne(self.gpa);
+                        entry.* = .{ .level = s.level, .direction = s.direction, .bytes = @splat(0), .len = s.bytes.len };
                         @memcpy(entry.bytes[0..s.bytes.len], s.bytes);
-                        try side.secrets.append(self.gpa, entry);
                         try side.events.append(self.gpa, if (s.direction == .read) 'r' else 'w');
                         side.hs.ack(0);
                     },

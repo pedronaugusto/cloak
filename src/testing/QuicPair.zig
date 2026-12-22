@@ -140,9 +140,10 @@ pub fn QuicPair(comptime suite: Suite13) type {
                         self.hs.ack(take);
                     },
                     .secret => |s| {
-                        var entry: Secret = .{ .level = s.level, .direction = s.direction, .bytes = @splat(0), .len = s.bytes.len };
+                        // Copied into the list alone: a local would leave the secret in this frame.
+                        const entry = try self.secrets.addOne(self.gpa);
+                        entry.* = .{ .level = s.level, .direction = s.direction, .bytes = @splat(0), .len = s.bytes.len };
                         @memcpy(entry.bytes[0..s.bytes.len], s.bytes);
-                        try self.secrets.append(self.gpa, entry);
                         try self.note(if (s.direction == .read) 'r' else 'w');
                         self.hs.ack(0);
                     },
