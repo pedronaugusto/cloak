@@ -5,6 +5,7 @@ const Pkcs12 = @import("Pkcs12.zig");
 const PrivateKey = @import("PrivateKey.zig");
 const certificate = @import("certificate.zig");
 const testdata = @import("testdata");
+const Builder = @import("wire/Builder.zig");
 
 const dir = "credentials/testdata/pkcs12/";
 const root = testdata.file(dir ++ "root.der");
@@ -119,6 +120,74 @@ test "credential PKCS#12 trust stores give their certificates in file order and 
         try expect.equalSlices(u8, root, p12.certificates[0]);
         try expect.equalSlices(u8, inter, p12.certificates[1]);
     }
+}
+
+/// A file without encryption or a MAC: `key`'s bag, then each of `certificates`'s, in that order.
+fn plainFile(key: []const u8, certificates: []const []const u8) ![]u8 {
+    const gpa = std.testing.allocator;
+    const data_oid = "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01";
+    const bag_oid = "\x2a\x86\x48\x86\xf7\x0d\x01\x0c\x0a\x01";
+    var b = Builder.init(gpa);
+    defer b.deinit();
+    const pfx = try b.open(0x30);
+    try b.small(3);
+    // The authenticated safe, and its one SafeContents: each a ContentInfo of type data.
+    const outer = try b.open(0x30);
+    try b.element(0x06, data_oid);
+    const outer_content = try b.open(0xa0);
+    const outer_octets = try b.open(0x04);
+    const safe = try b.open(0x30);
+    const inner = try b.open(0x30);
+    try b.element(0x06, data_oid);
+    const inner_content = try b.open(0xa0);
+    const inner_octets = try b.open(0x04);
+    const bags = try b.open(0x30);
+    const key_bag = try b.open(0x30);
+    try b.element(0x06, bag_oid ++ "\x01");
+    const key_value = try b.open(0xa0);
+    try b.raw(key);
+    try b.close(key_value);
+    try b.close(key_bag);
+    for (certificates) |der| {
+        const bag = try b.open(0x30);
+        try b.element(0x06, bag_oid ++ "\x03");
+        const value = try b.open(0xa0);
+        const held = try b.open(0x30);
+        try b.element(0x06, "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x16\x01");
+        const content = try b.open(0xa0);
+        try b.element(0x04, der);
+        try b.close(content);
+        try b.close(held);
+        try b.close(value);
+        try b.close(bag);
+    }
+    for ([_]Builder.Mark{ bags, inner_octets, inner_content, inner, safe, outer_octets, outer_content, outer, pfx }) |mark| try b.close(mark);
+    return b.toOwnedSlice();
+}
+
+test "credential PKCS#12 keeps the certificates outside the chain in file order, wherever the leaf is" {
+    const gpa = std.testing.allocator;
+    const leaf = leafOf(.p256);
+    const a = leafOf(.p384);
+    const b = leafOf(.ed25519);
+    const c = leafOf(.rsa);
+    for ([_][]const []const u8{ &.{ leaf, a, b, c }, &.{ a, leaf, b, c }, &.{ a, b, leaf, c }, &.{ a, b, c, leaf } }) |order| {
+        const bytes = try plainFile(keyOf(.p256), order);
+        defer gpa.free(bytes);
+        const p12 = try Pkcs12.parse(gpa, bytes, .{ .require_mac = false });
+        defer p12.deinit();
+        try expect.equal(1, p12.chain_length);
+        try expect.equal(4, p12.certificates.len);
+        for ([_][]const u8{ leaf, a, b, c }, p12.certificates) |want, got| try expect.equalSlices(u8, want, got);
+    }
+    // With the issuers in the file too, before the leaf and between the others.
+    const bytes = try plainFile(keyOf(.p256), &.{ root, a, inter, b, leaf, c });
+    defer gpa.free(bytes);
+    const p12 = try Pkcs12.parse(gpa, bytes, .{ .require_mac = false });
+    defer p12.deinit();
+    try expect.equal(3, p12.chain_length);
+    try expect.equal(6, p12.certificates.len);
+    for ([_][]const u8{ leaf, inter, root, a, b, c }, p12.certificates) |want, got| try expect.equalSlices(u8, want, got);
 }
 
 test "credential PKCS#12 refuses a wrong, missing or tampered password before decrypting" {

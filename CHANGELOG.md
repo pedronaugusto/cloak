@@ -79,6 +79,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `Trust.addSystem` finds the root bundle of openSUSE and SLES (`/etc/ssl/ca-bundle.pem`), OpenELEC
   (`/etc/pki/tls/cacert.pem`) and CentOS and RHEL 7 (`/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`): the paths
   std looks in, in its order.
+- `Pkcs12.certificates` keeps the certificates outside the key's chain in file order wherever the key's own certificate
+  is in the file, and `Pkcs12.chain` takes the first in the file of two issuers with one Name.
 
 ## [0.25.1] - 2026-12-20
 

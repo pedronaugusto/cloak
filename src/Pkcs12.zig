@@ -107,8 +107,9 @@ fn parseFile(gpa: std.mem.Allocator, bytes: []const u8, options: Options) ParseE
         const leaf = for (parsed, 0..) |*cert, i| {
             if (samePublicKey(own, cert.public_key)) break i;
         } else return error.KeyMismatch;
-        std.mem.swap([]const u8, &found[0], &found[leaf]);
-        std.mem.swap(certificate.Certificate, &parsed[0], &parsed[leaf]);
+        // To the front, the ones before it moved back one place each: the rest stays in file order.
+        std.mem.rotate([]const u8, found[0 .. leaf + 1], leaf);
+        std.mem.rotate(certificate.Certificate, parsed[0 .. leaf + 1], leaf);
         chain_length = 1;
         // Each issuer by Name, as path building matches them, until a self-issued certificate.
         while (true) {
