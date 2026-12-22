@@ -19,7 +19,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   clamp. Write `types.RealSeconds.fromTimestampClamped(time, .down).raw()` for `seconds(time)`, the same of
   `types.RealMilliseconds` for `milliseconds`, `types.Seconds.fromIoDurationClamped(span, .down).raw()` for
   `spanSeconds(span)`, `types.RealSeconds.fromRaw(s).toTimestamp()` for `instant(s)`, std's `.fromSeconds(s)` for
-  `secondsSpan(s)` and std's `Timestamp.compare` for `before` and `sameInstant`.
+  `secondsSpan(s)`, std's `Timestamp.compare` for `before` and `sameInstant`,
+  `types.Nanoseconds.fromIoDuration(span, .exact).isPositive()` for `positive(span)`, and a comparison of the two
+  spans' `nanoseconds` for `longer`.
 
 ### Added
 
@@ -31,8 +33,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
-- `Trust.LoadOptions.timeout` and `tls.dtls.Datagram.Timing` take any span, `std.Io.Duration.max` too: one too long for
-  the clock is the longest that fits.
+- `Trust.LoadOptions.timeout` and the waits of `tls.dtls.Datagram.Timing` may be as long as `std.Io.Duration.max`: one
+  too long for the clock is held to 584 years.
 - `tls.TicketKeys` keeps every key a live ticket names, for a lifetime of up to 31 rotations: a ticket within its
   lifetime opens.
 - A `services.Job`'s last handle frees everything the job owns, its shared block too, before it returns the job's
