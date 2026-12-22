@@ -244,8 +244,8 @@ It fails closed, with no fallback:
   for `Purpose.code_signing`, at the time an RFC 3161 timestamp proves: the token is itself a
   SignedData of a TSTInfo whose imprint covers this signature's value, its signer chaining for
   `Purpose.time_stamping` at the time it states, a fraction of a second included (RFC 3161
-  2.4.2). A timestamp that is there and cannot be
-  proved fails; with none, the caller's `time` is used, or `TimestampRequired`.
+  2.4.2). A timestamp that is there and cannot be proved fails; with none, the caller's `time`
+  is used, or `TimestampRequired`.
 - `code_signing` and `time_stamping` leaves must list their EKU: unlike a web certificate,
   no such key is one by listing nothing.
 
