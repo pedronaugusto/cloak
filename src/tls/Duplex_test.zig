@@ -273,3 +273,67 @@ test "C4 a read failure is seen by the writing task together with the alert it o
     try expect.equal(@as(?Alert, .bad_record_mac), server.diagnostics().alert_sent);
     try expect.equal(@as(?Connection.Error, null), server.diagnostics().alert_unsent);
 }
+
+const close_rounds = 500;
+
+/// A round's number, or the end of the rounds.
+const Round = enum(u32) {
+    stop = std.math.maxInt(u32),
+    _,
+
+    /// Waits for round `n` to begin; false when the rounds are over.
+    fn wait(cell: *const aegis.Atomic(Round), n: u32) bool {
+        var tries: usize = 0;
+        while (true) : (tries += 1) {
+            const now = cell.load(.acquire);
+            if (now == .stop) return false;
+            if (@backingInt(now) == n) return true;
+            // Spinning keeps the two halves together; a machine short of cores lets the other run.
+            if (tries < 10_000) std.atomic.spinLoopHint() else std.Thread.yield() catch std.atomic.spinLoopHint();
+        }
+    }
+};
+
+/// The writing task of `close_rounds` closes: one `finish` as each round begins.
+fn finishRounds(conn: *Connection, begun: *const aegis.Atomic(Round), finished: *aegis.Atomic(Round)) !void {
+    var n: u32 = 1;
+    while (n <= close_rounds) : (n += 1) {
+        if (!Round.wait(begun, n)) return;
+        const closed = conn.finish();
+        finished.store(@fromBackingInt(n), .release);
+        try closed;
+    }
+}
+
+test "C4 a connection whose halves close at the same moment is closed" {
+    const io = std.testing.io;
+    const duo = try Duo.init(std.testing.allocator, .{});
+    defer duo.deinit();
+    try duo.handshake();
+    const conn = &duo.server;
+    var begun: aegis.Atomic(Round) = .init(@fromBackingInt(0));
+    var finished: aegis.Atomic(Round) = .init(@fromBackingInt(0));
+    var writing = try io.concurrent(finishRounds, .{ conn, &begun, &finished });
+    errdefer {
+        begun.store(.stop, .release);
+        tasks.reap(tasks.Result(finishRounds), io, &writing);
+    }
+    var n: u32 = 1;
+    while (n <= close_rounds) : (n += 1) {
+        try duo.client.finish();
+        const wire = duo.client.output();
+        begun.store(@fromBackingInt(n), .release);
+        const taken = conn.receive(wire);
+        _ = Round.wait(&finished, n);
+        try expect.equal(wire.len, try taken);
+        try expect.equal(Connection.Phase.closed, conn.phase());
+        // Open again for the next round, on the same keys.
+        duo.client.acknowledge(wire.len);
+        conn.acknowledge(conn.output().len);
+        duo.client.write_done.store(.open, .release);
+        conn.write_done.store(.open, .release);
+        conn.read_done.store(.open, .release);
+        conn.phase_now.store(.connected, .release);
+    }
+    try writing.await(io);
+}

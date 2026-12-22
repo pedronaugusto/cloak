@@ -1078,13 +1078,15 @@ fn closeWrite(self: *Connection) void {
     if (self.phase() == .connected) {
         self.sendAlert(1, .close_notify);
     }
-    self.write_done.store(.done, .release);
+    self.write_done.store(.done, .seq_cst);
     self.settlePhase();
 }
 
-/// Closed once both halves are done; either half may be the second.
+/// Closed once both halves are done; either half may be the second. Each half stores its own flag
+/// and then reads the other's, and all four accesses are sequentially consistent: when both halves
+/// close at once, at least one sees both done.
 fn settlePhase(self: *Connection) void {
-    if ((self.read_done.load(.acquire) == .done) and (self.write_done.load(.acquire) == .done)) {
+    if ((self.read_done.load(.seq_cst) == .done) and (self.write_done.load(.seq_cst) == .done)) {
         _ = self.phase_now.cmpxchgStrong(.connected, .closed, .acq_rel, .acquire);
     }
 }
@@ -1631,7 +1633,7 @@ fn onAlert(self: *Connection) ReceiveError!void {
     const alert: Alert = @fromBackingInt(@intCast(body[1]));
     self.alert_received.store(.of(alert), .release);
     if (alert == .close_notify and self.phase() == .connected) {
-        self.read_done.store(.done, .release);
+        self.read_done.store(.done, .seq_cst);
         self.settlePhase();
         return;
     }
