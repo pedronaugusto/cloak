@@ -37,7 +37,12 @@ pub fn evaluate(gpa: std.mem.Allocator, request: types.Request, anchors: []const
     // The range is checked before converting the Windows 100ns epoch.
     const stamp: u64 = @intCast(ticks); // epoch ticks were checked to fit u64
     var time: W.FILETIME = .{ .dwLowDateTime = @truncate(stamp), .dwHighDateTime = @truncate(stamp >> 32) }; // FILETIME uses low and high 32-bit words of the checked u64 epoch
-    const oid: [1]W.LPCSTR = .{if (request.purpose == .server) "1.3.6.1.5.5.7.3.1" else "1.3.6.1.5.5.7.3.2"};
+    const oid: [1]W.LPCSTR = .{switch (request.purpose) {
+        .server => "1.3.6.1.5.5.7.3.1",
+        .client => "1.3.6.1.5.5.7.3.2",
+        .code_signing => "1.3.6.1.5.5.7.3.3",
+        .time_stamping => "1.3.6.1.5.5.7.3.8",
+    }};
     const parameters: C.CERT_CHAIN.PARA = .{ .RequestedUsage = .{ .dwType = .AND, .Usage = .{ .cUsageIdentifier = 1, .rgpszUsageIdentifier = &oid } } };
     var raw: *const C.CERT_CHAIN.CONTEXT = undefined;
     if (!C.CertGetCertificateChain(engine, leaf, &time, additional, &parameters, @bitCast(offline_flags), null, &raw).toBool()) return error.NativePolicyFailure; // SDK packed flags have the documented 32-bit layout
@@ -59,9 +64,15 @@ pub fn evaluate(gpa: std.mem.Allocator, request: types.Request, anchors: []const
     };
     defer if (name) |n| gpa.free(n);
     var ssl: C.HTTPSPolicyCallbackData = .{ .dwAuthType = if (request.purpose == .server) .SERVER else .CLIENT, .pwszServerName = if (name) |n| n.ptr else null };
-    const policy: C.CERT_CHAIN.POLICY.PARA = .{ .dwFlags = .{}, .pvExtraPolicyPara = &ssl };
+    // A TLS peer is judged under the SSL policy, a signer under the base one, over a chain built
+    // for its usage; the portable floors hold a signer to the request's name.
+    const tls = switch (request.purpose) {
+        .server, .client => true,
+        .code_signing, .time_stamping => false,
+    };
+    const policy: C.CERT_CHAIN.POLICY.PARA = .{ .dwFlags = .{}, .pvExtraPolicyPara = if (tls) &ssl else null };
     var status: C.CERT_CHAIN.POLICY.STATUS = .{ .dwError = .SUCCESS, .lChainIndex = 0, .lElementIndex = 0, .pvExtraPolicyStatus = null };
-    if (!C.CertVerifyCertificateChainPolicy(.SSL, raw, &policy, &status).toBool() or status.dwError != .SUCCESS) return error.NativePolicyFailure;
+    if (!C.CertVerifyCertificateChainPolicy(if (tls) .SSL else .BASE, raw, &policy, &status).toBool() or status.dwError != .SUCCESS) return error.NativePolicyFailure;
     // The SDK defines CONTEXT as this aligned prefix; CryptoAPI owns it until the deferred free.
     const context: *const Context = @ptrCast(@alignCast(raw)); // CryptoAPI returns this aligned SDK CONTEXT prefix, owned until deferred free
     if (context.count != 1 or context.status.error_status != 0) return error.NativeEvidenceUnavailable;

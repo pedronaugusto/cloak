@@ -138,7 +138,10 @@ retained handle, even after abandonment or shutdown. Abandoned work remains
 charged until its last handle is reaped. Phase/result mutations occur under one
 lease; path cleanup and allocator callbacks occur after that lease is released.
 Ready request hashing borrows immutable inputs outside the lock and reacquires
-and rechecks readiness before transferring the result. The OS is not told an
+and rechecks readiness before transferring the result. The OS judges the chain
+under its own policy for the request's purpose: its TLS server or client policy, or
+on macOS its code signing or timestamping one, and on Windows the base policy over
+a chain built for that usage. The OS is not told an
 explicit anchor's policy (`Request.anchor_policies`): the portable check finds
 the anchor the selected path ends at and holds the path to it. The caller must keep the
 allocator, budget and executor alive through reaping. OS-private memory

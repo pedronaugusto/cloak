@@ -95,6 +95,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `NativeVerification` takes a request's `anchor_policies`, one per explicit anchor as the portable verifier does, and
   holds the path the system chose to the policy of the anchor it ends at (`verify.nativePathTo`), where every such
   request was `InvalidAnchorPolicy`.
+- `NativeVerification` asks the system for its verdict on what the request's `purpose` names: a `code_signing` or
+  `time_stamping` certificate is judged as one, where it was judged as a TLS client's and refused
+  (`NativePolicyFailure`).
 
 ## [0.25.1] - 2026-12-20
 

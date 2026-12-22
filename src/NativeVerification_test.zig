@@ -6,6 +6,9 @@ const services = @import("services.zig");
 const types = @import("types.zig");
 const shakedown = @import("shakedown");
 const testdata = @import("testdata");
+const Issue = @import("Issue.zig");
+const PrivateKey = @import("PrivateKey.zig");
+const Template = @import("certificate/Template.zig");
 test "F23 catalogue_native_receipt_path_token_and_clock (a native receipt binds its request and rechecks expiry at completion)" {
     @setRuntimeSafety(true);
     if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return;
@@ -42,6 +45,56 @@ test "native verification holds a path to the policy of the scoped anchor it end
     const refused = try Native.init(gpa, &budget, request, .{ .anchors = &.{root} });
     defer refused.deinit();
     try expect.failure(error.NoTrustedPath, refused.take(gpa, request, request.time));
+}
+
+/// 2026-01-01T00:00:00Z, and a certificate good a year either side of it.
+const issued_s: i64 = 1_767_225_600;
+fn issued(name: []const u8, purposes: []const Template.Purpose, subject: PrivateKey, issuer: Issue.Issuer) ![]u8 {
+    @setRuntimeSafety(true);
+    var info: [PrivateKey.max_public_key_info]u8 = undefined;
+    const ca = issuer.certificate == null;
+    const template: Template.Certificate = .{
+        .subject = .{ .attributes = &.{.{ .common_name = name }} },
+        .not_before = types.instant(issued_s - 365 * 86400),
+        .not_after = types.instant(issued_s + 365 * 86400),
+        .ca = if (ca) .{} else null,
+        .key_usage = if (ca) .{ .key_cert_sign = true } else .{ .digital_signature = true },
+        .purposes = purposes,
+    };
+    return Issue.issue(std.testing.allocator, std.testing.io, &template, subject.publicKeyInfo(&info), issuer);
+}
+
+test "native verification judges a code signer and a timestamp authority by their own usage" {
+    @setRuntimeSafety(true);
+    if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const authority = try PrivateKey.generate(gpa, std.testing.io, .p256);
+    defer authority.deinit();
+    const root = try issued("cloak test root", &.{}, authority, .{ .key = authority });
+    defer gpa.free(root);
+    const signer = try PrivateKey.generate(gpa, std.testing.io, .p256);
+    defer signer.deinit();
+    var budget: services.Budget = .init(.{});
+    for ([_]types.Purpose{ .code_signing, .time_stamping }, [_]Template.Purpose{ .code_signing, .time_stamping }) |purpose, stated| {
+        const leaf = try issued("cloak test signer", &.{stated}, signer, .{ .key = authority, .certificate = root });
+        defer gpa.free(leaf);
+        var request: types.Request = .{ .chain = &.{leaf}, .purpose = purpose, .time = types.instant(issued_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
+        const native = try Native.init(gpa, &budget, request, .{ .anchors = &.{root} });
+        defer native.deinit();
+        var receipt = try native.take(gpa, request, request.time);
+        defer receipt.deinit();
+        try receipt.check(request);
+        try std.testing.expect(receipt.authenticated);
+        try expect.equal(@as(usize, 2), receipt.path.len);
+        // The usage it states is the only one it has.
+        for ([_]types.Purpose{ .client, .code_signing, .time_stamping }) |other| {
+            if (other == purpose) continue;
+            request.purpose = other;
+            const refused = try Native.init(gpa, &budget, request, .{ .anchors = &.{root} });
+            defer refused.deinit();
+            try std.testing.expect(std.meta.isError(refused.take(gpa, request, request.time)));
+        }
+    }
 }
 
 test "native verification checks a public server against the system's own authorities" {

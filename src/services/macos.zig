@@ -24,7 +24,13 @@ pub fn evaluate(gpa: std.mem.Allocator, request: types.Request, anchors: []const
         else => null,
     };
     defer if (hostname) |name| sec.CFRelease(name);
-    const policy = sec.SecPolicyCreateSSL(@intFromBool(request.purpose == .server), hostname) orelse return error.NativePolicyFailure;
+    // The system's policy for the purpose: the leaf's own usage, and what a root is trusted for. The
+    // signing policies take no name; the portable floors hold the leaf to the request's.
+    const policy = switch (request.purpose) {
+        .server, .client => sec.SecPolicyCreateSSL(@intFromBool(request.purpose == .server), hostname),
+        .code_signing => sec.SecPolicyCreateWithProperties(sec.kSecPolicyAppleCodeSigning.*, null),
+        .time_stamping => sec.SecPolicyCreateWithProperties(sec.kSecPolicyAppleTimeStamping.*, null),
+    } orelse return error.NativePolicyFailure;
     defer sec.CFRelease(policy);
     var trust: ?Cf = null;
     if (sec.SecTrustCreateWithCertificates(certificates, policy, &trust) != 0) return error.NativePolicyFailure;
@@ -90,6 +96,9 @@ pub const ArrayCallbacks = extern struct { version: isize, retain: ?*const anyop
 pub const Security = struct {
     /// A data symbol: its address is the callbacks a certificate array retains its values with.
     kCFTypeArrayCallBacks: *const ArrayCallbacks,
+    /// Data symbols too: each address holds the CFString that names its policy.
+    kSecPolicyAppleCodeSigning: *const Cf,
+    kSecPolicyAppleTimeStamping: *const Cf,
     CFArrayCreate: *const fn (?Cf, [*]const Cf, isize, *const ArrayCallbacks) callconv(.c) ?Cf,
     CFArrayGetCount: *const fn (Cf) callconv(.c) isize,
     CFArrayGetValueAtIndex: *const fn (Cf, isize) callconv(.c) ?Cf,
@@ -102,6 +111,7 @@ pub const Security = struct {
     SecCertificateCreateWithData: *const fn (?Cf, Cf) callconv(.c) ?Cf,
     SecCertificateCopyData: *const fn (Cf) callconv(.c) ?Cf,
     SecPolicyCreateSSL: *const fn (u8, ?Cf) callconv(.c) ?Cf,
+    SecPolicyCreateWithProperties: *const fn (Cf, ?Cf) callconv(.c) ?Cf,
     SecTrustCreateWithCertificates: *const fn (Cf, Cf, *?Cf) callconv(.c) i32,
     SecTrustSetNetworkFetchAllowed: *const fn (Cf, u8) callconv(.c) i32,
     SecTrustGetNetworkFetchAllowed: *const fn (Cf, *u8) callconv(.c) i32,
