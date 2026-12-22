@@ -275,6 +275,17 @@ fn directory(t: *Trust, io: std.Io, path: []const u8, limits: Limits) AddDirErro
     }
 }
 
+/// Where Linux distributions keep their root bundle, in the order std's own search tries them: the
+/// first there is the store.
+const linux_bundles = [_][]const u8{
+    "/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Gentoo
+    "/etc/pki/tls/certs/ca-bundle.crt", // Fedora, RHEL 6
+    "/etc/ssl/ca-bundle.pem", // openSUSE, SLES
+    "/etc/pki/tls/cacert.pem", // OpenELEC
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // CentOS, RHEL 7
+    "/etc/ssl/cert.pem", // Alpine
+};
+
 /// System policy on Apple/Windows is native policy, never a root dump; roots added besides it
 /// are trusted besides the system's, by the portable verifier.
 fn systemLoad(t: *Trust, io: std.Io, limits: Limits) AddSystemError!void {
@@ -282,7 +293,7 @@ fn systemLoad(t: *Trust, io: std.Io, limits: Limits) AddSystemError!void {
     switch (builtin.target.os.tag) {
         .macos => t.system = .macos,
         .windows => t.system = .windows,
-        .linux => try t.firstBundle(io, &.{ "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem" }, limits),
+        .linux => try t.firstBundle(io, &linux_bundles, limits),
         .freebsd, .openbsd => try t.firstBundle(io, &.{"/etc/ssl/cert.pem"}, limits),
         .netbsd => try t.firstBundle(io, &.{"/etc/openssl/certs/ca-certificates.crt"}, limits),
         .dragonfly => try t.firstBundle(io, &.{"/usr/local/etc/ssl/cert.pem"}, limits),
@@ -388,6 +399,11 @@ test {
 test "trust system bundle omits unusable roots without weakening explicit import" {
     @setRuntimeSafety(true);
     try tests.systemBundle(firstBundle);
+}
+
+test "trust finds each Linux distribution's root bundle, a missing file passed over" {
+    @setRuntimeSafety(true);
+    try tests.linuxBundles(firstBundle, &linux_bundles);
 }
 
 test "trust bundles name their roots in text before each one" {

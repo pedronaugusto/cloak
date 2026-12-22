@@ -76,6 +76,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   their count, total size or `certificate_bytes`, is in the snapshot and found as an issuer.
 - `Trust.addDir` loads a directory's certificate files on a file system whose listing does not tell files from
   directories (some NFS and FUSE mounts, XFS made without `ftype`), where it added none and reported success.
+- `Trust.addSystem` finds the root bundle of openSUSE and SLES (`/etc/ssl/ca-bundle.pem`), OpenELEC
+  (`/etc/pki/tls/cacert.pem`) and CentOS and RHEL 7 (`/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`): the paths
+  std looks in, in its order.
 
 ## [0.25.1] - 2026-12-20
 

@@ -345,6 +345,43 @@ fn systemBundleAllocation(gpa: std.mem.Allocator, comptime load: anytype) !void 
     try expect.failure(error.NoTrustAnchors, empty.freeze());
 }
 
+/// `std.testing.io` on a host whose one file is at `present`, a root bundle.
+const OneBundle = struct {
+    var present: []const u8 = "";
+
+    fn open(userdata: ?*anyopaque, dir: std.Io.Dir, path: []const u8, options: std.Io.Dir.OpenFileOptions) std.Io.File.OpenError!std.Io.File {
+        @setRuntimeSafety(true);
+        if (!std.mem.eql(u8, path, present)) return error.FileNotFound;
+        return std.testing.io.vtable.dirOpenFile(userdata, dir, "testdata/credentials/testdata/p256.cert.pem", options);
+    }
+};
+
+// Invoked by Trust's private loader test, as `systemBundle` is.
+pub fn linuxBundles(comptime load: anytype, paths: []const []const u8) !void {
+    @setRuntimeSafety(true);
+    var vtable = std.testing.io.vtable.*;
+    vtable.dirOpenFile = OneBundle.open;
+    const io: std.Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+    for ([_][]const u8{
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem",
+        "/etc/pki/tls/cacert.pem",
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+        "/etc/ssl/cert.pem",
+    }) |path| {
+        OneBundle.present = path;
+        var trust = Trust.init(std.testing.allocator);
+        defer trust.deinit();
+        try load(&trust, io, paths, .{});
+        try expect.equal(@as(usize, 1), trust.roots.items.len);
+    }
+    OneBundle.present = "/etc/ssl/elsewhere.pem";
+    var none = Trust.init(std.testing.allocator);
+    defer none.deinit();
+    try expect.failure(error.SystemTrustUnavailable, load(&none, io, paths, .{}));
+}
+
 fn expectImportError(result: anyerror!void, expected: anyerror) !void {
     @setRuntimeSafety(true);
     result catch |err| {
