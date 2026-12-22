@@ -4,6 +4,7 @@ const std = @import("std");
 const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const Transcript = @import("Transcript.zig").Transcript;
+pub const Bounds = @import("Transcript.zig").Bounds;
 const Suite13 = @import("../crypto/Suite.zig").Suite13;
 const suites = @import("../crypto/Suite.zig");
 
@@ -44,7 +45,7 @@ pub fn deinit(self: *Self) void {
 /// them here.
 pub fn moveInto(self: *Self, destination: *Self) void {
     @setRuntimeSafety(true);
-    destination.* = .{ .state = undefined, .kept = self.kept, .keeper = self.keeper };
+    destination.* = .{ .state = undefined, .bounds = self.bounds, .kept = self.kept, .keeper = self.keeper };
     self.state.moveInto(&destination.state);
     if (self.datagram12) |*datagram| {
         destination.datagram12 = .{ .own = datagram.own, .peer = datagram.peer, .shadow = null };
@@ -60,7 +61,7 @@ pub fn moveInto(self: *Self, destination: *Self) void {
 /// owner of its own, nothing kept. The caller deinits it.
 pub fn fork(self: *const Self) Self {
     aegis.assert.invariant(self.datagram12 == null, "a forked transcript has no DTLS 1.2 form");
-    return .{ .state = .init(self.state.expose().*) };
+    return .{ .state = .init(self.state.expose().*), .bounds = self.bounds };
 }
 
 /// Both candidate hashes, run until a hello names the suite.
@@ -73,6 +74,8 @@ const State = union(enum) {
 
 /// The hashes run over the handshake's plaintext: a secret, as everything derived from it is.
 state: aegis.Secret(State) = .init(.{ .pending = .{} }),
+/// What every hash of the handshake is held to, the ones begun anew included.
+bounds: Bounds = .{},
 /// A datagram handshake that may be DTLS 1.2, whose transcript hashes each message with its
 /// DTLS header (RFC 6347 section 4.2.6); null for TLS, QUIC and DTLS 1.3.
 datagram12: ?Datagram12 = null,
@@ -95,12 +98,25 @@ pub const Datagram12 = struct {
 
 pub const Side = enum { own, peer };
 
+/// Raises the bounds to the handshake's limits where those are higher; a lower limit is the
+/// handshake's to hold. Called before the first commit, and before `startDatagram`.
+pub fn allow(self: *Self, limits: Bounds) void {
+    aegis.assert.invariant(self.messages() == 0 and self.datagram12 == null, "a transcript's bounds are set before its first message");
+    self.bounds = .{ .message = @max(self.bounds.message, limits.message), .handshake = @max(self.bounds.handshake, limits.handshake) };
+    self.replace(.{ .pending = self.fresh() });
+}
+
+/// Both hashes at their start, under this transcript's bounds.
+fn fresh(self: *const Self) Both {
+    return .{ .sha256 = .{ .bounds = self.bounds }, .sha384 = .{ .bounds = self.bounds } };
+}
+
 /// Numbers messages from `own` and `peer` and hashes them in their DTLS 1.2 form: beside the
 /// TLS form when the version is still open (`open`), instead of it otherwise. Called before the
 /// first commit.
 pub fn startDatagram(self: *Self, own: u16, peer: u16, open: bool) void {
     aegis.assert.invariant(self.messages() == 0, "a datagram transcript starts before its first message");
-    self.datagram12 = .{ .own = own, .peer = peer, .shadow = if (open) .init(.{}) else null };
+    self.datagram12 = .{ .own = own, .peer = peer, .shadow = if (open) .init(self.fresh()) else null };
 }
 
 /// The datagram handshake is DTLS 1.2: the DTLS form becomes the transcript.
@@ -119,10 +135,10 @@ pub fn restart(self: *Self) void {
     @setRuntimeSafety(true);
     const datagram = &(self.datagram12 orelse return);
     datagram.peer +%= 1;
-    self.replace(.{ .pending = .{} });
+    self.replace(.{ .pending = self.fresh() });
     if (datagram.shadow) |*shadow| {
         shadow.deinit();
-        shadow.* = .init(.{});
+        shadow.* = .init(self.fresh());
     }
     self.kept.resizeWithinCapacity(0) catch aegis.assert.never("a shrink to nothing is within any capacity");
 }
@@ -359,4 +375,40 @@ test "C2 transcripts select the suite hash and erase the other" {
     var short: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash("\x01\x00\x00\x02hi", &short, .{});
     try expect.equalSlices(u8, &short, other.digest(&out));
+}
+
+test "C2 a transcript holds one message and the whole handshake to its bounds, through every hash begun anew" {
+    const gpa = std.testing.allocator;
+    const message = try gpa.alloc(u8, 150 * 1024);
+    defer gpa.free(message);
+    @memset(message, 0);
+    message[0] = 11;
+    std.mem.writeInt(u24, message[1..4], @intCast(message.len - 4), .big);
+    var held: Self = .{};
+    defer held.deinit();
+    try expect.failure(error.HandshakeLimit, held.commit(message));
+    // Lower limits are the handshake's to hold: the defaults stay.
+    var lower: Self = .{};
+    defer lower.deinit();
+    lower.allow(.{ .message = 1024, .handshake = 2048 });
+    const longer = "\x0b\x00\x10\x00" ++ @as([4096]u8, @splat(0));
+    try lower.commit(longer);
+    // Raised, for TLS and for both forms of a datagram handshake after a restart.
+    for ([_]bool{ false, true }) |datagram| {
+        var transcripts: Self = .{};
+        defer transcripts.deinit();
+        transcripts.allow(.{ .message = 160 * 1024, .handshake = 320 * 1024 });
+        if (datagram) {
+            transcripts.startDatagram(0, 0, true);
+            transcripts.restart();
+        }
+        try transcripts.commit(message);
+        if (datagram) transcripts.choose12();
+        var moved: Self = undefined;
+        transcripts.moveInto(&moved);
+        transcripts = .{};
+        defer moved.deinit();
+        try moved.commit(message);
+        try expect.failure(error.HandshakeLimit, moved.commit(message));
+    }
 }

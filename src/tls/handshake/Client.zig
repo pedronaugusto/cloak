@@ -478,6 +478,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Client {
     errdefer gpa.free(credentials);
     scratch.* = .{ .options = options };
     scratch.options.hello = hello;
+    for ([_]*Transcripts{ &scratch.transcripts, &scratch.ech.inner }) |transcripts| transcripts.allow(.{ .message = options.limits.message, .handshake = options.limits.handshake });
     self.* = .{
         .gpa = gpa,
         .options = &scratch.options,

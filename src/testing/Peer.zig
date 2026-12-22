@@ -121,6 +121,9 @@ pub const Config = struct {
     request_client_cert: bool = false,
     /// The signature_algorithms of that CertificateRequest.
     request_schemes: []const u16 = &.{0x0403},
+    /// Bytes of one more entry at the end of the Certificate's chain, no certificate: a chain
+    /// longer than a client's default limits.
+    chain_filler: usize = 0,
     layout: Layout = .coalesced,
     ccs: bool = true,
     tickets: usize = 1,
@@ -277,7 +280,8 @@ pub fn Peer(comptime suite: Suite13) type {
         out: std.ArrayList(u8) = .empty,
         hello_bytes: std.ArrayList(u8) = .empty,
         client_flight: std.ArrayList(u8) = .empty,
-        transcript: Transcript(Hash) = .{},
+        /// Held to no bound of the client's: what a client takes is its own to say.
+        transcript: Transcript(Hash) = .{ .bounds = .{ .message = 1 << 20, .handshake = 1 << 20 } },
         sent_retry: bool = false,
         sent_ccs: bool = false,
         sent_second_retry: bool = false,
@@ -879,6 +883,12 @@ pub fn Peer(comptime suite: Suite13) type {
                 }
             }
             var len: [3]u8 = undefined;
+            if (self.config.chain_filler != 0) {
+                std.mem.writeInt(u24, &len, @intCast(self.config.chain_filler), .big);
+                try entries.appendSlice(self.gpa, &len);
+                try entries.appendNTimes(self.gpa, 0x30, self.config.chain_filler);
+                try entries.appendSlice(self.gpa, &.{ 0, 0 });
+            }
             std.mem.writeInt(u24, &len, @intCast(entries.items.len), .big);
             try body.appendSlice(self.gpa, &len);
             try body.appendSlice(self.gpa, entries.items);

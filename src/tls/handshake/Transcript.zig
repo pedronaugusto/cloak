@@ -2,6 +2,12 @@
 const std = @import("std");
 const aegis = @import("aegis");
 pub const CommitError = error{ InvalidLength, HandshakeLimit, InvalidRetry };
+/// The most a transcript takes: one message, and all of them together. The defaults are the
+/// handshake's own (`Terms.Limits`).
+pub const Bounds = struct {
+    message: usize = 128 * 1024,
+    handshake: usize = 256 * 1024,
+};
 pub fn Transcript(comptime Hash: type) type {
     return struct {
         const Self = @This();
@@ -9,6 +15,7 @@ pub fn Transcript(comptime Hash: type) type {
         bytes: usize = 0,
         messages: usize = 0,
         retried: bool = false,
+        bounds: Bounds = .{},
         pub fn digest(self: Self) [Hash.digest_length]u8 {
             var copy = self.hash;
             return copy.finalResult();
@@ -16,9 +23,9 @@ pub fn Transcript(comptime Hash: type) type {
         pub fn commit(self: *Self, message: []const u8) CommitError!void {
             @setRuntimeSafety(true);
             if (message.len < 4 or std.mem.readInt(u24, message[1..4], .big) != message.len - 4) return error.InvalidLength;
-            if (message.len > 128 * 1024) return error.HandshakeLimit;
+            if (message.len > self.bounds.message) return error.HandshakeLimit;
             const count = aegis.int.Checked(usize).init(self.bytes).add(message.len) catch return error.HandshakeLimit;
-            if (count.compare(.init(256 * 1024)) == .gt) return error.HandshakeLimit;
+            if (count.compare(.init(self.bounds.handshake)) == .gt) return error.HandshakeLimit;
             self.hash.update(message);
             self.bytes = count.raw();
             self.messages += 1;
@@ -29,9 +36,9 @@ pub fn Transcript(comptime Hash: type) type {
         pub fn commitDatagram(self: *Self, message: []const u8, sequence: u16) CommitError!void {
             @setRuntimeSafety(true);
             if (message.len < 4 or std.mem.readInt(u24, message[1..4], .big) != message.len - 4) return error.InvalidLength;
-            if (message.len > 128 * 1024) return error.HandshakeLimit;
+            if (message.len > self.bounds.message) return error.HandshakeLimit;
             const count = aegis.int.Checked(usize).init(self.bytes).add(message.len + 8) catch return error.HandshakeLimit;
-            if (count.compare(.init(256 * 1024 + 8 * 64)) == .gt) return error.HandshakeLimit;
+            if (count.compare(.init(self.bounds.handshake +| 8 * 64)) == .gt) return error.HandshakeLimit;
             var header: [12]u8 = undefined;
             datagramHeader(&header, message, sequence);
             self.hash.update(&header);
@@ -58,7 +65,7 @@ pub fn Transcript(comptime Hash: type) type {
             if (self.retried or self.messages != 1 or hrr.len < 4 or hrr[0] != 2) return error.InvalidRetry;
             // Validate and admit before replacing the original ClientHello hash.
             if (std.mem.readInt(u24, hrr[1..4], .big) != hrr.len - 4) return error.InvalidLength;
-            if (hrr.len > 128 * 1024 or hrr.len > 256 * 1024 - self.bytes) return error.HandshakeLimit;
+            if (hrr.len > self.bounds.message or hrr.len > self.bounds.handshake -| self.bytes) return error.HandshakeLimit;
             const ch = self.digest();
             self.hash = Hash.init(.{});
             self.hash.update(&.{ 254, 0, 0, Hash.digest_length });

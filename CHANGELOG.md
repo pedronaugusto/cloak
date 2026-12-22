@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- `Limits.message` and `Limits.handshake` raised past their defaults hold for the whole handshake, its transcript
+  included: a longer certificate chain completes where it ended with `error.HandshakeLimit`.
 - `tls.quic.Handshake` releases the handshake's scratch and the buffers of the initial and handshake levels once the
   peer is authenticated, as the stream and DTLS connections do.
 - A connected TLS 1.3 client answers any handshake message but a ticket, a CertificateRequest or a KeyUpdate with

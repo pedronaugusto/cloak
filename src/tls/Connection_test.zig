@@ -792,6 +792,19 @@ test "C2 a server that completes a handshake names what its client asked for, wh
     }
 }
 
+test "C2 the handshake limits hold a server's flight, raised past their defaults or not" {
+    const filler = 150 * 1024;
+    const raised: Connection.Limits = .{ .handshake = .{ .message = 256 * 1024, .handshake = 512 * 1024, .chain_bytes = 200 * 1024 } };
+    const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .chain_filler = filler }, .{ .verify_none = true, .limits = raised });
+    defer pair.deinit();
+    try pair.handshake();
+    try expect.equal(Connection.Phase.connected, pair.conn.phase());
+    // The default limit on one message.
+    const default = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .chain_filler = filler }, .{ .verify_none = true });
+    defer default.deinit();
+    try expect.failure(error.HandshakeLimit, default.handshake());
+}
+
 const receive_examples = [_][]const u8{ "\x16\x03\x03\x00\x01\x00", "\x15\x03\x03\x00\x02\x02\x28", "\x17\x03\x03\x00\x20xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "\x14\x03\x03\x00\x01\x01\x16\x03\x03\xff\xff" };
 
 test "C2 connection takes odd records after a hello without connecting or surfacing plaintext" {

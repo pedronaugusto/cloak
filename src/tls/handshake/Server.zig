@@ -499,6 +499,7 @@ fn startScratch(self: *Server) std.mem.Allocator.Error!*Scratch {
     @setRuntimeSafety(true);
     const scratch = try self.gpa.create(Scratch);
     scratch.* = .{};
+    scratch.transcripts.allow(.{ .message = self.options.limits.message, .handshake = self.options.limits.handshake });
     self.scratch = scratch;
     return scratch;
 }
