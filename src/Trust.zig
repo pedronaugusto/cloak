@@ -161,7 +161,7 @@ fn load(t: *Trust, io: std.Io, path: []const u8, options: LoadOptions, kind: Loa
     const bytes = t.bytes;
     errdefer t.rollback(count, bytes);
     if (options.timeout == .none) return t.perform(io, path, options.limits, kind);
-    const deadline = options.timeout.toDeadline(io);
+    const deadline = aegis.units.clampTimeout(options.timeout).toDeadline(io);
     if (expired(io, deadline)) return error.Timeout;
     var loading: Loading = .{};
     var work = try io.concurrent(loadTask, .{ t, io, path, options.limits, kind, &loading });
@@ -219,7 +219,7 @@ const Loading = struct {
 
 /// Whether `deadline` has passed.
 fn expired(io: std.Io, deadline: std.Io.Timeout) bool {
-    return types.Nanoseconds.fromIoDuration(deadline.deadline.durationFromNow(io).raw, .exact).compare(.fromRaw(0)) != .gt;
+    return deadline.deadline.compare(.lte, .now(io, deadline.deadline.clock));
 }
 fn systemTimed(t: *Trust, io: std.Io, options: LoadOptions) AddSystemError!void {
     @setRuntimeSafety(true);
@@ -227,7 +227,7 @@ fn systemTimed(t: *Trust, io: std.Io, options: LoadOptions) AddSystemError!void 
     const bytes = t.bytes;
     errdefer t.rollback(count, bytes);
     if (options.timeout == .none) return t.systemLoad(io, options.limits);
-    const deadline = options.timeout.toDeadline(io);
+    const deadline = aegis.units.clampTimeout(options.timeout).toDeadline(io);
     if (expired(io, deadline)) return error.Timeout;
     var loading: Loading = .{};
     var work = try io.concurrent(systemTask, .{ t, io, options.limits, &loading });

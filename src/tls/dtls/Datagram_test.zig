@@ -798,6 +798,21 @@ test "C8 a client goes on for as many retransmissions as its timing names, 255 o
     }
 }
 
+test "C8 the longest waits a timing names are armed on the caller's clock" {
+    const longest: Datagram.Timing = .{ .initial = .max, .max = .max };
+    var lonely = try Datagram.client(gpa, .{ .identity = .none, .verify = .none, .timing = longest });
+    defer lonely.deinit();
+    var buffer: [2048]u8 = @splat(0x5a);
+    while (lonely.request()) |request| try lonely.provide(request.token, .{ .entropy = buffer[0..request.service.entropy] });
+    const now: std.Io.Timestamp = .fromNanoseconds(1_767_225_600 * std.time.ns_per_s);
+    while (try lonely.send(&buffer, now)) |_| {}
+    try std.testing.expect(lonely.timeout().?.compare(.gt, now));
+    try lonely.setTiming(.{});
+    try expect.equal(now.addDuration(.fromSeconds(1)), lonely.timeout().?);
+    try lonely.setTiming(longest);
+    try std.testing.expect(lonely.timeout().?.compare(.gt, now));
+}
+
 test "C8 setTiming rescales a waiting ACK" {
     // An ACK waits a quarter of the retransmission wait: a new first wait moves it with the rest
     // (BoGo's DTLS-Retransmit-PartialProgress-Server-SetTimeout).

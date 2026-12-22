@@ -157,6 +157,16 @@ test "trust file bounds errors cancellation and deadline preserve prior state" {
     try expect.equal(@as(usize, 1), trust.roots.items.len);
 }
 
+test "a trust load takes any timeout: the longest never comes, the earliest deadline has passed" {
+    @setRuntimeSafety(true);
+    const path = "testdata/credentials/testdata/p256.cert.pem";
+    var trust = Trust.init(std.testing.allocator);
+    defer trust.deinit();
+    try trust.addFile(std.testing.io, path, .{ .timeout = .{ .duration = .{ .raw = .max, .clock = .awake } } });
+    try expect.equal(@as(usize, 1), trust.roots.items.len);
+    try expect.failure(error.Timeout, trust.addFile(std.testing.io, path, .{ .timeout = .{ .deadline = .{ .raw = .fromNanoseconds(std.math.minInt(i96)), .clock = .awake } } }));
+}
+
 test "trust loads a directory's certificate files and links, whether or not its listing tells their kinds" {
     @setRuntimeSafety(true);
     var tmp = std.testing.tmpDir(.{});

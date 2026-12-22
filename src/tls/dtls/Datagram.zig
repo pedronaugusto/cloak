@@ -466,7 +466,7 @@ pub fn client(gpa: std.mem.Allocator, options: Options) InitError!Datagram {
         .services = .init(options.generation),
         .role = .client,
         .mtu = options.mtu,
-        .timing = options.timing,
+        .timing = clamped(options.timing),
         .limits = options.limits,
     };
     self.keepOwnCid(options.connection_id);
@@ -515,7 +515,7 @@ pub fn server(gpa: std.mem.Allocator, options: ServerOptions, admission: ?Admiss
         .services = .init(options.generation),
         .role = .server,
         .mtu = options.mtu,
-        .timing = options.timing,
+        .timing = clamped(options.timing),
         .limits = options.limits,
         .validated = admission != null,
     };
@@ -556,6 +556,11 @@ fn checkCommon(mtu: u16, timing: Timing) InitError!void {
     if (mtu < min_mtu or mtu > max_mtu) return error.InvalidOptions;
     const initial = Span.fromIoDuration(timing.initial, .exact);
     if (initial.compare(.fromRaw(0)) != .gt or Span.fromIoDuration(timing.max, .exact).compare(initial) == .lt) return error.InvalidOptions;
+}
+
+/// `timing` with waits that added to the caller's clock never overflow it.
+fn clamped(timing: Timing) Timing {
+    return .{ .initial = aegis.units.clampSpan(timing.initial), .max = aegis.units.clampSpan(timing.max), .retransmissions = timing.retransmissions };
 }
 
 pub fn deinit(self: *Datagram) void {
@@ -2141,10 +2146,10 @@ pub fn setMtu(self: *Datagram, mtu: u16) InitError!void {
 pub fn setTiming(self: *Datagram, timing: Timing) InitError!void {
     try checkCommon(self.mtu, timing);
     const ack_wait = self.ackWait();
-    self.timing = timing;
+    self.timing = clamped(timing);
     for (&self.flights) |*slot| if (slot.*) |*flight| {
         const doublings = @min(flight.retransmissions, 63);
-        const backoff = shorter(Span.fromIoDuration(timing.initial, .exact).saturatingMul(@as(i96, 1) << doublings), timing.max);
+        const backoff = shorter(Span.fromIoDuration(self.timing.initial, .exact).saturatingMul(@as(i96, 1) << doublings), self.timing.max);
         if (flight.deadline) |when| flight.deadline = when.subDuration(flight.backoff).addDuration(backoff);
         flight.backoff = backoff;
     };
