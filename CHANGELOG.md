@@ -74,6 +74,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `Verified.time` carries it to the nanosecond.
 - `Trust.Limits` raised above its defaults holds through `Trust.freeze`: every root the builder admitted, whatever
   their count, total size or `certificate_bytes`, is in the snapshot and found as an issuer.
+- `Trust.addDir` loads a directory's certificate files on a file system whose listing does not tell files from
+  directories (some NFS and FUSE mounts, XFS made without `ftype`), where it added none and reported success.
 
 ## [0.25.1] - 2026-12-20
 

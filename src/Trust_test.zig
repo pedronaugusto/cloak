@@ -157,6 +157,35 @@ test "trust file bounds errors cancellation and deadline preserve prior state" {
     try expect.equal(@as(usize, 1), trust.roots.items.len);
 }
 
+test "trust loads a directory's certificate files and links, whether or not its listing tells their kinds" {
+    @setRuntimeSafety(true);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "first.pem", .data = testdata.file("credentials/testdata/p256.cert.pem") });
+    try tmp.dir.createDirPath(std.testing.io, "nested");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "nested/second.pem", .data = testdata.file("credentials/testdata/ed25519.cert.pem") });
+    const links = builtin.target.os.tag != .windows;
+    if (links) try tmp.dir.symLink(std.testing.io, "nested/second.pem", "second.pem", .{});
+    var buffer: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    var vtable = std.testing.io.vtable.*;
+    vtable.dirRead = readUntold;
+    const untold: std.Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+    for ([_]std.Io{ std.testing.io, untold }) |io| {
+        var trust = Trust.init(std.testing.allocator);
+        defer trust.deinit();
+        try trust.addDir(io, path, .{});
+        try expect.equal(@as(usize, if (links) 2 else 1), trust.roots.items.len);
+    }
+}
+
+/// `std.testing.io`'s directory listing with its entries' kinds left out.
+fn readUntold(userdata: ?*anyopaque, reader: *std.Io.Dir.Reader, entries: []std.Io.Dir.Entry) std.Io.Dir.Reader.Error!usize {
+    const count = try std.testing.io.vtable.dirRead(userdata, reader, entries);
+    for (entries[0..count]) |*entry| entry.kind = .unknown;
+    return count;
+}
+
 test "trust FaultIo open read cancellation and finite stalled read rollback" {
     @setRuntimeSafety(true);
     const path = "testdata/credentials/testdata/p256.cert.pem";
