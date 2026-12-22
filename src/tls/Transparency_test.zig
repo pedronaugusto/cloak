@@ -100,9 +100,9 @@ test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (resumption: n
     defer cache.deinit();
     var ring = try TicketKeys.init(gpa, .{});
     defer ring.deinit();
-    try ring.rotate(&@as([32]u8, @splat(0x55)), types.instant(pki.time));
+    try ring.rotate(&@as([32]u8, @splat(0x55)), types.RealSeconds.fromRaw(pki.time).toTimestamp());
     var policy = required;
-    policy.expires = types.instant(pki.time + 2 * hour);
+    policy.expires = types.RealSeconds.fromRaw(pki.time + 2 * hour).toTimestamp();
     const options: Duo.Options = .{ .cert = .ct_leaf, .client_transparency = &policy, .cache = &cache, .tickets = &ring };
     {
         const duo = try connect(options);
@@ -129,7 +129,7 @@ test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (resumption: n
     {
         // A new log list is another policy: its sessions start afresh.
         var renewed = policy;
-        renewed.expires = types.instant(pki.time + 10 * hour);
+        renewed.expires = types.RealSeconds.fromRaw(pki.time + 10 * hour).toTimestamp();
         var later = options;
         later.client_transparency = &renewed;
         later.time = pki.time + hour;

@@ -159,7 +159,7 @@ const Search = struct {
                 signatures.verify(issuer.public_key, issuer.signature_algorithm, issuer.tbs, issuer.signature) catch return false;
             }
             if (issuer.x509(14) == null) return false;
-            if (T.seconds(self.request.time) < issuer.not_before or T.seconds(self.request.time) > issuer.not_after) return false;
+            if (!validAt(issuer, self.request.time)) return false;
             const bc = issuer.x509(19) orelse return false;
             if (!bc.critical) return false;
             const basic = try C.Extensions.basic(bc.value);
@@ -188,7 +188,7 @@ const Search = struct {
         if (bound.over(ap.name_constraints.len, self.request.limits.chain_bytes) or bound.over(ap.required_policies.len, self.request.limits.policy_nodes)) return error.VerificationLimit;
         const anchor = &self.path[self.count - 1];
         if ((self.request.purpose == .server and !ap.server) or (self.request.purpose == .client and !ap.client)) return false;
-        if (ap.check_validity and (T.seconds(self.request.time) < anchor.not_before or T.seconds(self.request.time) > anchor.not_after)) return false;
+        if (ap.check_validity and !validAt(anchor, self.request.time)) return false;
         identity.purpose(anchor, self.request.purpose, self.count > 1) catch return false;
         if (anchor.x509(19)) |bc| {
             const basic = try C.Extensions.basic(bc.value);
@@ -208,7 +208,7 @@ const Search = struct {
             if (err == error.OutOfMemory or err == error.VerificationLimit) return err;
             return false;
         };
-        const evidence = revocation.check(self.path[0..self.count], T.seconds(self.request.time), self.request.policy.revocation, self.request.evidence) catch |err| {
+        const evidence = revocation.check(self.path[0..self.count], T.RealSeconds.fromTimestampClamped(self.request.time, .down).raw(), self.request.policy.revocation, self.request.evidence) catch |err| {
             if (err == error.VerificationLimit) return err;
             self.revocation_failure = err;
             return false;
@@ -216,7 +216,7 @@ const Search = struct {
         // Certificate Transparency: the leaf's SCTs over this path's issuer key. Each signature
         // it verifies is charged like the path's.
         var left = (self.request.limits.signatures.sub(.fromRaw(self.work.signatures)) catch aegis.assert.never("charged work never passes its limit")).raw();
-        const transparent = transparency.check(self.gpa, self.path[0..self.count], T.milliseconds(self.request.time), self.request.policy.transparency, self.request.evidence.scts, evidence.scts, &left) catch |err| switch (err) {
+        const transparent = transparency.check(self.gpa, self.path[0..self.count], T.RealMilliseconds.fromTimestampClamped(self.request.time, .down).raw(), self.request.policy.transparency, self.request.evidence.scts, evidence.scts, &left) catch |err| switch (err) {
             error.MissingTransparency, error.InvalidTransparency => {
                 self.work.signatures = (self.request.limits.signatures.sub(.fromRaw(left)) catch aegis.assert.never("what is left is within the limit")).raw();
                 self.transparency_failure = err;
@@ -232,9 +232,9 @@ const Search = struct {
         if (transparent.expires) |deadline| expires = @min(expires, deadline);
         var der: [16][]const u8 = undefined;
         for (self.path[0..self.count], 0..) |*cert, i| der[i] = cert.der;
-        var receipt = try V.init(self.gpa, self.request, der[0..self.count], true, T.instant(expires));
+        var receipt = try V.init(self.gpa, self.request, der[0..self.count], true, T.RealSeconds.fromRaw(expires).toTimestamp());
         receipt.revocation = evidence.status;
-        receipt.revocation_expires = if (evidence.expires) |deadline| T.instant(deadline) else null;
+        receipt.revocation_expires = if (evidence.expires) |deadline| T.RealSeconds.fromRaw(deadline).toTimestamp() else null;
         receipt.transparency = transparent.status;
         self.receipt = receipt;
         return true;
@@ -279,16 +279,22 @@ fn run(gpa: std.mem.Allocator, request: T.Request, anchors: []const []const u8, 
     state.path[0] = try state.parse(request.chain[0]);
     state.count = 1;
     try identity.pins(&state.path[0], request.pins);
-    if (request.mode == .none) return V.init(gpa, request, request.chain[0..1], false, T.instant(state.path[0].not_after));
+    if (request.mode == .none) return V.init(gpa, request, request.chain[0..1], false, T.RealSeconds.fromRaw(state.path[0].not_after).toTimestamp());
     try leafFloors(&state.path[0], request);
     if (!try state.search()) return state.failure();
     return state.receipt.?;
+}
+/// Whether `cert` is valid at `time`, both ends included, to the whole second its times count.
+fn validAt(cert: *const C.Certificate, time: std.Io.Timestamp) bool {
+    @setRuntimeSafety(true);
+    const second = T.RealSeconds.fromTimestampClamped(time, .down).raw();
+    return second >= cert.not_before and second <= cert.not_after;
 }
 fn leafFloors(cert: *const C.Certificate, request: T.Request) VerifyError!void {
     @setRuntimeSafety(true);
     if (cert.serial.len == 1 and cert.serial[0] == 0) return error.InvalidCertificate;
     if (!cert.selfIssued() and cert.x509(35) == null) return error.InvalidCertificate;
-    if (T.seconds(request.time) < cert.not_before or T.seconds(request.time) > cert.not_after) return error.InvalidValidity;
+    if (!validAt(cert, request.time)) return error.InvalidValidity;
     try identity.check(cert, request.identity);
     try identity.purpose(cert, request.purpose, false);
 }
@@ -343,7 +349,7 @@ pub fn nativePathTo(gpa: std.mem.Allocator, request: T.Request, selected_chain: 
         state.path[index] = try state.parse(der);
         state.count = index;
         if (index != selected_chain.len - 1 or index == 0) {
-            if (T.seconds(request.time) < state.path[index].not_before or T.seconds(request.time) > state.path[index].not_after) return error.InvalidValidity;
+            if (!validAt(&state.path[index], request.time)) return error.InvalidValidity;
         }
         if (index > 0 and !try state.link(&state.path[index - 1], &state.path[index], index == selected_chain.len - 1)) return error.InvalidCa;
         state.count = index + 1;

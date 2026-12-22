@@ -17,11 +17,11 @@ const types = @import("../../certificates.zig").types;
 pub const Options = struct {
     /// How long a ticket lives, counted from the full handshake its session began with. At most
     /// seven days (RFC 8446 section 4.6.1).
-    lifetime: std.Io.Duration = types.secondsSpan(24 * 60 * 60),
+    lifetime: std.Io.Duration = .fromSeconds(24 * 60 * 60),
     /// How long a key issues tickets after it is installed. A lifetime needs a key for each rotation
     /// begun in it, and one more, at most `max_keys`: seven days take a rotation of 19510 seconds
     /// (5 h 26 min) or longer.
-    rotation: std.Io.Duration = types.secondsSpan(6 * 60 * 60),
+    rotation: std.Io.Duration = .fromSeconds(6 * 60 * 60),
 };
 
 /// Keys a snapshot holds: the issuing key and those still opening tickets.
@@ -109,8 +109,8 @@ pub const InitError = error{InvalidOptions};
 /// are `InvalidOptions`: rotated on time, the ring keeps every key a live ticket names.
 pub fn init(gpa: std.mem.Allocator, options: Options) InitError!TicketKeys {
     @setRuntimeSafety(true);
-    const lifetime = types.spanSeconds(options.lifetime);
-    const rotation = types.spanSeconds(options.rotation);
+    const lifetime = types.Seconds.fromIoDurationClamped(options.lifetime, .down).raw();
+    const rotation = types.Seconds.fromIoDurationClamped(options.rotation, .down).raw();
     if (lifetime <= 0 or lifetime > max_lifetime or rotation <= 0 or rotation > max_lifetime) return error.InvalidOptions;
     // A key opens tickets for `lifetime` after it stops issuing: one key for each rotation begun in
     // that time, and the one issuing. Both spans were just bounded by seven days.
@@ -139,7 +139,7 @@ pub fn rotate(self: *TicketKeys, material: *const [32]u8, now: std.Io.Timestamp)
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
     if (std.mem.allEqual(u8, material, 0)) return error.InvalidKey;
-    const at = types.seconds(now);
+    const at = types.RealSeconds.fromTimestampClamped(now, .down).raw();
     var digest: [32]u8 = undefined;
     aegis.secret.scrubbed(Kernels.depth, std.crypto.auth.hmac.sha2.HmacSha256.create, .{ &digest, "cloak ticket key id", material });
     const id = digest[0..8].*;

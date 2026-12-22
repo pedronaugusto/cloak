@@ -58,7 +58,7 @@ pub const Resumption = struct {
     /// the cache key already.
     namespace: []const u8 = "",
     /// The longest a session is resumed after the full handshake that authenticated it.
-    max_age: std.Io.Duration = types.secondsSpan(7 * 24 * 60 * 60),
+    max_age: std.Io.Duration = .fromSeconds(7 * 24 * 60 * 60),
     /// TLS 1.2 session tickets too (RFC 5077). An abbreviated TLS 1.2 handshake reuses the
     /// session's master secret with no new key exchange, so it gives up forward secrecy between
     /// the connections of a session: off unless asked for.
@@ -411,7 +411,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Client {
     // ChangeCipherSpec.
     if (options.hello.transport != .stream and options.compat) return error.InvalidOptions;
     if (options.limits.message < 1024 or options.limits.handshake < options.limits.message or options.limits.certificates == 0) return error.InvalidOptions;
-    if (options.resumption) |resumption| if (resumption.namespace.len > 1024 or !types.positive(resumption.max_age)) return error.InvalidOptions;
+    if (options.resumption) |resumption| if (resumption.namespace.len > 1024 or !types.Nanoseconds.fromIoDuration(resumption.max_age, .exact).isPositive()) return error.InvalidOptions;
     var hello = options.hello;
     // RFC 7250: the types this client asks for and can present.
     hello.raw_server_key = options.verify == .raw_key;
@@ -867,7 +867,7 @@ pub fn provideTime(self: *Client, now: std.Io.Timestamp) Error!void {
     self.now = now;
     if (self.state.phase() == .start) {
         // Resumption's clock, before the hello: the session this one may resume, then the draw.
-        self.origin = types.seconds(now);
+        self.origin = types.RealSeconds.fromTimestampClamped(now, .down).raw();
         self.takeTicket();
         self.need_now = .{ .entropy = .{ .len = self.initialEntropy() } };
         return;
@@ -1103,14 +1103,14 @@ pub fn provideVerification(self: *Client, token: types.Token, receipt: *const ty
     if (self.scratch.?.delegated) |bytes| {
         const view = Delegation.parse(bytes) catch return error.IllegalParameter;
         const hello = self.options.hello;
-        self.scratch.?.delegated_key = try Delegation.check(self.gpa, view, self.scratch.?.chain[0], .server, types.seconds(self.now.?), Hello.verifySchemes(hello), Delegation.offered(hello.require_pq_auth));
+        self.scratch.?.delegated_key = try Delegation.check(self.gpa, view, self.scratch.?.chain[0], .server, types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw(), Hello.verifySchemes(hello), Delegation.offered(hello.require_pq_auth));
     }
     try self.state.advance(.verify_chain, self.verifyEpoch(), .chain, true);
     self.authenticated = true;
     // A session resumed from this one is authenticated no longer than this verdict holds, nor
     // than the delegated credential that proved it.
-    self.auth_expires = types.seconds(receipt.expires);
-    if (receipt.revocation_expires) |until| self.auth_expires = @min(self.auth_expires, types.seconds(until));
+    self.auth_expires = types.RealSeconds.fromTimestampClamped(receipt.expires, .down).raw();
+    if (receipt.revocation_expires) |until| self.auth_expires = @min(self.auth_expires, types.RealSeconds.fromTimestampClamped(until, .down).raw());
     if (self.scratch.?.delegated_key) |checked| self.auth_expires = @min(self.auth_expires, checked.expires);
     self.need_now = .none;
     // TLS 1.2: a ServerKeyExchange that came where a CertificateStatus might have waited for this.
@@ -1297,7 +1297,7 @@ fn resumeOffer(self: *const Client, offers: []const Offer, out: *[Hello.max_psk_
         if (offer.kind == .resumption) {
             const entry = self.offered.?.entry;
             // The obfuscated age: milliseconds since the ticket arrived, plus its obfuscator.
-            const now_ms = types.milliseconds(self.now.?);
+            const now_ms = types.RealMilliseconds.fromTimestampClamped(self.now.?, .down).raw();
             const age: u64 = @intCast(std.math.clamp(now_ms - entry.received_ms, 0, std.math.maxInt(u32))); // clamped to u32
             identity.age = @truncate(age +% entry.age_add);
         }
@@ -2028,7 +2028,7 @@ fn chooseCredential(self: *const Client) ?Authorities.Pick(Possession.Fit).Choic
         if (credential.must_match_issuer and !Authorities.required(scratch.cr_named, i)) continue;
         const fit: Possession.Fit = fit: {
             if (credential.delegated) |delegated| if (scratch.cr_delegated_len) |listed| if (self.now) |now| {
-                if (delegated.usable(types.seconds(now), scratch.cr_delegated[0..listed], request)) break :fit .{ .scheme = delegated.keyScheme(), .delegating = true };
+                if (delegated.usable(types.RealSeconds.fromTimestampClamped(now, .down).raw(), scratch.cr_delegated[0..listed], request)) break :fit .{ .scheme = delegated.keyScheme(), .delegating = true };
             };
             break :fit .{ .scheme = Possession.choose(credential.auth.identity.publicKey(), credential.schemes, request) orelse continue };
         };
@@ -2098,8 +2098,8 @@ fn storeTicket(self: *Client, ticket: *const Messages.Ticket) Error!void {
     // A session on a provisioned key is resumed by offering the key again, not by tickets.
     if (self.version != .tls13 or ticket.lifetime == 0 or self.external_used) return;
     const keys = if (self.keys) |*keys| keys else return;
-    const now_s = types.seconds(now);
-    const max_age = types.spanSeconds(resumption.max_age);
+    const now_s = types.RealSeconds.fromTimestampClamped(now, .down).raw();
+    const max_age = types.Seconds.fromIoDurationClamped(resumption.max_age, .down).raw();
     const by_age: i64 = std.math.cast(i64, @as(i96, self.origin) + max_age) orelse std.math.maxInt(i64);
     const expires = @min(now_s +| @as(i64, ticket.lifetime), @min(by_age, self.auth_expires));
     if (expires <= now_s) return;
@@ -2118,7 +2118,7 @@ fn storeTicket(self: *Client, ticket: *const Messages.Ticket) Error!void {
                 .suite = suites.Suite.from13(tag),
                 .secret = psk.expose(),
                 .age_add = ticket.age_add,
-                .received_ms = types.milliseconds(now),
+                .received_ms = types.RealMilliseconds.fromTimestampClamped(now, .down).raw(),
                 .expires = expires,
                 .origin = self.origin,
                 .auth_expires = self.auth_expires,

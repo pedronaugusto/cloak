@@ -321,7 +321,7 @@ test "C10 session accept needs no signer for a credential that signs only throug
         .spki = (try certificates.certificate.parse(pki.p384, .{})).spki,
         .scheme = .ecdsa_p384_sha384,
         .algorithm = .ecdsa_p256_sha256,
-        .expires = certificates.types.instant(pki.time + 24 * 60 * 60),
+        .expires = certificates.types.RealSeconds.fromRaw(pki.time + 24 * 60 * 60).toTimestamp(),
     }, noise[0..owner.noiseLength().?]);
     defer gpa.free(bytes);
     const identity = try certificates.Identity.initExternal(gpa, &.{ pki.dc_p256, pki.dc_ca }, .{});

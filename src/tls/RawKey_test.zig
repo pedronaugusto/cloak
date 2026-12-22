@@ -134,7 +134,7 @@ test "C10 raw public keys: resumption keeps the key's pin and its own namespace"
     defer cache.deinit();
     var ring = try TicketKeys.init(gpa, .{});
     defer ring.deinit();
-    try ring.rotate(&@as([32]u8, @splat(0x77)), certificates.types.instant(pki.time));
+    try ring.rotate(&@as([32]u8, @splat(0x77)), certificates.types.RealSeconds.fromRaw(pki.time).toTimestamp());
     const pins = [_][32]u8{ other, Duo.pinOf(pki.p256) };
     const client_pins = [_][32]u8{Duo.pinOf(pki.client)};
     const options: Duo.Options = .{ .server_raw = .both, .client_raw_pins = &pins, .cache = &cache, .tickets = &ring, .client_auth = .required, .client_cert = true, .client_raw = true, .server_raw_pins = &client_pins };
@@ -211,7 +211,7 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (raw keys: a c
         defer cache.deinit();
         var ring = try TicketKeys.init(gpa, .{});
         defer ring.deinit();
-        try ring.rotate(&@as([32]u8, @splat(0x78)), certificates.types.instant(pki.time));
+        try ring.rotate(&@as([32]u8, @splat(0x78)), certificates.types.RealSeconds.fromRaw(pki.time).toTimestamp());
         const pins = [_][32]u8{Duo.pinOf(pki.p256)};
         {
             const duo = try connect(.{ .server_raw = .both, .client_raw_pins = &pins, .cache = &cache, .tickets = &ring });
@@ -304,7 +304,7 @@ test "C10 raw public keys over TLS 1.2: a session ticket keeps both pins" {
     defer cache.deinit();
     var ring = try TicketKeys.init(gpa, .{});
     defer ring.deinit();
-    try ring.rotate(&@as([32]u8, @splat(0x79)), certificates.types.instant(pki.time));
+    try ring.rotate(&@as([32]u8, @splat(0x79)), certificates.types.RealSeconds.fromRaw(pki.time).toTimestamp());
     const pins = [_][32]u8{ other, Duo.pinOf(pki.p256) };
     const client_pins = [_][32]u8{Duo.pinOf(pki.client)};
     const options: Duo.Options = .{ .server_raw = .both, .client_raw_pins = &pins, .cache = &cache, .tickets = &ring, .client_tls12_tickets = true, .server_tls12_tickets = true, .client_max = .tls12, .client_auth = .required, .client_cert = true, .client_raw = true, .server_raw_pins = &client_pins };
@@ -501,7 +501,7 @@ test "F143 catalogue_resumed_server_certificate_type (a resumption answers serve
         defer cache.deinit();
         var ring = try TicketKeys.init(gpa, .{});
         defer ring.deinit();
-        try ring.rotate(&@as([32]u8, @splat(0x7a)), certificates.types.instant(pki.time));
+        try ring.rotate(&@as([32]u8, @splat(0x7a)), certificates.types.RealSeconds.fromRaw(pki.time).toTimestamp());
         const tls12 = version == .tls12;
         const raw_client: Duo.Options = .{ .server_raw = .both, .client_raw_pins = &pins, .cache = &cache, .tickets = &ring, .client_max = version, .client_suites = if (tls12) &.{.ecdhe_ecdsa_aes_128_gcm_sha256} else &.{.aes_128_gcm_sha256}, .client_tls12_tickets = tls12, .server_tls12_tickets = tls12 };
         {

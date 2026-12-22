@@ -19,7 +19,7 @@ fn sample() Ticket.State {
 test "C5 ticket seals and opens the session state under its ring key alone" {
     var keys = try TicketKeys.init(std.testing.allocator, .{});
     defer keys.deinit();
-    try keys.rotate(&@as([32]u8, @splat(3)), types.instant(1000));
+    try keys.rotate(&@as([32]u8, @splat(3)), types.RealSeconds.fromRaw(1000).toTimestamp());
     var snapshot = keys.acquire().?;
     defer snapshot.release();
     var state = sample();
@@ -79,7 +79,7 @@ fn sealedState(_: void, case: *shakedown.Case) !void {
     defer keys.deinit();
     var material: [32]u8 = undefined;
     for (&material) |*byte| byte.* = shakedown.gen.int(case.source, u8);
-    try keys.rotate(&material, types.instant(1000));
+    try keys.rotate(&material, types.RealSeconds.fromRaw(1000).toTimestamp());
     var snapshot = keys.acquire().?;
     defer snapshot.release();
 
@@ -146,7 +146,7 @@ fn sealedState(_: void, case: *shakedown.Case) !void {
     var other_keys = try TicketKeys.init(std.testing.allocator, .{});
     defer other_keys.deinit();
     material[0] ^= 1;
-    try other_keys.rotate(&material, types.instant(1000));
+    try other_keys.rotate(&material, types.RealSeconds.fromRaw(1000).toTimestamp());
     var other = other_keys.acquire().?;
     defer other.release();
     try std.testing.expect(!Ticket.open(other.ring(), sealed, 1001, &refused));

@@ -310,7 +310,7 @@ test "F88 catalogue_ct_sct_lengths_wrong_entry_and_log_generation (the verifier:
     var receipt = try Verifier.verify(gpa, base, &.{pki.ca});
     defer receipt.deinit();
     try expect.equal(.compliant, receipt.transparency);
-    try expect.equal(@divFloor(pki.now_ms, 1000) + 3599, T.seconds(receipt.expires));
+    try expect.equal(@divFloor(pki.now_ms, 1000) + 3599, T.RealSeconds.fromTimestampClamped(receipt.expires, .down).raw());
     try receipt.check(base);
     // A certificate without SCTs: the verdict says why, not only that no path was found.
     var plain = base;

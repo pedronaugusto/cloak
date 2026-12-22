@@ -148,7 +148,7 @@ test "F75 catalogue_ech_rejection_no_target_authority" {
     defer cache.deinit();
     var tickets = try TicketKeys.init(gpa, .{});
     defer tickets.deinit();
-    try tickets.rotate(&@as([32]u8, @splat(0x22)), types.instant(pki.time));
+    try tickets.rotate(&@as([32]u8, @splat(0x22)), types.RealSeconds.fromRaw(pki.time).toTimestamp());
 
     // Rejected, the public name authenticated: the retry configs are released, and nothing
     // else is: no connection, no target authentication, no plaintext, no ticket.
@@ -267,7 +267,7 @@ test "F76 catalogue_ech_outer_psk_identity_and_guess_oracle" {
     defer cache.deinit();
     var tickets = try TicketKeys.init(gpa, .{});
     defer tickets.deinit();
-    try tickets.rotate(&@as([32]u8, @splat(0x33)), types.instant(pki.time));
+    try tickets.rotate(&@as([32]u8, @splat(0x33)), types.RealSeconds.fromRaw(pki.time).toTimestamp());
     const options: Duo.Options = .{ .cache = &cache, .tickets = &tickets, .client_ech = .{ .config_list = keys.list }, .server_ech = &.{keys.key()} };
 
     // A first ECH connection leaves its tickets.

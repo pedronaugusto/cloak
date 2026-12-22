@@ -622,14 +622,14 @@ pub fn provideVerification(self: *Server, token: types.Token, receipt: *const ty
     if (scratch.delegated) |bytes| {
         const view = Delegation.parse(bytes) catch return error.IllegalParameter;
         const pq = self.options.require_pq_auth;
-        scratch.delegated_key = try Delegation.check(self.gpa, view, scratch.chain[0], .client, types.seconds(self.now.?), Hello.verifySchemes(.{ .require_pq_auth = pq }), Delegation.offered(pq));
+        scratch.delegated_key = try Delegation.check(self.gpa, view, scratch.chain[0], .client, types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw(), Hello.verifySchemes(.{ .require_pq_auth = pq }), Delegation.offered(pq));
     }
     try self.state.advance(.verify_chain, if (self.version == .tls12) .initial else .handshake, .chain, true);
     self.authenticated = true;
     // Tickets of this session authenticate the client no longer than the verdict, nor than the
     // delegated credential that proved it.
-    scratch.client_auth_expires = types.seconds(receipt.expires);
-    if (receipt.revocation_expires) |until| scratch.client_auth_expires = @min(scratch.client_auth_expires, types.seconds(until));
+    scratch.client_auth_expires = types.RealSeconds.fromTimestampClamped(receipt.expires, .down).raw();
+    if (receipt.revocation_expires) |until| scratch.client_auth_expires = @min(scratch.client_auth_expires, types.RealSeconds.fromTimestampClamped(until, .down).raw());
     if (scratch.delegated_key) |checked| scratch.client_auth_expires = @min(scratch.client_auth_expires, checked.expires);
     self.need_now = .none;
 }
@@ -871,7 +871,7 @@ fn fits13(self: *const Server, credential: Credential, hello: *const ClientHello
     @setRuntimeSafety(true);
     // The clock is known: `mayDelegate` held the hello for it.
     if (credential.delegated) |delegated| if (hello.delegated) |list| {
-        if (delegated.usable(types.seconds(self.now.?), list, hello)) return .{ .scheme = delegated.keyScheme(), .delegating = true };
+        if (delegated.usable(types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw(), list, hello)) return .{ .scheme = delegated.keyScheme(), .delegating = true };
     };
     // A credential that signs only through its delegated credential has nothing else to sign with.
     if (credential.delegated_only) return error.NoSignatureScheme;
@@ -1148,7 +1148,7 @@ fn choosePsk(self: *Server, msg: []const u8, hello: *const ClientHello) Client.E
     const ring_owner = self.options.tickets orelse return;
     var snapshot = ring_owner.acquire() orelse return;
     defer snapshot.release();
-    const now = types.seconds(self.now.?);
+    const now = types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw();
     // A bounded look: a client offers one ticket or a few.
     var index: u16 = 0;
     while (index < 8) : (index += 1) {
@@ -1774,7 +1774,7 @@ fn issueTickets(self: *Server) Client.Error!void {
     const now = self.now orelse return;
     var snapshot = ring_owner.acquire() orelse return;
     defer snapshot.release();
-    const now_s = types.seconds(now);
+    const now_s = types.RealSeconds.fromTimestampClamped(now, .down).raw();
     const key = snapshot.ring().issuing(now_s) orelse return;
     var expires = if (self.resumed) self.scratch.?.session_expires else now_s +| snapshot.ring().lifetime;
     if (self.authenticated) expires = @min(expires, self.scratch.?.client_auth_expires);

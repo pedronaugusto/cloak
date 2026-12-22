@@ -21,7 +21,7 @@ const Fixture = struct {
         fixture.cache = try SessionCache.init(gpa, .{});
         errdefer fixture.cache.deinit();
         fixture.keys = try TicketKeys.init(gpa, .{});
-        try fixture.keys.rotate(&@as([32]u8, @splat(0x11)), types.instant(pki.time));
+        try fixture.keys.rotate(&@as([32]u8, @splat(0x11)), types.RealSeconds.fromRaw(pki.time).toTimestamp());
     }
 
     fn deinit(fixture: *Fixture) void {
@@ -152,7 +152,7 @@ test "F65 catalogue_ticket_supplied_key_and_derivation_failure" {
     // Another ring, another key: the tickets open under nothing but the key that sealed them.
     var other = try TicketKeys.init(gpa, .{});
     defer other.deinit();
-    try other.rotate(&@as([32]u8, @splat(0x22)), types.instant(pki.time));
+    try other.rotate(&@as([32]u8, @splat(0x22)), types.RealSeconds.fromRaw(pki.time).toTimestamp());
     var options = fixture.options(2);
     options.tickets = &other;
     const second = try connect(options);
@@ -161,7 +161,7 @@ test "F65 catalogue_ticket_supplied_key_and_derivation_failure" {
     // A ring with no key issues nothing, and a missing key is never stood in for by zeros.
     var empty = try TicketKeys.init(gpa, .{});
     defer empty.deinit();
-    try expect.failure(error.InvalidKey, empty.rotate(&@as([32]u8, @splat(0)), types.instant(pki.time)));
+    try expect.failure(error.InvalidKey, empty.rotate(&@as([32]u8, @splat(0)), types.RealSeconds.fromRaw(pki.time).toTimestamp()));
     fixture.cache.clear();
     options.tickets = &empty;
     const third = try connect(options);
@@ -170,7 +170,7 @@ test "F65 catalogue_ticket_supplied_key_and_derivation_failure" {
     // Distinct ring keys give distinct ticket keys even for the same salt and state.
     var a = try TicketKeys.init(gpa, .{});
     defer a.deinit();
-    try a.rotate(&@as([32]u8, @splat(1)), types.instant(0));
+    try a.rotate(&@as([32]u8, @splat(1)), types.RealSeconds.fromRaw(0).toTimestamp());
     var snapshot_a = a.acquire().?;
     defer snapshot_a.release();
     var snapshot_other = other.acquire().?;
@@ -197,7 +197,7 @@ const Worker = struct {
             if (worker.id == 0 and i % 8 == 0) {
                 var material: [32]u8 = @splat(0x40);
                 material[0] = @intCast(i + 1);
-                worker.keys.rotate(&material, types.instant(1000 + @as(i64, @intCast(i)))) catch {
+                worker.keys.rotate(&material, types.RealSeconds.fromRaw(1000 + @as(i64, @intCast(i))).toTimestamp()) catch {
                     worker.failed = true;
                 };
             }
@@ -221,7 +221,7 @@ const Worker = struct {
 test "F66 catalogue_ticket_workers_rotation_restart_and_nonce concurrent issue, rotation and opening" {
     var keys = try TicketKeys.init(gpa, .{ .lifetime = .fromSeconds(3600), .rotation = .fromSeconds(3600) });
     defer keys.deinit();
-    try keys.rotate(&@as([32]u8, @splat(0x3f)), types.instant(1000));
+    try keys.rotate(&@as([32]u8, @splat(0x3f)), types.RealSeconds.fromRaw(1000).toTimestamp());
     var workers: [4]Worker = undefined;
     for (&workers, 0..) |*worker, i| worker.* = .{ .keys = &keys, .id = @intCast(i) };
     var threads: [4]std.Thread = undefined;
@@ -245,7 +245,7 @@ test "F66 catalogue_ticket_workers_rotation_restart_and_nonce concurrent issue, 
     // until their declared expiry.
     var restarted = try TicketKeys.init(gpa, .{ .lifetime = .fromSeconds(3600), .rotation = .fromSeconds(3600) });
     defer restarted.deinit();
-    try restarted.rotate(&@as([32]u8, @splat(0x77)), types.instant(1100));
+    try restarted.rotate(&@as([32]u8, @splat(0x77)), types.RealSeconds.fromRaw(1100).toTimestamp());
     var snapshot = restarted.acquire().?;
     defer snapshot.release();
     var opened: Ticket.State = undefined;
@@ -309,7 +309,7 @@ test "F68 catalogue_psk_binder_lengths_index_and_retry" {
     // An unknown ticket is passed over for a full handshake, within the hello's budget.
     var stranger = try TicketKeys.init(gpa, .{});
     defer stranger.deinit();
-    try stranger.rotate(&@as([32]u8, @splat(0x99)), types.instant(pki.time));
+    try stranger.rotate(&@as([32]u8, @splat(0x99)), types.RealSeconds.fromRaw(pki.time).toTimestamp());
     var options = fixture.options(3);
     options.tickets = &stranger;
     const full = try connect(options);

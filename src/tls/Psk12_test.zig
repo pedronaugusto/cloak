@@ -169,7 +169,7 @@ test "C10 TLS 1.2 PSK: a session on a key keeps no ticket at either end" {
     defer cache.deinit();
     var keys = try TicketKeys.init(gpa, .{});
     defer keys.deinit();
-    try keys.rotate(&@as([32]u8, @splat(0x55)), types.instant(Duo.pki.time));
+    try keys.rotate(&@as([32]u8, @splat(0x55)), types.RealSeconds.fromRaw(Duo.pki.time).toTimestamp());
     const psk = key12("dev", &key16);
     var table: Table = .{ .entries = &.{psk} };
     var opts = options(psk_suites, &psk, &table);

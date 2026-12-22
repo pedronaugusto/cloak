@@ -10,7 +10,7 @@ const Cf = *const anyopaque;
 pub const Error = Path.InitError || error{ NativePolicyFailure, InvalidReferenceIdentity, InvalidValidationTime, SystemTrustUnavailable };
 pub fn evaluate(gpa: std.mem.Allocator, request: types.Request, anchors: []const []const u8) Error!Path {
     @setRuntimeSafety(true);
-    const now = types.seconds(request.time);
+    const now = types.RealSeconds.fromTimestampClamped(request.time, .down).raw();
     if (now < -62135596800 or now > 253402300799) return error.InvalidValidationTime;
     if (request.chain.len == 0 or bound.over(request.chain.len, request.limits.certificates)) return error.ServiceLimit;
     const sec = try Security.load();

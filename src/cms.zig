@@ -384,7 +384,7 @@ fn genTime(element: Der.Element) error{InvalidTimestamp}!std.Io.Timestamp {
         }
     }
     const nanoseconds: T.Nanoseconds = .fromRaw(std.fmt.parseInt(i96, &digits, 10) catch return error.InvalidTimestamp);
-    return T.instant(seconds).addDuration(nanoseconds.toIoDuration());
+    return T.RealSeconds.fromRaw(seconds).toTimestamp().addDuration(nanoseconds.toIoDuration());
 }
 
 /// The signer's chain to `roots` at `time`, through the certificates the signature carries.

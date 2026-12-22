@@ -419,7 +419,7 @@ fn end(b: *Builder, open: Open) Error!void {
 /// UTCTime through 2049, GeneralizedTime from 2050 (RFC 5280 4.1.2.5), whole seconds, Z.
 fn time(b: *Builder, at: std.Io.Timestamp) Error!void {
     @setRuntimeSafety(true);
-    const seconds = std.math.cast(u64, types.seconds(at)) orelse return error.InvalidValidity;
+    const seconds = std.math.cast(u64, types.RealSeconds.fromTimestampClamped(at, .down).raw()) orelse return error.InvalidValidity;
     // The instant's civil date by almanac's calendar, which ends at 9999-12-31, and its second of
     // that day.
     const date = almanac.Date.fromDays(std.math.cast(i32, seconds / 86400) orelse return error.InvalidValidity) catch return error.InvalidValidity;
@@ -461,8 +461,8 @@ fn subjectEmpty(subject: Subject) bool {
 /// The checks a verifier would make of what the template says, before anything is written.
 pub fn checkCertificate(template: *const Certificate) Error!void {
     @setRuntimeSafety(true);
-    const not_before = types.seconds(template.not_before);
-    if (types.seconds(template.not_after) <= not_before or not_before < 0) return error.InvalidValidity;
+    const not_before = types.RealSeconds.fromTimestampClamped(template.not_before, .down).raw();
+    if (types.RealSeconds.fromTimestampClamped(template.not_after, .down).raw() <= not_before or not_before < 0) return error.InvalidValidity;
     try checkNames(template.names);
     try checkSubject(template.subject, template.names);
     if (template.key_usage) |usage| {

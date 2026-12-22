@@ -59,7 +59,7 @@ test "C2 permute_extensions: a resumption offer keeps pre_shared_key last" {
     defer cache.deinit();
     var keys = try TicketKeys.init(gpa, .{});
     defer keys.deinit();
-    try keys.rotate(&@as([32]u8, @splat(0x11)), types.instant(Duo.pki.time));
+    try keys.rotate(&@as([32]u8, @splat(0x11)), types.RealSeconds.fromRaw(Duo.pki.time).toTimestamp());
     const first = try connect(.{ .client_permute = true, .cache = &cache, .tickets = &keys });
     first.deinit();
     for (2..6) |seed| {

@@ -232,7 +232,7 @@ pub const Credential = struct {
 
     /// When it expires: notBefore of its certificate plus its valid_time.
     pub fn expiresAt(self: Credential) std.Io.Timestamp {
-        return certificates.types.instant(self.state.get().expires);
+        return certificates.types.RealSeconds.fromRaw(self.state.get().expires).toTimestamp();
     }
 
     /// Whether it was made for `identity`'s certificate.
@@ -296,7 +296,7 @@ pub fn issue(gpa: std.mem.Allocator, identity: certificates.Identity, spec: Spec
     _ = Possession.bind(spec.scheme, public_key) catch return error.UnsupportedScheme;
     if (!std.mem.containsAtLeast(Scheme, &Hello.schemes, 1, &.{spec.algorithm})) return error.UnsupportedScheme;
     const signing = Possession.bind(spec.algorithm, identity.publicKey()) catch return error.UnsupportedScheme;
-    const expires = certificates.types.seconds(spec.expires);
+    const expires = certificates.types.RealSeconds.fromTimestampClamped(spec.expires, .down).raw();
     if (expires <= leaf.not_before or expires >= leaf.not_after) return error.OutlivesCertificate;
     const valid_time = std.math.cast(u32, expires - leaf.not_before) orelse return error.OutlivesCertificate;
     if (spec.spki.len > 0xffffff) return error.UnsupportedScheme;

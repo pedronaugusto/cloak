@@ -89,7 +89,7 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (delegation: r
         defer cache.deinit();
         var ring = try TicketKeys.init(gpa, .{});
         defer ring.deinit();
-        try ring.rotate(&@as([32]u8, @splat(0x77)), certificates.types.instant(pki.time));
+        try ring.rotate(&@as([32]u8, @splat(0x77)), certificates.types.RealSeconds.fromRaw(pki.time).toTimestamp());
         var options = case;
         options.cache = &cache;
         options.tickets = &ring;

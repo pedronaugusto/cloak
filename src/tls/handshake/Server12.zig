@@ -175,7 +175,7 @@ pub fn answer(self: anytype, msg: []const u8, hello: *const ClientHello) Error!v
         var snapshot = self.options.tickets.?.acquire();
         defer if (snapshot) |*held| held.release();
         if (snapshot) |*held| {
-            const now = types.seconds(self.now.?);
+            const now = types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw();
             if (hello.session_ticket.?.len != 0) try resumeTicket(self, held.ring(), hello, now);
             issue = held.ring().issuing(now) != null;
         }
@@ -352,7 +352,7 @@ fn sendResumed(self: anytype, random: *const [32]u8) Error!void {
 fn sendTicket(self: anytype) Error!void {
     @setRuntimeSafety(true);
     const scratch = self.scratch.?;
-    const now = types.seconds(self.now.?);
+    const now = types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw();
     // The sealed ticket is ciphertext: it goes to the client as it is.
     var sealed_buf: [Ticket.max_length]u8 = undefined;
     var sealed: []const u8 = "";

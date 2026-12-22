@@ -7,7 +7,10 @@ pub const RequestId = aegis.id.Id(struct {}, u64);
 pub const TrustGeneration = aegis.id.Id(struct {}, u64);
 pub const PolicyGeneration = aegis.id.Id(struct {}, u64);
 pub const IdentityGeneration = aegis.id.Id(struct {}, u64);
+/// A calendar instant in whole seconds, as certificates and revocation evidence count.
 pub const RealSeconds = aegis.units.Instant(.real, .second, i64);
+/// A calendar instant in whole milliseconds, as SCTs and ticket ages count.
+pub const RealMilliseconds = aegis.units.Instant(.real, .millisecond, i64);
 /// A calendar instant at std's resolution: every `std.Io.Timestamp`, exactly.
 pub const RealNanoseconds = aegis.units.Instant(.real, .nanosecond, i96);
 /// A span at std's resolution: every `std.Io.Duration`, exactly.
@@ -15,59 +18,6 @@ pub const Nanoseconds = aegis.units.Duration(.nanosecond, i96);
 /// A span in whole seconds, as policies bound them.
 pub const Seconds = aegis.units.Duration(.second, i64);
 
-/// Whole seconds of a calendar instant, rounded down and saturated; certificates and revocation
-/// evidence count in seconds.
-pub fn seconds(t: std.Io.Timestamp) i64 {
-    return whole(.second, RealNanoseconds.fromTimestamp(t, .exact));
-}
-
-/// Whole milliseconds of a calendar instant, rounded down and saturated: SCTs and ticket ages
-/// count in them.
-pub fn milliseconds(t: std.Io.Timestamp) i64 {
-    return whole(.millisecond, RealNanoseconds.fromTimestamp(t, .exact));
-}
-
-/// Whole seconds of a span, rounded down and saturated.
-pub fn spanSeconds(d: std.Io.Duration) i64 {
-    return whole(.second, Nanoseconds.fromIoDuration(d, .exact));
-}
-
-/// `value` (an instant or a span at std's resolution) in whole `unit`s, rounded down, saturated
-/// at `i64`'s bounds.
-fn whole(comptime unit: aegis.units.Unit, value: anytype) i64 {
-    const converted = value.convert(unit, i64, .down) catch return if (value.compare(.fromRaw(0)) == .lt) std.math.minInt(i64) else std.math.maxInt(i64);
-    return converted.raw();
-}
-
-/// The instant that starts a whole second.
-pub fn instant(s: i64) std.Io.Timestamp {
-    return RealSeconds.fromRaw(s).toTimestamp();
-}
-
-/// A span of whole seconds, as std's Duration: the defaults options and policies write.
-pub fn secondsSpan(comptime count: i64) std.Io.Duration {
-    return Seconds.fromRaw(count).convert(.nanosecond, i96, .exact).toIoDuration();
-}
-
-/// Whether two calendar instants are one.
-pub fn sameInstant(a: std.Io.Timestamp, b: std.Io.Timestamp) bool {
-    return RealNanoseconds.fromTimestamp(a, .exact).eql(RealNanoseconds.fromTimestamp(b, .exact));
-}
-
-/// Whether `a` is before `b`.
-pub fn before(a: std.Io.Timestamp, b: std.Io.Timestamp) bool {
-    return RealNanoseconds.fromTimestamp(a, .exact).compare(RealNanoseconds.fromTimestamp(b, .exact)) == .lt;
-}
-
-/// Whether span `a` is longer than span `b`.
-pub fn longer(a: std.Io.Duration, b: std.Io.Duration) bool {
-    return Nanoseconds.fromIoDuration(a, .exact).compare(Nanoseconds.fromIoDuration(b, .exact)) == .gt;
-}
-
-/// Whether a span is longer than none.
-pub fn positive(d: std.Io.Duration) bool {
-    return Nanoseconds.fromIoDuration(d, .exact).compare(.fromRaw(0)) == .gt;
-}
 /// One service request of one connection: its generation and the request's number within it. A
 /// connection issues each once, so an answer naming another is stale.
 pub const Token = struct {
@@ -98,9 +48,9 @@ pub const RevocationPolicy = struct {
     mode: Revocation = .if_present,
     coverage: Coverage = .leaf,
     /// Allowed difference between the evidence's clock and ours; at most a day.
-    clock_skew: std.Io.Duration = secondsSpan(300),
+    clock_skew: std.Io.Duration = .fromSeconds(300),
     /// How long evidence without a next-update time stays fresh; at most a year.
-    max_age: std.Io.Duration = secondsSpan(86400),
+    max_age: std.Io.Duration = .fromSeconds(86400),
 };
 pub const Evidence = struct {
     crls: []const []const u8 = &.{},
@@ -135,7 +85,7 @@ pub const TransparencyPolicy = struct {
     /// beyond.
     embedded: u8 = 2,
     embedded_long: u8 = 3,
-    long_lifetime: std.Io.Duration = secondsSpan(180 * 86400),
+    long_lifetime: std.Io.Duration = .fromSeconds(180 * 86400),
     /// Distinct logs, none retired, whose SCTs delivered beside the certificate make it compliant.
     delivered: u8 = 2,
     /// Distinct operators among the logs counted, either way.
@@ -365,7 +315,7 @@ pub const Verification = struct {
             .ipv6 => |ip| if (request.identity != .ipv6 or !std.mem.eql(u8, &ip, &request.identity.ipv6)) return error.WrongVerificationRequest,
         }
         if (request.mode == .full and !self.authenticated) return error.Unauthenticated;
-        if (!sameInstant(self.validation_time, request.time) or seconds(self.expires) < seconds(request.time)) return error.VerificationExpired;
+        if (!self.validation_time.compare(.eq, request.time) or RealSeconds.fromTimestampClamped(self.expires, .down).compare(.fromTimestampClamped(request.time, .down)) == .lt) return error.VerificationExpired;
     }
     pub fn deinit(self: *Verification) void {
         @setRuntimeSafety(true);

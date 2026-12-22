@@ -92,7 +92,7 @@ test "F141 catalogue_pin_without_authorities (resumption keeps the pin, under th
     defer cache.deinit();
     var ring = try TicketKeys.init(gpa, .{});
     defer ring.deinit();
-    try ring.rotate(&@as([32]u8, @splat(0x7b)), certificates.types.instant(pki.time));
+    try ring.rotate(&@as([32]u8, @splat(0x7b)), certificates.types.RealSeconds.fromRaw(pki.time).toTimestamp());
     const pins = [_][32]u8{ other, Duo.pinOf(pki.p256) };
     const client_pins = [_][32]u8{Duo.pinOf(pki.client)};
     const options: Duo.Options = .{ .client_leaf_pins = &pins, .cache = &cache, .tickets = &ring, .client_auth = .required, .client_cert = true, .server_leaf_pins = &client_pins };
@@ -127,7 +127,7 @@ test "F141 catalogue_pin_without_authorities (a raw key under the same pins is a
     defer cache.deinit();
     var ring = try TicketKeys.init(gpa, .{});
     defer ring.deinit();
-    try ring.rotate(&@as([32]u8, @splat(0x7c)), certificates.types.instant(pki.time));
+    try ring.rotate(&@as([32]u8, @splat(0x7c)), certificates.types.RealSeconds.fromRaw(pki.time).toTimestamp());
     const pins = [_][32]u8{Duo.pinOf(pki.p256)};
     {
         const duo = try connect(.{ .server_raw = .both, .client_leaf_pins = &pins, .cache = &cache, .tickets = &ring });

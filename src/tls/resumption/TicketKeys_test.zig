@@ -4,7 +4,7 @@ const TicketKeys = @import("TicketKeys.zig");
 const types = @import("../../certificates.zig").types;
 
 fn at(s: i64) std.Io.Timestamp {
-    return types.instant(s);
+    return types.RealSeconds.fromRaw(s).toTimestamp();
 }
 
 test "C5 ticket keys: rotation stops the old key issuing and keeps it opening until its tickets expire" {

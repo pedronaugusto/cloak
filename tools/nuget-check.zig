@@ -72,7 +72,7 @@ fn run(gpa: std.mem.Allocator, io: Io, arena: std.mem.Allocator, args: []const [
     archive.unsignedHash(&computed);
     if (!std.mem.eql(u8, &computed, &named)) return error.PackageMismatch;
     return arena.print("verified: signed {d}, timestamped {}, package sha256 {x}", .{
-        cloak.types.seconds(verified.time), verified.timestamped, computed,
+        cloak.types.RealSeconds.fromTimestampClamped(verified.time, .down).raw(), verified.timestamped, computed,
     });
 }
 

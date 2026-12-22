@@ -50,7 +50,7 @@ test "C5 peerLeaf: a resumed session has none, its ticket carrying no certificat
     defer cache.deinit();
     var keys = try TicketKeys.init(gpa, .{});
     defer keys.deinit();
-    try keys.rotate(&@as([32]u8, @splat(0x11)), types.instant(pki.time));
+    try keys.rotate(&@as([32]u8, @splat(0x11)), types.RealSeconds.fromRaw(pki.time).toTimestamp());
     var options: Duo.Options = .{ .seed = 1, .cache = &cache, .tickets = &keys, .client_auth = .required, .client_cert = true, .keep_peer_leaf = true };
     const first = try connect(options);
     try expect.equalSlices(u8, pki.client, first.server.peerLeaf().?);

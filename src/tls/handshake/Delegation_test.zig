@@ -66,7 +66,7 @@ test "C10 delegated credentials: issued, taken by the owner and checked by a pee
     defer identity.deinit();
     var noise: [32]u8 = @splat(3);
     const expires = pki.time + 3 * day;
-    const bytes = try Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(expires) }, &noise);
+    const bytes = try Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.RealSeconds.fromRaw(expires).toTimestamp() }, &noise);
     defer gpa.free(bytes);
     const view = try Delegation.parse(bytes);
     try expect.equal(@as(u16, 0x0503), view.scheme);
@@ -80,7 +80,7 @@ test "C10 delegated credentials: issued, taken by the owner and checked by a pee
     const credential = try Delegation.Credential.init(gpa, identity, bytes, key, .server);
     defer credential.deinit();
     try std.testing.expect(credential.belongsTo(identity));
-    try expect.equal(expires, certificates.types.seconds(credential.expiresAt()));
+    try expect.equal(expires, certificates.types.RealSeconds.fromTimestampClamped(credential.expiresAt(), .down).raw());
     const wrong = try certificates.PrivateKey.parse(gpa, pki.client_pem, .{});
     defer wrong.deinit();
     try expect.failure(error.KeyMismatch, Delegation.Credential.init(gpa, identity, bytes, wrong, .server));
@@ -91,7 +91,7 @@ test "C10 delegated credentials: issued, taken by the owner and checked by a pee
 
 test "C10 delegated credentials: a certificate delegates only with DelegationUsage and digitalSignature" {
     var noise: [32]u8 = @splat(3);
-    const spec: Delegation.Spec = .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(pki.time + day) };
+    const spec: Delegation.Spec = .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.RealSeconds.fromRaw(pki.time + day).toTimestamp() };
     inline for (.{ pki.p256, pki.dc_no_signature }) |leaf| {
         const root = if (leaf.ptr == pki.p256.ptr) pki.ca else pki.dc_ca;
         const key = try certificates.PrivateKey.parse(gpa, pki.p256_pem, .{});
@@ -117,7 +117,7 @@ test "C10 delegated credentials: schemes the credential and the delegation may u
         try expect.failure(error.IllegalParameter, checkAt(forged, pki.dc_p256, .server, pki.time));
     }
     var noise: [32]u8 = @splat(3);
-    try expect.failure(error.UnsupportedScheme, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .rsa_pss_rsae_sha256, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(pki.time + day) }, &noise));
+    try expect.failure(error.UnsupportedScheme, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .rsa_pss_rsae_sha256, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.RealSeconds.fromRaw(pki.time + day).toTimestamp() }, &noise));
     // The credential's scheme must be one the receiver listed for credentials, the delegation's
     // one it listed in signature_algorithms.
     const good = try forge(identity, .server, valid, 0x0503, .ecdsa_p256_sha256, p384Spki());
@@ -156,8 +156,8 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (delegation: l
     const not_after = notAfter(pki.dc_p256);
     var noise: [32]u8 = @splat(3);
     // Issuing refuses a credential that would outlive its certificate, or start before it.
-    try expect.failure(error.OutlivesCertificate, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(not_after) }, &noise));
-    try expect.failure(error.OutlivesCertificate, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.instant(notBefore(pki.dc_p256)) }, &noise));
+    try expect.failure(error.OutlivesCertificate, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.RealSeconds.fromRaw(not_after).toTimestamp() }, &noise));
+    try expect.failure(error.OutlivesCertificate, Delegation.issue(gpa, identity, .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.RealSeconds.fromRaw(notBefore(pki.dc_p256)).toTimestamp() }, &noise));
     // A receiver refuses one that expires with or after its certificate, even near the end.
     const late = try forge(identity, .server, validTime(pki.dc_p256, not_after), 0x0503, .ecdsa_p256_sha256, p384Spki());
     defer gpa.free(late);

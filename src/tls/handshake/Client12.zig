@@ -512,8 +512,8 @@ fn storeTicket(self: anytype) void {
     const resumption = self.options.resumption orelse return;
     if (self.ticket12.len == 0) return;
     const now = self.now orelse return;
-    const now_s = certificates.types.seconds(now);
-    const max_age = certificates.types.spanSeconds(resumption.max_age);
+    const now_s = certificates.types.RealSeconds.fromTimestampClamped(now, .down).raw();
+    const max_age = certificates.types.Seconds.fromIoDurationClamped(resumption.max_age, .down).raw();
     const by_age: i64 = std.math.cast(i64, @as(i96, self.origin) + max_age) orelse std.math.maxInt(i64);
     var expires = @min(by_age, self.auth_expires);
     if (self.ticket12_hint != 0) expires = @min(expires, now_s +| @as(i64, self.ticket12_hint));
@@ -527,7 +527,7 @@ fn storeTicket(self: anytype) void {
         .secret = self.tls12.?.master.expose(),
         .group = self.group.?,
         .age_add = 0,
-        .received_ms = certificates.types.milliseconds(now),
+        .received_ms = certificates.types.RealMilliseconds.fromTimestampClamped(now, .down).raw(),
         .expires = expires,
         .origin = self.origin,
         .auth_expires = self.auth_expires,

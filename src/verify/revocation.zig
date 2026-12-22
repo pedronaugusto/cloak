@@ -210,12 +210,12 @@ fn span(d: std.Io.Duration, comptime max: i64) Error!i64 {
     @setRuntimeSafety(true);
     const ns = T.Nanoseconds.fromIoDuration(d, .exact);
     if (ns.compare(.fromRaw(0)) == .lt or ns.compare(T.Seconds.fromRaw(max).convert(.nanosecond, i96, .exact)) == .gt) return error.InvalidRevocation;
-    return T.spanSeconds(d);
+    return T.Seconds.fromIoDurationClamped(d, .down).raw();
 }
 /// The configured skew in whole seconds, clamped to 0..86400 where it only widens a bound.
 fn skewSeconds(policy: T.RevocationPolicy) i64 {
     @setRuntimeSafety(true);
-    return std.math.clamp(T.spanSeconds(policy.clock_skew), 0, 86400);
+    return std.math.clamp(T.Seconds.fromIoDurationClamped(policy.clock_skew, .down).raw(), 0, 86400);
 }
 fn deadline(expires: i64, policy: T.RevocationPolicy) i64 {
     @setRuntimeSafety(true);

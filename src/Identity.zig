@@ -243,7 +243,7 @@ pub fn generation(identity: Identity) types.IdentityGeneration {
 /// has no expiry of its own.
 pub fn expires(identity: Identity) std.Io.Timestamp {
     @setRuntimeSafety(true);
-    return types.instant(identity.state.get().expires.raw());
+    return identity.state.get().expires.toTimestamp();
 }
 test {
     @setRuntimeSafety(true);

@@ -32,7 +32,7 @@ test "native verification holds a path to the policy of the scoped anchor it end
     if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return error.SkipZigTest;
     const gpa = std.testing.allocator;
     const root = testdata.file("verify/fixtures/vectors/p256.der");
-    var request: types.Request = .{ .chain = &.{testdata.file("verify/fixtures/vectors/leaf.der")}, .identity = .{ .dns = "example.com" }, .time = types.instant(try std.fmt.parseInt(i64, testdata.file("verify/fixtures/vectors/time.txt"), 10)), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1), .anchor_policies = &.{.{}} };
+    var request: types.Request = .{ .chain = &.{testdata.file("verify/fixtures/vectors/leaf.der")}, .identity = .{ .dns = "example.com" }, .time = types.RealSeconds.fromRaw(try std.fmt.parseInt(i64, testdata.file("verify/fixtures/vectors/time.txt"), 10)).toTimestamp(), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1), .anchor_policies = &.{.{}} };
     var budget: services.Budget = .init(.{});
     const native = try Native.init(gpa, &budget, request, .{ .anchors = &.{root} });
     defer native.deinit();
@@ -55,8 +55,8 @@ fn issued(name: []const u8, purposes: []const Template.Purpose, subject: Private
     const ca = issuer.certificate == null;
     const template: Template.Certificate = .{
         .subject = .{ .attributes = &.{.{ .common_name = name }} },
-        .not_before = types.instant(issued_s - 365 * 86400),
-        .not_after = types.instant(issued_s + 365 * 86400),
+        .not_before = types.RealSeconds.fromRaw(issued_s - 365 * 86400).toTimestamp(),
+        .not_after = types.RealSeconds.fromRaw(issued_s + 365 * 86400).toTimestamp(),
         .ca = if (ca) .{} else null,
         .key_usage = if (ca) .{ .key_cert_sign = true } else .{ .digital_signature = true },
         .purposes = purposes,
@@ -78,7 +78,7 @@ test "native verification judges a code signer and a timestamp authority by thei
     for ([_]types.Purpose{ .code_signing, .time_stamping }, [_]Template.Purpose{ .code_signing, .time_stamping }) |purpose, stated| {
         const leaf = try issued("cloak test signer", &.{stated}, signer, .{ .key = authority, .certificate = root });
         defer gpa.free(leaf);
-        var request: types.Request = .{ .chain = &.{leaf}, .purpose = purpose, .time = types.instant(issued_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
+        var request: types.Request = .{ .chain = &.{leaf}, .purpose = purpose, .time = types.RealSeconds.fromRaw(issued_s).toTimestamp(), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
         const native = try Native.init(gpa, &budget, request, .{ .anchors = &.{root} });
         defer native.deinit();
         var receipt = try native.take(gpa, request, request.time);
@@ -102,7 +102,7 @@ test "native verification checks a public server against the system's own author
     if (builtin.target.os.tag != .macos) return error.SkipZigTest;
     const gpa = std.testing.allocator;
     const chain: []const []const u8 = &.{ testdata.file("services/fixtures/public/leaf.der"), testdata.file("services/fixtures/public/intermediate.der"), testdata.file("services/fixtures/public/cross.der") };
-    const time = types.instant(try std.fmt.parseInt(i64, std.mem.trimEnd(u8, testdata.file("services/fixtures/public/time.txt"), "\n"), 10));
+    const time = types.RealSeconds.fromRaw(try std.fmt.parseInt(i64, std.mem.trimEnd(u8, testdata.file("services/fixtures/public/time.txt"), "\n"), 10)).toTimestamp();
     const request: types.Request = .{ .chain = chain, .identity = .{ .dns = "github.com" }, .time = time, .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
     var budget: services.Budget = .init(.{});
     const native = try Native.init(gpa, &budget, request, .{});

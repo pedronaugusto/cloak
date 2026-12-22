@@ -125,7 +125,7 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist (open code po
     // seals only what it negotiated, so only a key that sealed something else gets here.
     var keys = try TicketKeys.init(gpa, .{});
     defer keys.deinit();
-    try keys.rotate(&@as([32]u8, @splat(3)), certificates.types.instant(1000));
+    try keys.rotate(&@as([32]u8, @splat(3)), certificates.types.RealSeconds.fromRaw(1000).toTimestamp());
     var snapshot = keys.acquire().?;
     defer snapshot.release();
     var state: Ticket.State = .{ .suite = .aes_128_gcm_sha256, .group = ffdhe2048, .issued = 1000, .expires = 2000, .age_add = 1, .policy = @splat(9) };

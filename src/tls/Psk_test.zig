@@ -122,7 +122,7 @@ test "C10 a wrong key is fatal (decrypt_error), and a session on a key gets no t
     defer cache.deinit();
     var keys = try TicketKeys.init(gpa, .{});
     defer keys.deinit();
-    try keys.rotate(&@as([32]u8, @splat(0x55)), types.instant(Duo.pki.time));
+    try keys.rotate(&@as([32]u8, @splat(0x55)), types.RealSeconds.fromRaw(Duo.pki.time).toTimestamp());
     var right: Table = .{ .entries = &.{.{ .psk = .{ .identity = "device-7", .secret = &key256 } }} };
     const duo = try connect(.{ .cache = &cache, .tickets = &keys, .client_psks = &.{.{ .identity = "device-7", .secret = &key256 }}, .server_psk = &right.lookup });
     defer duo.deinit();

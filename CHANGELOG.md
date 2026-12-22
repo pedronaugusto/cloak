@@ -14,6 +14,12 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   need more than `tls.TicketKeys.max_keys` keys, 32 of them: one for each rotation of the lifetime and the one issuing
   (also as `TicketKeys` of `tls.Connection`, `tls.Session` and `tls.dtls.Datagram`). Rotate less often: a lifetime of
   seven days takes a rotation of 19510 seconds or longer.
+- `types.seconds`, `types.milliseconds`, `types.spanSeconds`, `types.instant`, `types.secondsSpan`, `types.sameInstant`,
+  `types.before`, `types.longer` and `types.positive` are gone (also as `certificates.types`): aegis converts with a
+  clamp. Write `types.RealSeconds.fromTimestampClamped(time, .down).raw()` for `seconds(time)`, the same of
+  `types.RealMilliseconds` for `milliseconds`, `types.Seconds.fromIoDurationClamped(span, .down).raw()` for
+  `spanSeconds(span)`, `types.RealSeconds.fromRaw(s).toTimestamp()` for `instant(s)`, std's `.fromSeconds(s)` for
+  `secondsSpan(s)` and std's `Timestamp.compare` for `before` and `sameInstant`.
 
 ### Added
 
@@ -21,6 +27,7 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   (`Trust.Snapshot.VerifyOptions`), with the purpose, policy, pins, evidence, limits and anchor policies optional. A
   snapshot of the system's policy asks the system on the calling task and then trusts its own roots, as `tls.Session`
   does. `verify.indexed` and `types.Request` are for a caller that keeps generations and tokens.
+- `types.RealMilliseconds`: a calendar instant in whole milliseconds, beside `types.RealSeconds`.
 
 ### Fixed
 

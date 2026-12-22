@@ -421,7 +421,7 @@ fn delegate(self: *Duo, identity: certificates.Identity, role: Delegation.Role) 
         .spki = (try certificates.certificate.parse(pki.p384, .{})).spki,
         .scheme = .ecdsa_p384_sha384,
         .algorithm = .ecdsa_p256_sha256,
-        .expires = certificates.types.instant(self.options.delegated_issued + self.options.delegated_lifetime),
+        .expires = certificates.types.RealSeconds.fromRaw(self.options.delegated_issued + self.options.delegated_lifetime).toTimestamp(),
     }, noise[0..identity.noiseLength().?]);
     defer self.gpa.free(bytes);
     return Delegation.Credential.init(self.gpa, identity, bytes, dc_key, role);
@@ -463,7 +463,7 @@ fn serve(self: *Duo, conn: *Connection) !void {
                 var owned = receipt;
                 defer owned.deinit();
                 const override = if (conn == &self.server) self.options.receipt_expires else self.options.server_receipt_expires;
-                if (override) |expires| owned.expires = certificates.types.instant(expires);
+                if (override) |expires| owned.expires = certificates.types.RealSeconds.fromRaw(expires).toTimestamp();
                 try conn.provide(request.token, .{ .verified = &owned });
             } else |_| try conn.provide(request.token, .{ .verification_failed = .untrusted });
         },

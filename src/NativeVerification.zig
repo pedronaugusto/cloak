@@ -22,8 +22,8 @@ pub fn take(service: NativeVerification, gpa: std.mem.Allocator, request: types.
     var receipt = try verify.nativePathTo(gpa, request, path.chain, service.job.explicitAnchors());
     errdefer receipt.deinit();
     try receipt.check(request);
-    if (types.before(now, receipt.validation_time)) return error.ValidationTimeChanged;
-    if (types.seconds(receipt.expires) < types.seconds(now)) return error.VerificationExpired;
+    if (now.compare(.lt, receipt.validation_time)) return error.ValidationTimeChanged;
+    if (types.RealSeconds.fromTimestampClamped(receipt.expires, .down).raw() < types.RealSeconds.fromTimestampClamped(now, .down).raw()) return error.VerificationExpired;
     return receipt;
 }
 pub fn abandon(service: NativeVerification) void {

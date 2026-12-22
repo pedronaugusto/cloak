@@ -92,7 +92,7 @@ pub fn check(gpa: std.mem.Allocator, path: []const C.Certificate, now_ms: i64, r
     const policy = (required orelse return .{ .status = .unchecked }).*;
     try validate(policy);
     if (path.len == 0 or scts.len > T.TransparencyPolicy.max_lists) return error.VerificationLimit;
-    const expires: ?i64 = if (policy.expires) |t| T.milliseconds(t) else null;
+    const expires: ?i64 = if (policy.expires) |t| T.RealMilliseconds.fromTimestampClamped(t, .down).raw() else null;
     if (expires) |deadline| if (now_ms >= deadline) return error.StaleTransparency;
     const ids = try gpa.alloc([32]u8, policy.logs.len);
     defer gpa.free(ids);
@@ -114,7 +114,7 @@ pub fn check(gpa: std.mem.Allocator, path: []const C.Certificate, now_ms: i64, r
         var issuer_key_hash: [32]u8 = undefined;
         Sha256.hash(path[1].spki, &issuer_key_hash, .{});
         const lifetime = leaf.not_after -| leaf.not_before;
-        const need = if (lifetime > T.spanSeconds(policy.long_lifetime)) policy.embedded_long else policy.embedded;
+        const need = if (lifetime > T.Seconds.fromIoDurationClamped(policy.long_lifetime, .down).raw()) policy.embedded_long else policy.embedded;
         var tally: Tally = .{};
         while (list.next()) |sct| {
             try context.count(&tally, sct, .{ .precert = .{ .issuer_key_hash = &issuer_key_hash, .tbs = tbs } }, true);
@@ -200,8 +200,8 @@ const Context = struct {
         const log = self.policy.logs[index];
         const timestamp = std.math.cast(i64, sct.timestamp) orelse return;
         if (timestamp > self.now_ms) return;
-        const current = if (log.retired) |at| self.now_ms < T.milliseconds(at) else true;
-        if (log.retired) |at| if (timestamp >= T.milliseconds(at)) return;
+        const current = if (log.retired) |at| self.now_ms < T.RealMilliseconds.fromTimestampClamped(at, .down).raw() else true;
+        if (log.retired) |at| if (timestamp >= T.RealMilliseconds.fromTimestampClamped(at, .down).raw()) return;
         if (!embedded and !current) return;
         const key = try logKey(log.key);
         const signs: u8 = if (key.algorithm == .ecdsa) 3 else 1;
