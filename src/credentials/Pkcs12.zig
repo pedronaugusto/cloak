@@ -1,7 +1,7 @@
 //! The PKCS#12 container (RFC 7292): its MAC checked before anything is decrypted, then the
 //! authenticated safe's contents, plain or password-encrypted, and their bags handed to a sink
 //! as they are met. BER is normalised to DER once per encoded layer, so the strict reader reads
-//! every byte. This file owns the walk; the key bags' parsing is the key parser's and the
+//! every byte; each layer sits in a secret owner, since a key bag may be unencrypted. This file owns the walk; the key bags' parsing is the key parser's and the
 //! certificates' ordering is `Pkcs12`'s.
 const std = @import("std");
 const bound = @import("../limit.zig");
@@ -57,9 +57,9 @@ pub fn walk(gpa: std.mem.Allocator, bytes: []const u8, options: Options, comptim
     const limits = options.limits;
     if (bound.over(bytes.len, limits.bytes)) return error.InputLimit;
     const pbe_limits: Pbe.Limits = .{ .iterations = limits.iterations.raw(), .salt_bytes = limits.salt_bytes.raw(), .password_bytes = limits.password_bytes.raw() };
-    const pfx = try normalise(gpa, bytes);
-    defer gpa.free(pfx);
-    var outer = (Der.single(pfx, 0x30) catch return error.InvalidPkcs12).reader();
+    var pfx = try normalise(gpa, bytes);
+    defer pfx.deinit(gpa);
+    var outer = (Der.single(pfx.expose(), 0x30) catch return error.InvalidPkcs12).reader();
     if ((Der.number((try outer.expect(2)).value) catch return error.InvalidPkcs12) != 3) return error.InvalidPkcs12;
     const authenticated = try dataContent(try outer.expect(0x30));
     const mac_data = if (!outer.empty()) try outer.expect(0x30) else null;
@@ -87,18 +87,18 @@ pub fn walk(gpa: std.mem.Allocator, bytes: []const u8, options: Options, comptim
         chosen = verified;
     } else if (options.require_mac) return error.Unauthenticated;
 
-    const safe = try normalise(gpa, authenticated);
-    defer gpa.free(safe);
-    var contents = (Der.single(safe, 0x30) catch return error.InvalidPkcs12).reader();
+    var safe = try normalise(gpa, authenticated);
+    defer safe.deinit(gpa);
+    var contents = (Der.single(safe.expose(), 0x30) catch return error.InvalidPkcs12).reader();
     while (!contents.empty()) {
         var info = (try contents.expect(0x30)).reader();
         const kind = (try info.expect(6)).value;
         if (std.mem.eql(u8, kind, oid_data)) {
             const content = try Der.single((try info.expect(0xa0)).value, 0x04);
             try info.finish();
-            const plain = try normalise(gpa, content.value);
-            defer gpa.free(plain);
-            try safeContents(plain, chosen, limits, &spent, 0, SinkError, sink);
+            var plain = try normalise(gpa, content.value);
+            defer plain.deinit(gpa);
+            try safeContents(plain.expose(), chosen, limits, &spent, 0, SinkError, sink);
         } else if (std.mem.eql(u8, kind, oid_encrypted_data)) {
             if (options.passphrase == null and passphrase.len == 0 and mac_data == null) return error.PasswordRequired;
             try spent.derivation(limits);
@@ -265,12 +265,10 @@ fn encryptedContent(gpa: std.mem.Allocator, wrapper: Der.Element, password: *con
     };
     var plain = try Pbe.decrypt(gpa, algorithm.encoded, ciphertext, password, limits);
     defer plain.deinit(gpa);
-    const length = Ber.measure(plain.expose(), .{}) catch return error.BadPassword;
-    var der = try SecretBytes.init(gpa, length);
-    errdefer der.deinit(gpa);
-    der.resizeWithinCapacity(length) catch return error.InputLimit;
-    Ber.write(plain.expose(), .{}, der.exposeMut()) catch return error.BadPassword;
-    return der;
+    return Ber.toDer(gpa, plain.expose(), .{}) catch |err| switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.BadPassword,
+    };
 }
 
 /// SafeContents: each bag to the sink; nested SafeContents to `nesting` levels.
@@ -320,8 +318,8 @@ fn only(bytes: []const u8) Error!Der.Element {
     return element;
 }
 
-/// `bytes` as DER, in a new allocation.
-fn normalise(gpa: std.mem.Allocator, bytes: []const u8) Error![]u8 {
+/// `bytes` as DER, in a new secret owner.
+fn normalise(gpa: std.mem.Allocator, bytes: []const u8) Error!SecretBytes {
     @setRuntimeSafety(true);
     return Ber.toDer(gpa, bytes, .{}) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,

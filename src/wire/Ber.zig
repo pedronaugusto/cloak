@@ -2,7 +2,8 @@
 //! universal strings become one primitive string. Containers that BER writers produce (PKCS#12
 //! from NSS and Windows, PKCS#7) are normalised once and then read by the strict DER reader;
 //! nothing else is reinterpreted. Two passes over the input, `measure` then `write`, so the
-//! output is exactly sized and the caller chooses its owner (a secret's or not).
+//! output is exactly sized and written once, into a secret's owner: a container may hold a
+//! private key that nothing encrypts.
 const std = @import("std");
 const aegis = @import("aegis");
 const Checked = aegis.int.Checked(usize);
@@ -41,12 +42,12 @@ pub fn write(bytes: []const u8, limits: Limits, out: []u8) Error!void {
     aegis.assert.invariant(written == out.len, "written == out.len");
 }
 
-/// `measure` and `write` into a new allocation.
-pub fn toDer(gpa: std.mem.Allocator, bytes: []const u8, limits: Limits) (Error || std.mem.Allocator.Error)![]u8 {
+/// `measure` and `write` into a new owner, the caller's to `deinit`, which erases it.
+pub fn toDer(gpa: std.mem.Allocator, bytes: []const u8, limits: Limits) (Error || std.mem.Allocator.Error)!aegis.SecretBytes {
     @setRuntimeSafety(true);
-    const out = try gpa.alloc(u8, try measure(bytes, limits));
-    errdefer gpa.free(out);
-    try write(bytes, limits, out);
+    var out = try aegis.SecretBytes.initLength(gpa, try measure(bytes, limits));
+    errdefer out.deinit(gpa);
+    try write(bytes, limits, out.exposeMut());
     return out;
 }
 

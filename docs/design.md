@@ -268,7 +268,8 @@ then the file's others in file order. It builds no Identity and no Trust; the ca
 The walk (`credentials/Pkcs12.zig`) owns the container. BER is normalised to DER once per
 encoded layer (`wire/Ber.zig`: indefinite lengths made definite, constructed universal strings
 joined; a context tag's chunks are kept for their reader, as EncryptedData's implicit content
-is), so the strict DER reader reads every byte. The MAC is checked before anything is
+is), so the strict DER reader reads every byte; each layer's DER is a `SecretBytes`, erased when
+the walk is done with it. The MAC is checked before anything is
 decrypted, over the authenticated safe's content octets, and compared in constant time: HMAC
 under appendix B's KDF with SHA-1 or SHA-2, or PBMAC1 (RFC 9579, PBKDF2 keyed, keyLength
 required, the MacData's own salt and count unused). An empty password has two encodings (the
@@ -280,8 +281,8 @@ Password-based decryption has one owner, `credentials/Pbe.zig`, shared with encr
 PBES2 (PBKDF2 over HMAC-SHA-1/-2, AES-CBC or DES-EDE3-CBC) and PKCS#12's PBE (appendix B's KDF
 over SHA-1; 3DES, two-key 3DES, RC2-128, RC2-40). RC2 is read only, for the certificates Windows
 and OpenSSL 1.x encrypted under it, and runs in constant time: its PITABLE and key-word lookups
-scan their whole tables. Derived keys are `aegis.Secret`s, decrypted SafeContents
-`SecretBytes` (an unencrypted key bag may sit inside), and the whole read runs in a scrubbed
+scan their whole tables. Derived keys are `aegis.Secret`s, SafeContents, encrypted in the file or
+not, `SecretBytes` (an unencrypted key bag may sit inside), and the whole read runs in a scrubbed
 frame. A key bag goes to the key parser (`PrivateKey.parseBag`), whose checks every key gets;
 every certificate to the certificate parser before it is kept. One key per file; the leaf is
 the certificate whose public key is the key's (localKeyId is only a label). Bounds: input

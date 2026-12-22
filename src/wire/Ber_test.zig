@@ -4,9 +4,9 @@ const Ber = @import("Ber.zig");
 const Der = @import("Der.zig");
 
 fn expectDer(ber: []const u8, der: []const u8) !void {
-    const out = try Ber.toDer(std.testing.allocator, ber, .{});
-    defer std.testing.allocator.free(out);
-    try expect.equalSlices(u8, der, out);
+    var out = try Ber.toDer(std.testing.allocator, ber, .{});
+    defer out.deinit(std.testing.allocator);
+    try expect.equalSlices(u8, der, out.expose());
 }
 
 test "BER to DER keeps DER as it is" {
@@ -68,13 +68,13 @@ test "fuzz BER normalisation is DER the strict reader takes, and stable" {
             var buffer: [4096]u8 = undefined;
             const examples = [_][]const u8{ "\x30\x80\x02\x01\x05\x30\x80\x05\x00\x00\x00\x00\x00", "\x24\x80\x04\x02ab\x24\x03\x04\x01c\x04\x00\x00\x00", "\xa0\x80\x04\x01a\x04\x01b\x00\x00" };
             const input = inputs.draw(case, &buffer, &examples, 24);
-            const der = Ber.toDer(std.testing.allocator, input, .{}) catch return;
-            defer std.testing.allocator.free(der);
+            var der = Ber.toDer(std.testing.allocator, input, .{}) catch return;
+            defer der.deinit(std.testing.allocator);
             // Normalising DER changes nothing, and the result reads as DER element by element.
-            const again = try Ber.toDer(std.testing.allocator, der, .{});
-            defer std.testing.allocator.free(again);
-            try expect.equalSlices(u8, der, again);
-            var r: Der.Reader = .{ .bytes = der };
+            var again = try Ber.toDer(std.testing.allocator, der.expose(), .{});
+            defer again.deinit(std.testing.allocator);
+            try expect.equalSlices(u8, der.expose(), again.expose());
+            var r: Der.Reader = .{ .bytes = der.expose() };
             while (!r.empty()) _ = try r.next();
         }
     }.run, .{ .cases = 256 });

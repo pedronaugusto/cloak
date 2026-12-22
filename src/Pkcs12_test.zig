@@ -310,6 +310,52 @@ test "credential PKCS#12 bounds hostile files before the work" {
     try expect.failure(error.BagLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .bags = .fromRaw(3) } }));
 }
 
+/// Counts the byte blocks freed, and those with a byte that is not zero. `SecretBytes` erases a
+/// block and frees it raw, so it arrives here zeroed in every build; one from `Allocator.free`
+/// arrives as it was left, or filled with `undefined` where runtime safety is on.
+const Erasure = struct {
+    backing: std.mem.Allocator,
+    observed: usize = 0,
+    dirty: usize = 0,
+
+    fn allocator(self: *Erasure) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = std.mem.Allocator.noResize, .remap = std.mem.Allocator.noRemap, .free = free } };
+    }
+    fn of(raw: *anyopaque) *Erasure {
+        return @ptrCast(@alignCast(raw)); // this vtable receives the live aligned Erasure owned by the test
+    }
+    fn alloc(raw: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        return of(raw).backing.rawAlloc(len, alignment, ret);
+    }
+    fn free(raw: *anyopaque, bytes: []u8, alignment: std.mem.Alignment, ret: usize) void {
+        const self = of(raw);
+        // Bytes alone: the lists of certificates are of aligned elements.
+        if (alignment == .@"1") {
+            self.observed += 1;
+            self.dirty += @intFromBool(!std.mem.allEqual(u8, bytes, 0));
+        }
+        self.backing.rawFree(bytes, alignment, ret);
+    }
+};
+
+test "credential PKCS#12 erases every layer of a file it read, an unencrypted key's too" {
+    for ([_]Fixture{
+        .{ .name = "p256.noenc", .bytes = testdata.file(dir ++ "p256.noenc.p12") },
+        .{ .name = "python.unencrypted", .bytes = testdata.file(dir ++ "python.unencrypted.p12"), .passphrase = null },
+        .{ .name = "p256.iter1", .bytes = testdata.file(dir ++ "p256.iter1.p12") },
+    }) |f| {
+        errdefer std.debug.print("fixture {s}\n", .{f.name});
+        var erasure: Erasure = .{ .backing = std.testing.allocator };
+        const p12 = try Pkcs12.parse(erasure.allocator(), f.bytes, .{ .passphrase = f.passphrase });
+        // The file's certificates are the result's, freed with it.
+        defer p12.deinit();
+        try std.testing.expect(p12.key != null);
+        // The file, its authenticated safe and at least one SafeContents.
+        try std.testing.expect(erasure.observed >= 3);
+        try expect.equal(@as(usize, 0), erasure.dirty);
+    }
+}
+
 test "credential PKCS#12 keys under PKCS#12 PBE read as encrypted PKCS#8 too" {
     const gpa = std.testing.allocator;
     const reference = try PrivateKey.parse(gpa, keyOf(.p256), .{});

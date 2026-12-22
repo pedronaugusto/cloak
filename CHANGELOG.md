@@ -88,6 +88,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `Pkcs12.parse` bounds the password derivations of a whole file, as it bounds the rounds of each: at most
   `Pkcs12.Limits.derivations` (8 by default), counting each password the MAC is checked under, each encrypted content
   and each shrouded key, then `KdfLimit`. An identity's file asks for three or four.
+- `Pkcs12.parse` erases every buffer it reads a file into before freeing it, those of a file whose key is not encrypted
+  among them.
 
 ## [0.25.1] - 2026-12-20
 
