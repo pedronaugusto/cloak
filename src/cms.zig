@@ -356,12 +356,35 @@ fn checkTimestamp(gpa: Allocator, token: []const u8, covered: []const u8, option
     var computed: [max_digest]u8 = undefined;
     if (!std.mem.eql(u8, named, digest(hash, covered, &computed))) return error.InvalidTimestamp;
     _ = try info.expect(2); // The serial number.
-    const when = try info.expect(0x18);
-    const seconds = Certificate.evidenceTime(when) catch return error.InvalidTimestamp;
-    const time = T.instant(seconds);
+    const time = try genTime(try info.expect(0x18));
     const signer = try checkSigner(gpa, parsed);
     try checkChain(gpa, parsed, signer, .time_stamping, time, options.timestamp_roots orelse options.roots);
     return time;
+}
+
+/// A TSTInfo's genTime (RFC 3161 2.4.2): a GeneralizedTime in UTC, to the second or with a
+/// fraction of one, which DER ends in a digit other than zero. What a fraction says past the
+/// nanosecond is dropped.
+fn genTime(element: Der.Element) error{InvalidTimestamp}!std.Io.Timestamp {
+    const text = element.value;
+    // YYYYMMDDHHMMSS, the fraction if any, Z.
+    if (text.len < 15 or text[text.len - 1] != 'Z') return error.InvalidTimestamp;
+    var whole: [15]u8 = undefined;
+    @memcpy(whole[0..14], text[0..14]);
+    whole[14] = 'Z';
+    const seconds = Certificate.evidenceTime(.{ .tag = element.tag, .encoded = element.encoded, .value = &whole }) catch return error.InvalidTimestamp;
+    const fraction = text[14 .. text.len - 1];
+    var nanoseconds: i96 = 0;
+    if (fraction.len != 0) {
+        if (fraction.len == 1 or fraction[0] != '.' or fraction[fraction.len - 1] == '0') return error.InvalidTimestamp;
+        var place: i96 = std.time.ns_per_s;
+        for (fraction[1..]) |c| {
+            if (!std.ascii.isDigit(c)) return error.InvalidTimestamp;
+            place = @divFloor(place, 10);
+            nanoseconds += place * (c - '0');
+        }
+    }
+    return T.instant(seconds).addDuration(.fromNanoseconds(nanoseconds));
 }
 
 /// The signer's chain to `roots` at `time`, through the certificates the signature carries.

@@ -70,6 +70,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   wildcard is a whole label and stands for any one label.
 - `cms.verify` finds a signer, and a timestamp's, whose certificate has a serial number with its top bit set (the
   INTEGER then written with a leading zero byte), where it was `SignerNotFound`.
+- `cms.verify` reads an RFC 3161 timestamp that states a fraction of a second (`20240514191406.385Z`), and
+  `Verified.time` carries it to the nanosecond.
 
 ## [0.25.1] - 2026-12-20
 

@@ -297,3 +297,33 @@ test "a signer and a timestamp's are found by issuer and serial number, whatever
     der[named + cert.issuer.len + 4] ^= 2;
     try expect.failure(error.SignerNotFound, cms.verify(gpa, der, .{ .roots = roots, .time = now }));
 }
+
+test "a timestamp's time is read to the fraction of a second it states" {
+    const authority = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer authority.deinit();
+    const signer = try Party.init("cloak test signer", "\x02", &.{.code_signing}, &authority);
+    defer signer.deinit();
+    const tsa = try Party.init("cloak test timestamps", "\x03", &.{.time_stamping}, &authority);
+    defer tsa.deinit();
+    const Stated = struct { time: []const u8, nanoseconds: i96 };
+    for ([_]Stated{
+        .{ .time = "20260101000000Z", .nanoseconds = 0 },
+        .{ .time = "20260101000000.385Z", .nanoseconds = 385_000_000 },
+        .{ .time = "20260101000000.5Z", .nanoseconds = 500_000_000 },
+        .{ .time = "20260101000000.05Z", .nanoseconds = 50_000_000 },
+        .{ .time = "20260101000000.123456789Z", .nanoseconds = 123_456_789 },
+        .{ .time = "20260101000000.99999999999Z", .nanoseconds = 999_999_999 },
+    }) |stated| {
+        const der = try signedData(&signer, data_oid, "content", &tsa, stated.time);
+        defer gpa.free(der);
+        const verified = try cms.verify(gpa, der, .{ .roots = &.{authority.der} });
+        try std.testing.expect(verified.timestamped);
+        try expect.equal(now.toNanoseconds() + stated.nanoseconds, verified.time.toNanoseconds());
+    }
+    // Not a time in DER's form: no digits, a trailing zero, a comma, a sign, no Z, an offset, no seconds.
+    for ([_][]const u8{ "", "Z", "20260101000000.Z", "20260101000000.0Z", "20260101000000.380Z", "20260101000000,385Z", "20260101000000.-5Z", "20260101000000.3.5Z", "20260101000000.385", "20260101000000.385+0000", "202601010000Z", "20260101000060.5Z" }) |time| {
+        const der = try signedData(&signer, data_oid, "content", &tsa, time);
+        defer gpa.free(der);
+        try expect.failure(error.InvalidTimestamp, cms.verify(gpa, der, .{ .roots = &.{authority.der} }));
+    }
+}
