@@ -18,12 +18,14 @@ pub const Options = struct {
     /// How long a ticket lives, counted from the full handshake its session began with. At most
     /// seven days (RFC 8446 section 4.6.1).
     lifetime: std.Io.Duration = types.secondsSpan(24 * 60 * 60),
-    /// How long a key issues tickets after it is installed.
+    /// How long a key issues tickets after it is installed. A lifetime needs a key for each rotation
+    /// begun in it, and one more, at most `max_keys`: seven days take a rotation of 19510 seconds
+    /// (5 h 26 min) or longer.
     rotation: std.Io.Duration = types.secondsSpan(6 * 60 * 60),
 };
 
 /// Keys a snapshot holds: the issuing key and those still opening tickets.
-pub const max_keys = 8;
+pub const max_keys = 32;
 pub const max_lifetime = 7 * 24 * 60 * 60;
 
 pub const Key = struct {
@@ -103,14 +105,17 @@ current: aegis.Guarded(?Handle) = .init(null),
 pub const InitError = error{InvalidOptions};
 
 /// An empty ring: it issues and opens nothing until the first `rotate`. Keep it at a stable
-/// address while connections use it.
+/// address while connections use it. A lifetime and rotation that need more than `max_keys` keys
+/// are `InvalidOptions`: rotated on time, the ring keeps every key a live ticket names.
 pub fn init(gpa: std.mem.Allocator, options: Options) InitError!TicketKeys {
     @setRuntimeSafety(true);
     const lifetime = types.spanSeconds(options.lifetime);
     const rotation = types.spanSeconds(options.rotation);
     if (lifetime <= 0 or lifetime > max_lifetime or rotation <= 0 or rotation > max_lifetime) return error.InvalidOptions;
-    // Both were just bounded by seven days.
-    return .{ .gpa = gpa, .lifetime = @intCast(lifetime), .rotation = @intCast(rotation) };
+    // A key opens tickets for `lifetime` after it stops issuing: one key for each rotation begun in
+    // that time, and the one issuing. Both spans were just bounded by seven days.
+    if (@divFloor(lifetime + rotation - 1, rotation) + 1 > max_keys) return error.InvalidOptions;
+    return .{ .gpa = gpa, .lifetime = lifetime, .rotation = rotation };
 }
 
 /// Erases every key. No connection may be using the ring.
@@ -126,7 +131,9 @@ pub const RotateError = std.mem.Allocator.Error || error{ InvalidKey, DuplicateK
 /// Installs `material` as the issuing key at `now`. The previous key stops issuing and keeps
 /// opening its tickets until they expire; keys past that are erased. Material is the caller's
 /// fresh 32 random bytes (`std.Io.randomSecure`, or a key service's); all zeros, a missing
-/// key's usual stand-in, is refused, and so is material the ring already holds.
+/// key's usual stand-in, is refused, and so is material the ring already holds. Keys installed
+/// `rotation` apart always fit; sooner than that they may fill the ring, which then drops the
+/// oldest.
 pub fn rotate(self: *TicketKeys, material: *const [32]u8, now: std.Io.Timestamp) RotateError!void {
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();

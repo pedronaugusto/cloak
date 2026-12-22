@@ -10,9 +10,15 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `services.Job.init` (the same as `NativeVerification.InitOptions.timeout`, `NativeVerification.InitError` and
   `NativeVerification.init`, and each under `certificates`): the field was checked for an executor and bounded no wait.
   Keep the deadline around your own executor, and `abandon` the job when it passes.
+- `tls.TicketKeys.init` refuses, with `error.InvalidOptions`, a `tls.TicketKeys.Options` lifetime and rotation that
+  need more than `tls.TicketKeys.max_keys` keys, 32 of them: one for each rotation of the lifetime and the one issuing
+  (also as `TicketKeys` of `tls.Connection`, `tls.Session` and `tls.dtls.Datagram`). Rotate less often: a lifetime of
+  seven days takes a rotation of 19510 seconds or longer.
 
 ### Fixed
 
+- `tls.TicketKeys` keeps every key a live ticket names, for a lifetime of up to 31 rotations: a ticket within its
+  lifetime opens. The ring held 8, enough for seven.
 - A `services.Job`'s last handle frees everything the job owns, its shared block too, before it returns the job's
   charge: a `services.Budget` that counts no jobs has none of their memory out.
 

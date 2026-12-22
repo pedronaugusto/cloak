@@ -981,9 +981,12 @@ A server issues and resumes with `TicketKeys`, a ring the caller rotates with 32
 material of its own drawing (all zeros, a missing key's usual stand-in, and material already
 held are refused). A key issues tickets for its rotation period (six hours by default) from
 its installation, or until the next rotation, and opens them until the last can have expired,
-a lifetime (a day by default, at most seven) later; a ring whose newest key has stopped issuing
-issues nothing, so a forgotten rotation costs full handshakes, not a stale key. Each rotation
-publishes an immutable snapshot that a handshake retains for one call. There is no nonce state:
+a lifetime (a day by default, at most seven) later. A ring holds 32 keys inline, and options
+whose lifetime needs more of them (one for each rotation of it, and the one issuing) are
+refused, so a ring rotated on time keeps every key a live ticket names. A ring whose newest key
+has stopped issuing issues nothing, so a forgotten rotation costs full handshakes, not a stale
+key. Each rotation publishes an immutable snapshot that a handshake retains for one call. There is
+no nonce state:
 a ticket is sealed with AES-256-GCM under a key HKDF derives from the ring key and a fresh
 128-bit salt drawn with the handshake's entropy, used for that one ticket, so no (key, nonce)
 pair repeats however many processes or restarts share a ring key. The ticket is a version, the
