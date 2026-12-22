@@ -374,17 +374,17 @@ fn genTime(element: Der.Element) error{InvalidTimestamp}!std.Io.Timestamp {
     whole[14] = 'Z';
     const seconds = Certificate.evidenceTime(.{ .tag = element.tag, .encoded = element.encoded, .value = &whole }) catch return error.InvalidTimestamp;
     const fraction = text[14 .. text.len - 1];
-    var nanoseconds: i96 = 0;
+    // The nine digits after the point are the nanoseconds, zeros where the text has fewer.
+    var digits: [9]u8 = @splat('0');
     if (fraction.len != 0) {
         if (fraction.len == 1 or fraction[0] != '.' or fraction[fraction.len - 1] == '0') return error.InvalidTimestamp;
-        var place: i96 = std.time.ns_per_s;
-        for (fraction[1..]) |c| {
+        for (fraction[1..], 0..) |c, i| {
             if (!std.ascii.isDigit(c)) return error.InvalidTimestamp;
-            place = @divFloor(place, 10);
-            nanoseconds += place * (c - '0');
+            if (i < digits.len) digits[i] = c;
         }
     }
-    return T.instant(seconds).addDuration(.fromNanoseconds(nanoseconds));
+    const nanoseconds: T.Nanoseconds = .fromRaw(std.fmt.parseInt(i96, &digits, 10) catch return error.InvalidTimestamp);
+    return T.instant(seconds).addDuration(nanoseconds.toIoDuration());
 }
 
 /// The signer's chain to `roots` at `time`, through the certificates the signature carries.

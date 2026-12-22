@@ -310,7 +310,8 @@ pub fn open(gpa: std.mem.Allocator, keys: []const Key, wire: []const u8, offer: 
         const info_buf = try gpa.alloc(u8, 8 + key.config.len);
         defer gpa.free(info_buf);
         // A key whose HPKE context cannot be set up for this offer cannot open it: the next key is tried.
-        Hpke.setupRecipient(context, offer.suite, enc, key.secret, info(info_buf, key.config)) catch continue;
+        const usable = if (Hpke.setupRecipient(context, offer.suite, enc, key.secret, info(info_buf, key.config))) |_| true else |_| false;
+        if (!usable) continue;
         context.seq = seq;
         context.open(encoded, aad, offer.payload) catch {
             context.deinit();

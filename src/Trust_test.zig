@@ -167,7 +167,7 @@ test "trust loads a directory's certificate files and links, whether or not its 
     const links = builtin.target.os.tag != .windows;
     if (links) try tmp.dir.symLink(std.testing.io, "nested/second.pem", "second.pem", .{});
     var buffer: [64]u8 = undefined;
-    const path = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const path = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
     var vtable = std.testing.io.vtable.*;
     vtable.dirRead = readUntold;
     const untold: std.Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
