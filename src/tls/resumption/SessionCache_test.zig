@@ -69,3 +69,31 @@ test "C5 session cache bounds entries and bytes and clears" {
     _ = small.store(fields(&key, &(@as([60]u8, @splat(3))), 100));
     try expect.equal(@as(usize, 1), small.count());
 }
+
+test "C5 a session cache full of small tickets makes room for the longest one, displacing the oldest" {
+    // Room for the longest ticket and little more, full of the shortest: every one it displaces
+    // gives back little more than an entry's own record.
+    const bytes = 2 * (@sizeOf(SessionCache.Entry) + SessionCache.max_ticket);
+    var cache = try SessionCache.init(std.testing.allocator, .{ .max_entries = .fromRaw(4096), .max_bytes = .fromRaw(bytes) });
+    defer cache.deinit();
+    var key: [32]u8 = @splat(0);
+    const small = bytes / (@sizeOf(SessionCache.Entry) + 1);
+    for (0..small) |i| {
+        std.mem.writeInt(u32, key[0..4], @intCast(i), .big);
+        try std.testing.expect(cache.store(fields(&key, "t", 100)));
+    }
+    try expect.equal(small, cache.count());
+    const newest = key;
+    const long: [SessionCache.max_ticket]u8 = @splat(7);
+    const large: [32]u8 = @splat(0xff);
+    try std.testing.expect(cache.store(fields(&large, &long, 100)));
+    // The oldest made the room, the newest are still there, and the byte bound holds.
+    try std.testing.expect(small - cache.count() > 16);
+    std.mem.writeInt(u32, key[0..4], 0, .big);
+    try std.testing.expect(cache.take(&key, .tls13, 0) == null);
+    var kept = cache.take(&newest, .tls13, 0).?;
+    kept.release();
+    var taken = cache.take(&large, .tls13, 0).?;
+    defer taken.release();
+    try expect.equalSlices(u8, &long, taken.entry.ticket);
+}

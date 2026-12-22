@@ -140,6 +140,10 @@ pub fn count(self: *SessionCache) usize {
     return n;
 }
 
+/// The most entries one ticket displaces: each gives back at least its record and a byte of
+/// ticket towards the longest ticket's cost; then the key's oldest and the last slot's.
+const max_displaced = (@sizeOf(Entry) + max_ticket) / (@sizeOf(Entry) + 1) + 3;
+
 fn cost(entry: *const Entry) usize {
     return @sizeOf(Entry) + entry.ticket.len;
 }
@@ -239,7 +243,7 @@ pub fn store(self: *SessionCache, fields: Fields) bool {
         self.free(entry);
         return false;
     }
-    var displaced: [16]?*Entry = @splat(null);
+    var displaced: [max_displaced]?*Entry = @splat(null);
     var displaced_count: usize = 0;
     var placed = false;
     placing: {
@@ -272,14 +276,14 @@ pub fn store(self: *SessionCache, fields: Fields) bool {
             else
                 null;
             const i = victim orelse break;
-            if (displaced_count == displaced.len) break;
+            aegis.assert.invariant(displaced_count < displaced.len, "a ticket's room is made within the entries its cost can take");
             displaced[displaced_count] = table.slots[i];
             displaced_count += 1;
             table.slots[i].?.charge.release();
             table.slots[i] = null;
         }
-        if (table.bytes.remaining() >= cost(entry)) for (table.slots) |*slot| if (slot.* == null) {
-            entry.charge = table.bytes.reserve(cost(entry)) catch aegis.assert.never("the budget's room was checked above, under the same lock");
+        for (table.slots) |*slot| if (slot.* == null) {
+            entry.charge = table.bytes.reserve(cost(entry)) catch aegis.assert.never("the budget's room was made above, under the same lock");
             slot.* = entry;
             placed = true;
             break;

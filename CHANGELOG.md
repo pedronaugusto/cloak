@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- `tls.SessionCache` makes room for a long ticket among short ones: a ticket within the cache's bounds is kept, however
+  many of the oldest it displaces.
 - Encrypted Client Hello's HPKE contexts are made where they are kept, at both ends and in a server's stateless retry:
   their keys and nonces are erased with their owner and no copy of them stays on the stack.
 - A server that asks for certificates after the handshake is refused at init when its `peer_schemes` leave a TLS 1.3
