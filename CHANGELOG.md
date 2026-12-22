@@ -6,6 +6,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- `Session.Signer.sign` is given `PrivateKey.max_signature` bytes (4627), so a key held elsewhere signs under every
+  scheme cloak speaks, ML-DSA among them, and `SignRequest.signWith` signs straight into them; they were 1024. A signer
+  that returns a longer length is `SigningFailed`.
 - When the reading task fails while another task writes, the fatal alert the failure owes the peer is always sent, or
   `Diagnostics.alert_unsent` says why not: the failure and its alert reach the writing half together. A connection whose
   two halves fail at once sends one fatal alert, the first failure's, which is the one `diagnostics` reports.

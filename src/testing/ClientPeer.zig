@@ -643,6 +643,7 @@ pub fn ClientPeer(comptime suite: Suite13) type {
         /// Verifies with the fixture keys, independently of cloak's verifier.
         fn verifyServer(scheme: u16, sig: []const u8, content: []const u8) bool {
             if (peer_module.rsaPssScheme(scheme)) return peer_module.verifyRsaPss(pki.rsa, scheme, sig, content);
+            if (scheme == 0x0905) return peer_module.verifyMlDsa65(pki.mldsa65, sig, content);
             switch (scheme) {
                 0x0403 => {
                     const Ecdsa = std.crypto.sign.ecdsa.EcdsaP256Sha256;

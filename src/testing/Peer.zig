@@ -3,6 +3,7 @@
 //! reuses cloak's HKDF, key schedule and record protection, which the RFC 8448 vectors pin
 //! independently; its hello parsing, message assembly and signatures are its own.
 const std = @import("std");
+const certificates = @import("../certificates.zig");
 const suites = @import("../tls/crypto/Suite.zig");
 const Labels = @import("../tls/crypto/Labels.zig");
 const Group = @import("../tls/crypto/Group.zig").Group;
@@ -237,6 +238,18 @@ pub fn verifyRsaPss(der: []const u8, scheme: u16, sig: []const u8, content: []co
         return true;
     };
     return false;
+}
+
+/// An ML-DSA-65 signature by the key of the certificate `der`, checked by std.
+pub fn verifyMlDsa65(der: []const u8, sig: []const u8, content: []const u8) bool {
+    const MlDsa = std.crypto.sign.mldsa.MLDSA65;
+    const leaf = certificates.certificate.parse(der, .{}) catch return false;
+    if (leaf.public_key != .mldsa or leaf.public_key.mldsa.bytes.len != MlDsa.PublicKey.encoded_length) return false;
+    if (sig.len != MlDsa.Signature.encoded_length) return false;
+    const key = MlDsa.PublicKey.fromBytes(leaf.public_key.mldsa.bytes[0..MlDsa.PublicKey.encoded_length].*) catch return false;
+    const signature = MlDsa.Signature.fromBytes(sig[0..MlDsa.Signature.encoded_length].*) catch return false;
+    signature.verify(content, key) catch return false;
+    return true;
 }
 
 fn signedContent(digest: []const u8, server: bool, out: *[64 + 34 + 48]u8) []const u8 {

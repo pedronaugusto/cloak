@@ -214,6 +214,58 @@ test "C3 session accept needs a signer for an identity without a key, and uses i
     try std.testing.expect(peer.certificate_verify_ok and peer.server_finished_ok);
 }
 
+/// A signer that holds a `PrivateKey` and signs with it in the buffer the session gives, or
+/// answers with `claims`, a length of its own.
+const KeySigner = struct {
+    key: certificates.PrivateKey,
+    claims: ?usize = null,
+    signer: Session.Signer = .{ .sign = sign },
+
+    fn sign(signer: *Session.Signer, _: std.Io, request: Session.SignRequest, out: []u8) Session.SignError!usize {
+        const self: *KeySigner = @fieldParentPtr("signer", signer);
+        if (self.claims) |len| return len;
+        const noise: [certificates.PrivateKey.max_noise]u8 = @splat(7);
+        const signature = try request.signWith(self.key, noise[0..self.key.noiseLength()], out[0..certificates.PrivateKey.max_signature]);
+        return signature.len;
+    }
+};
+
+test "C10 session accept takes any scheme's signature from a signer, and refuses a length past the longest" {
+    const gpa = std.testing.allocator;
+    const cases = [_]struct { chain: []const []const u8, pem: []const u8, schemes: []const u16 }{
+        .{ .chain = &.{ pki.p256, pki.ca }, .pem = pki.p256_pem, .schemes = &.{0x0403} },
+        .{ .chain = &.{ pki.mldsa65, pki.mldsa_ca }, .pem = pki.mldsa65_pem, .schemes = &.{ 0x0904, 0x0905, 0x0906 } },
+    };
+    for (cases) |case| for ([_]?usize{ null, certificates.PrivateKey.max_signature + 1 }) |claims| {
+        const key = try certificates.PrivateKey.parse(gpa, case.pem, .{});
+        defer key.deinit();
+        const identity = try certificates.Identity.initExternal(gpa, case.chain, .{});
+        defer identity.deinit();
+        const credentials = [_]Server.Credential{.{ .identity = identity }};
+        var peer = client_module.ClientPeer(.aes_128_gcm_sha256).init(gpa, .{ .schemes = case.schemes }, 5);
+        defer peer.deinit();
+        try peer.start();
+        var transport: Loopback(@TypeOf(peer)) = undefined;
+        var transport_read: [4096]u8 = undefined;
+        transport.init(&peer, &transport_read, &.{});
+        var session: Session = undefined;
+        var read_buffer: [64]u8 = undefined;
+        var elsewhere: KeySigner = .{ .key = key, .claims = claims };
+        const accepted = session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
+            .credentials = &credentials,
+            .signer = &elsewhere.signer,
+            .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
+        });
+        if (claims != null) {
+            try expect.failure(error.SigningFailed, accepted);
+            continue;
+        }
+        try accepted;
+        defer session.deinit();
+        try std.testing.expect(peer.certificate_verify_ok and peer.server_finished_ok);
+    };
+}
+
 test "C10 session accept needs no signer for a credential that signs only through its delegated credential" {
     // RFC 9345's server that does not hold the certificate's key: its identity is the chain alone.
     const gpa = std.testing.allocator;

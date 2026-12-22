@@ -67,7 +67,9 @@ pub const Signer = struct {
     /// marked `prehashed` is already the digest of the scheme's hash (a TLS 1.2
     /// CertificateVerify): sign it without hashing again. A signer that waits (an HSM, a KMS)
     /// waits through `io`, and returns `error.Canceled` when its task is canceled: the session
-    /// sends the peer nothing.
+    /// sends the peer nothing. `out` holds `PrivateKey.max_signature` bytes, the longest signature
+    /// any scheme makes (`request.signWith(key, noise, out[0..PrivateKey.max_signature])`); a
+    /// length past them is `SigningFailed`.
     sign: *const fn (signer: *Signer, io: std.Io, request: SignRequest, out: []u8) SignError!usize,
 };
 
@@ -688,7 +690,7 @@ fn serve(session: *Session) OpenError!bool {
                     try session.conn.provide(request.token, .signing_failed);
                     continue;
                 };
-                var signature: [1024]u8 = undefined;
+                var signature: [certificates.PrivateKey.max_signature]u8 = undefined;
                 const len = signer.sign(signer, session.io, sign_request, &signature) catch |err| switch (err) {
                     // Cancelled, the request stays open and the engine has not failed: no alert.
                     error.Canceled => return error.Canceled,
@@ -697,6 +699,11 @@ fn serve(session: *Session) OpenError!bool {
                         continue;
                     },
                 };
+                // No scheme makes a signature that long: the signer's length is not one.
+                if (len > signature.len) {
+                    try session.conn.provide(request.token, .signing_failed);
+                    continue;
+                }
                 try session.conn.provide(request.token, .{ .signature = signature[0..len] });
             },
         }
