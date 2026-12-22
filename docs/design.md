@@ -134,8 +134,11 @@ is an authorization receipt.
 
 The native service owns one bounded copied request and an independent completion
 with one caller and one executor handle. The executor must run and release its
-retained handle, even after abandonment or shutdown. Abandoned work remains
-charged until its last handle is reaped. Phase/result mutations occur under one
+retained handle, even after abandonment or shutdown. A job takes no timeout: a
+deadline is its caller's, which stops waiting and abandons. Abandoned work remains
+charged until its last handle is reaped, and the charge is returned last, after the
+result, the inputs and the shared block are freed, so a budget that counts no jobs
+has none of their memory out. Phase/result mutations occur under one
 lease; path cleanup and allocator callbacks occur after that lease is released.
 Ready request hashing borrows immutable inputs outside the lock and reacquires
 and rechecks readiness before transferring the result. The OS judges the chain

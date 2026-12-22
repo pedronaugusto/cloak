@@ -14,7 +14,7 @@ state: Handle,
 const Handle = aegis.Shared(State, release);
 const State = struct {
     /// Everything either handle changes is behind `shared`'s lock; the inputs are fixed from
-    /// creation, and the charge and inputs are released by the last handle alone.
+    /// creation, and the last handle alone moves the state out and releases the charge and inputs.
     pub const interior_lock = true;
     gpa: std.mem.Allocator,
     charge: Budget.Charge,
@@ -48,11 +48,16 @@ pub const Executor = struct {
     submit: *const fn (executor: *Executor, job: Job) SubmitError!void,
 };
 pub const SubmitError = error{ ServiceBusy, ExecutorClosed };
-pub const Options = struct { timeout: std.Io.Timeout = .none, executor: ?*Executor = null, anchors: []const []const u8 = &.{} };
-pub const InitError = OwnedRequest.InitError || Budget.ReserveError || SubmitError || error{ ServiceExecutorRequired, ServiceLimit };
+pub const Options = struct {
+    /// Runs the job; null runs it inside `init`, on the calling task. A deadline is the caller's,
+    /// around its executor: it stops waiting and calls `abandon`.
+    executor: ?*Executor = null,
+    /// The roots the system may trust, copied; empty trusts its own.
+    anchors: []const []const u8 = &.{},
+};
+pub const InitError = OwnedRequest.InitError || Budget.ReserveError || SubmitError || error{ServiceLimit};
 pub fn init(gpa: std.mem.Allocator, budget: *Budget, request: types.Request, options: Options) InitError!Job {
     @setRuntimeSafety(true);
-    if (options.timeout != .none and options.executor == null) return error.ServiceExecutorRequired;
     const job = try make(gpa, budget, request, options.anchors);
     if (options.executor) |executor| {
         const handed: Job = .{ .state = job.state.retain() };
@@ -144,11 +149,16 @@ fn ready(phase: Phase) error{ ServicePending, ServiceAbandoned, ServiceAcknowled
         .ready => {},
     }
 }
+/// Gives this handle up. The last one frees everything the job owns, its shared block too, and
+/// then returns the charge: a budget that counts no jobs has none of their memory out.
 pub fn deinit(job: Job) void {
+    @setRuntimeSafety(true);
     var handle = job.state;
-    handle.release();
+    var state: State = undefined;
+    if (handle.releaseInto(&state)) release(&state);
 }
-/// The last handle's cleanup.
+/// Frees what a job's state holds, once no other handle can reach it: the result, the inputs, and
+/// last the charge that covers them.
 fn release(state: *State) void {
     @setRuntimeSafety(true);
     var guard = state.shared.acquire();

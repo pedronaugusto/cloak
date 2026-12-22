@@ -4,6 +4,18 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+### Breaking
+
+- `services.Job.Options.timeout` is gone, with `error.ServiceExecutorRequired` in `services.Job.InitError` and
+  `services.Job.init` (the same as `NativeVerification.InitOptions.timeout`, `NativeVerification.InitError` and
+  `NativeVerification.init`, and each under `certificates`): the field was checked for an executor and bounded no wait.
+  Keep the deadline around your own executor, and `abandon` the job when it passes.
+
+### Fixed
+
+- A `services.Job`'s last handle frees everything the job owns, its shared block too, before it returns the job's
+  charge: a `services.Budget` that counts no jobs has none of their memory out.
+
 ## [0.25.3] - 2026-12-22
 
 ### Added

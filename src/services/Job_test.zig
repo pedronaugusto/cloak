@@ -28,12 +28,6 @@ fn request() types.Request {
     @setRuntimeSafety(true);
     return .{ .chain = &.{"abc"}, .time = .fromNanoseconds(1 * std.time.ns_per_s), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1), .token = .{ .generation = .fromRaw(2), .id = .fromRaw(7) } };
 }
-test "service finite deadline rejects missing executor before copying" {
-    @setRuntimeSafety(true);
-    var budget: Budget = .init(.{});
-    try expect.failure(error.ServiceExecutorRequired, Job.init(std.testing.failing_allocator, &budget, request(), .{ .timeout = .{ .duration = .{ .raw = .fromNanoseconds(1), .clock = .awake } } }));
-    try expect.equal(@as(usize, 0), budget.counts().jobs);
-}
 test "F26 catalogue_verify_job_cancel_alloc_and_late_result (a late completion after abandonment is refused and reaps only executor-owned memory, its charge held until reaped)" {
     @setRuntimeSafety(true);
     var budget: Budget = .init(.{ .max_jobs = 1 });
@@ -99,6 +93,8 @@ const Cleanup = struct {
     locked_frees: usize = 0,
     abandon_on_alloc: ?Job = null,
     pause: ?*Pause = null,
+    budget: ?*Budget = null,
+    uncharged_frees: usize = 0,
     fn allocator(self: *Cleanup) std.mem.Allocator {
         return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
     }
@@ -131,6 +127,7 @@ const Cleanup = struct {
     fn free(raw: *anyopaque, bytes: []u8, alignment: std.mem.Alignment, ret: usize) void {
         @setRuntimeSafety(true);
         const self = context(raw);
+        if (self.budget) |budget| self.uncharged_frees += @intFromBool(budget.counts().jobs == 0);
         // Allocator.destroy poisons the shared block before rawFree in safe builds. Stop
         // observing its guard at the free of the block that holds it rather than read dead state.
         if (self.guard) |guard| {
@@ -172,8 +169,39 @@ test "F26 catalogue_verify_job_cancel_alloc_and_late_result (path cleanup releas
         cleanup.guard = null;
         try expect.equal(@as(usize, 0), budget.counts().jobs);
     }
-    try std.testing.expect(cleanup.frees >= 4);
+    // An abandoned path's two buffers are freed while the block, and its lock, still stand.
+    try expect.equal(@as(usize, 2), cleanup.frees);
     try expect.equal(@as(usize, 0), cleanup.locked_frees);
+}
+
+test "a budget at zero has no memory out" {
+    @setRuntimeSafety(true);
+    const Path = @import("Path.zig");
+    var counting = shakedown.alloc.Counting.init(std.testing.allocator);
+    // Each release order: the caller last, and the executor last.
+    for ([_]bool{ true, false }) |caller_last| {
+        var cleanup: Cleanup = .{ .backing = counting.allocator() };
+        var budget: Budget = .init(.{});
+        var q: Queue = .{};
+        const job = try Job.init(cleanup.allocator(), &budget, request(), .{ .executor = &q.executor });
+        const executor_job = q.held.?;
+        q.held = null;
+        // A result nobody took, for the last handle to free.
+        const path = try Path.init(cleanup.allocator(), request(), &.{"abc"});
+        var guard = job.state.get().shared.acquire();
+        guard.value().phase = .ready;
+        guard.value().result = .{ .path = path };
+        guard.deinit();
+        cleanup.budget = &budget;
+        (if (caller_last) executor_job else job).deinit();
+        try expect.equal(@as(usize, 1), budget.counts().jobs);
+        (if (caller_last) job else executor_job).deinit();
+        // The result, the inputs and the shared block were all freed under the job's charge.
+        try expect.equal(@as(usize, 0), cleanup.uncharged_frees);
+        try expect.equal(@as(usize, 0), budget.counts().jobs);
+        try expect.equal(@as(usize, 0), budget.counts().bytes);
+        try expect.equal(@as(usize, 0), counting.live_bytes);
+    }
 }
 
 test "F26 catalogue_verify_job_cancel_alloc_and_late_result (abandoned during evaluation, the result is reaped outside the guard)" {
