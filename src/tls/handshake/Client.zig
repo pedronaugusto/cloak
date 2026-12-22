@@ -1481,8 +1481,8 @@ pub fn receive(self: *Client, bytes_in: []const u8, epoch: Epoch, boundary: bool
     }
     const parsed = try Messages.body(bytes_in);
     if (self.version == .tls12) return Client12.receive(self, parsed.kind, bytes_in, epoch, boundary);
-    // What a server sends a connected client: the handshake's messages are read with the scratch
-    // and options `settle` released.
+    // After the handshake a server sends tickets, certificate requests and key updates, nothing
+    // else (RFC 8446 section 4.6).
     if (self.established) switch (parsed.kind) {
         .new_session_ticket, .certificate_request, .key_update => {},
         else => return error.UnexpectedMessage,
