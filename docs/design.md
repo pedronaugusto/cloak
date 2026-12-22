@@ -285,7 +285,9 @@ scan their whole tables. Derived keys are `aegis.Secret`s, decrypted SafeContent
 frame. A key bag goes to the key parser (`PrivateKey.parseBag`), whose checks every key gets;
 every certificate to the certificate parser before it is kept. One key per file; the leaf is
 the certificate whose public key is the key's (localKeyId is only a label). Bounds: input
-1 MiB, 10^6 KDF rounds per derivation, 64 bags, 64 certificates, SafeContents nested 4 deep.
+1 MiB, 10^6 KDF rounds per derivation, 8 derivations in the whole file (each password the MAC is
+checked under, each encrypted content, each shrouded key), 64 bags, 64 certificates, SafeContents
+nested 4 deep.
 
 The cost of a file is its KDF rounds. PBKDF2 keeps HMAC's keyed states across rounds; SHA-1 runs
 on the ARMv8 SHA-1 instructions (`crypto/sha1.zig`; std's SHA-1 has no accelerated path); AES-CBC

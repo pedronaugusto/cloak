@@ -85,6 +85,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - A CA certificate whose name constraints hold a zero-length dNSName, as one that may issue for no DNS name excludes
   them all, is read and enforced: excluded, no DNS name under that CA verifies, and an address or a client
   certificate does.
+- `Pkcs12.parse` bounds the password derivations of a whole file, as it bounds the rounds of each: at most
+  `Pkcs12.Limits.derivations` (8 by default), counting each password the MAC is checked under, each encrypted content
+  and each shrouded key, then `KdfLimit`. An identity's file asks for three or four.
 
 ## [0.25.1] - 2026-12-20
 

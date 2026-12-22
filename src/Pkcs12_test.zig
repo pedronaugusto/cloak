@@ -190,6 +190,84 @@ test "credential PKCS#12 keeps the certificates outside the chain in file order,
     for ([_][]const u8{ leaf, inter, root, a, b, c }, p12.certificates) |want, got| try expect.equalSlices(u8, want, got);
 }
 
+/// A file of `count` encrypted contents, each an empty SafeContents under PBES2 (PBKDF2 of one
+/// round, AES-128-CBC), without a MAC.
+fn encryptedContents(count: usize) ![]u8 {
+    const gpa = std.testing.allocator;
+    const Pbe = @import("credentials/Pbe.zig");
+    const data_oid = "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01";
+    const salt = "saltsalt";
+    var key: [16]u8 = undefined;
+    try Pbe.pbkdf2(.sha256, &key, password, salt, 1);
+    const iv: [16]u8 = @splat(0);
+    // An empty SEQUENCE and its padding: one block, which a zero IV leaves as it is.
+    var block: [16]u8 = @splat(14);
+    block[0..2].* = "\x30\x00".*;
+    var sealed: [16]u8 = undefined;
+    std.crypto.core.aes.Aes128.initEnc(key).encrypt(&sealed, &block);
+
+    var a = Builder.init(gpa);
+    defer a.deinit();
+    const algorithm = try a.open(0x30);
+    try a.element(0x06, "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0d");
+    const parameters = try a.open(0x30);
+    const kdf = try a.open(0x30);
+    try a.element(0x06, "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0c");
+    const kdf_parameters = try a.open(0x30);
+    try a.element(0x04, salt);
+    try a.small(1);
+    const prf = try a.open(0x30);
+    try a.element(0x06, "\x2a\x86\x48\x86\xf7\x0d\x02\x09");
+    try a.element(0x05, "");
+    for ([_]Builder.Mark{ prf, kdf_parameters, kdf }) |mark| try a.close(mark);
+    const scheme = try a.open(0x30);
+    try a.element(0x06, "\x60\x86\x48\x01\x65\x03\x04\x01\x02");
+    try a.element(0x04, &iv);
+    for ([_]Builder.Mark{ scheme, parameters, algorithm }) |mark| try a.close(mark);
+
+    var b = Builder.init(gpa);
+    defer b.deinit();
+    const pfx = try b.open(0x30);
+    try b.small(3);
+    const outer = try b.open(0x30);
+    try b.element(0x06, data_oid);
+    const outer_content = try b.open(0xa0);
+    const outer_octets = try b.open(0x04);
+    const safe = try b.open(0x30);
+    for (0..count) |_| {
+        const info = try b.open(0x30);
+        try b.element(0x06, "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x06");
+        const content = try b.open(0xa0);
+        const data = try b.open(0x30);
+        try b.small(0);
+        const encrypted = try b.open(0x30);
+        try b.element(0x06, data_oid);
+        try b.raw(a.written());
+        try b.element(0x80, &sealed);
+        for ([_]Builder.Mark{ encrypted, data, content, info }) |mark| try b.close(mark);
+    }
+    for ([_]Builder.Mark{ safe, outer_octets, outer_content, outer, pfx }) |mark| try b.close(mark);
+    return b.toOwnedSlice();
+}
+
+test "credential PKCS#12 bounds the password derivations of a whole file, whatever each content holds" {
+    const gpa = std.testing.allocator;
+    // Eight encrypted contents are read, and hold nothing.
+    const within = try encryptedContents(8);
+    defer gpa.free(within);
+    try expect.failure(error.Empty, Pkcs12.parse(gpa, within, .{ .passphrase = password, .require_mac = false }));
+    const past = try encryptedContents(9);
+    defer gpa.free(past);
+    try expect.failure(error.KdfLimit, Pkcs12.parse(gpa, past, .{ .passphrase = password, .require_mac = false }));
+    // The MAC, the certificates' content and the shrouded key are one each.
+    const bytes = testdata.file(dir ++ "p256.iter1.p12");
+    const p12 = try Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .derivations = .fromRaw(3) } });
+    p12.deinit();
+    for (0..3) |derivations| {
+        try expect.failure(error.KdfLimit, Pkcs12.parse(gpa, bytes, .{ .passphrase = password, .limits = .{ .derivations = .fromRaw(derivations) } }));
+    }
+}
+
 test "credential PKCS#12 refuses a wrong, missing or tampered password before decrypting" {
     const gpa = std.testing.allocator;
     const bytes = testdata.file(dir ++ "p256.iter1.p12");

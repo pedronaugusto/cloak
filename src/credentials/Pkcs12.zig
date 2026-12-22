@@ -19,6 +19,10 @@ pub const Limits = struct {
     iterations: types.Limit(.iterations) = .fromRaw(1_000_000),
     salt_bytes: aegis.units.Bytes(usize) = .literal("1KiB"),
     password_bytes: aegis.units.Bytes(usize) = .literal("4KiB"),
+    /// The password derivations a whole file may ask for: each password its MAC is checked under,
+    /// each encrypted content and each shrouded key is one. An identity's file asks for three or
+    /// four.
+    derivations: types.Limit(.derivations) = .fromRaw(8),
     bags: types.Limit(.bags) = .fromRaw(64),
     nesting: types.Limit(.nesting) = .fromRaw(4),
 };
@@ -73,15 +77,16 @@ pub fn walk(gpa: std.mem.Allocator, bytes: []const u8, options: Options, comptim
         candidates[1] = try Pbe.Password.init(gpa, passphrase, true, pbe_limits);
         count = 2;
     }
+    var spent: Spent = .{};
     var chosen: *const Pbe.Password = &candidates[0];
     if (mac_data) |data| {
         const verified = for (candidates[0..count]) |*candidate| {
+            try spent.derivation(limits);
             if (try checkMac(gpa, data, authenticated, candidate, limits)) break candidate;
         } else return if (options.passphrase == null) error.PasswordRequired else error.BadPassword;
         chosen = verified;
     } else if (options.require_mac) return error.Unauthenticated;
 
-    var bags: usize = 0;
     const safe = try normalise(gpa, authenticated);
     defer gpa.free(safe);
     var contents = (Der.single(safe, 0x30) catch return error.InvalidPkcs12).reader();
@@ -93,16 +98,35 @@ pub fn walk(gpa: std.mem.Allocator, bytes: []const u8, options: Options, comptim
             try info.finish();
             const plain = try normalise(gpa, content.value);
             defer gpa.free(plain);
-            try safeContents(plain, chosen, limits, &bags, 0, SinkError, sink);
+            try safeContents(plain, chosen, limits, &spent, 0, SinkError, sink);
         } else if (std.mem.eql(u8, kind, oid_encrypted_data)) {
             if (options.passphrase == null and passphrase.len == 0 and mac_data == null) return error.PasswordRequired;
+            try spent.derivation(limits);
             var decrypted = try encryptedContent(gpa, try info.expect(0xa0), chosen, pbe_limits);
             defer decrypted.deinit(gpa);
             try info.finish();
-            try safeContents(decrypted.expose(), chosen, limits, &bags, 0, SinkError, sink);
+            try safeContents(decrypted.expose(), chosen, limits, &spent, 0, SinkError, sink);
         } else return error.UnsupportedEncryption;
     }
 }
+
+/// What a file has asked for so far, held to its limits before the work is done.
+const Spent = struct {
+    bags: usize = 0,
+    derivations: usize = 0,
+
+    fn bag(self: *Spent, limits: Limits) error{BagLimit}!void {
+        @setRuntimeSafety(true);
+        if (bound.reached(self.bags, limits.bags)) return error.BagLimit;
+        self.bags += 1;
+    }
+
+    fn derivation(self: *Spent, limits: Limits) error{KdfLimit}!void {
+        @setRuntimeSafety(true);
+        if (bound.reached(self.derivations, limits.derivations)) return error.KdfLimit;
+        self.derivations += 1;
+    }
+};
 
 /// The content octets of a ContentInfo of type data: what the MAC covers.
 fn dataContent(element: Der.Element) Error![]const u8 {
@@ -250,12 +274,11 @@ fn encryptedContent(gpa: std.mem.Allocator, wrapper: Der.Element, password: *con
 }
 
 /// SafeContents: each bag to the sink; nested SafeContents to `nesting` levels.
-fn safeContents(bytes: []const u8, password: *const Pbe.Password, limits: Limits, bags: *usize, nesting: usize, comptime SinkError: type, sink: anytype) (Error || SinkError)!void {
+fn safeContents(bytes: []const u8, password: *const Pbe.Password, limits: Limits, spent: *Spent, nesting: usize, comptime SinkError: type, sink: anytype) (Error || SinkError)!void {
     @setRuntimeSafety(true);
     var r = (Der.single(bytes, 0x30) catch return error.InvalidPkcs12).reader();
     while (!r.empty()) {
-        if (bound.reached(bags.*, limits.bags)) return error.BagLimit;
-        bags.* += 1;
+        try spent.bag(limits);
         var bag = (try r.expect(0x30)).reader();
         const id = (try bag.expect(6)).value;
         const value = try only((try bag.expect(0xa0)).value);
@@ -265,7 +288,10 @@ fn safeContents(bytes: []const u8, password: *const Pbe.Password, limits: Limits
         if (id.len != oid_bag_prefix.len + 1 or !std.mem.eql(u8, id[0..oid_bag_prefix.len], oid_bag_prefix)) continue;
         switch (id[oid_bag_prefix.len]) {
             1 => try sink.onKey(value.encoded, false, password),
-            2 => try sink.onKey(value.encoded, true, password),
+            2 => {
+                try spent.derivation(limits);
+                try sink.onKey(value.encoded, true, password);
+            },
             3 => {
                 if (value.tag != 0x30) return error.InvalidPkcs12;
                 var cert = value.reader();
@@ -277,7 +303,7 @@ fn safeContents(bytes: []const u8, password: *const Pbe.Password, limits: Limits
             },
             6 => {
                 if (bound.reached(nesting + 1, limits.nesting)) return error.BagLimit;
-                try safeContents(value.encoded, password, limits, bags, nesting + 1, SinkError, sink);
+                try safeContents(value.encoded, password, limits, spent, nesting + 1, SinkError, sink);
             },
             // crlBag and secretBag carry nothing an identity holds.
             else => {},
