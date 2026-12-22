@@ -153,6 +153,8 @@ pub fn general(e: Der.Element, constraint: bool) Error!void {
     if (constraint and e.tag != 0x81 and e.tag != 0x82 and e.tag != 0x86 and e.tag != 0x87 and e.tag != 0xa4) return error.UnsupportedName;
     switch (e.tag) {
         0x81, 0x82, 0x86 => {
+            // A constraint of no labels: every DNS name is it with labels added (RFC 5280 4.2.1.10).
+            if (constraint and e.tag == 0x82 and e.value.len == 0) return;
             if (e.value.len == 0) return error.InvalidCertificate;
             for (e.value) |c| if (c < 32 or c >= 127) return error.InvalidCertificate;
             if (e.tag == 0x82) {

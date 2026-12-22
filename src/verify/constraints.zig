@@ -92,6 +92,7 @@ fn matches(name: Der.Element, base: []const u8, excluded: bool, work: *Work) Err
 }
 fn dns(input: []const u8, constraint: []const u8, excluded: bool) bool {
     @setRuntimeSafety(true);
+    if (constraint.len == 0) return true; // No labels: every DNS name is under it.
     const name = C.Name.canonicalDns(input, true) catch return false;
     const leading = constraint.len != 0 and constraint[0] == '.';
     const base = C.Name.canonicalDns(if (leading) constraint[1..] else constraint, false) catch return false;

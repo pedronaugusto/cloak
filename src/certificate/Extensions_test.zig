@@ -42,3 +42,11 @@ test "F20 catalogue_crldp_generalname_and_expansion_budget (distribution points 
     try std.testing.expect(std.meta.isError(E.general(try Der.single("\xa5\x08\xa1\x03\x0c\x01x\x02\x01\x01", 0xa5), false)));
     try std.testing.expect(std.meta.isError(E.general(try Der.single("\xa5\x05\xa1\x03\x02\x01\x01", 0xa5), false)));
 }
+
+test "a DNS name constraint of no labels is one, and no other empty name is" {
+    try E.nameConstraints("\x30\x06\xa1\x04\x30\x02\x82\x00");
+    try E.nameConstraints("\x30\x06\xa0\x04\x30\x02\x82\x00");
+    try expect.failure(error.InvalidCertificate, E.nameConstraints("\x30\x06\xa1\x04\x30\x02\x81\x00"));
+    try expect.failure(error.InvalidCertificate, E.nameConstraints("\x30\x06\xa1\x04\x30\x02\x86\x00"));
+    try expect.failure(error.InvalidCertificate, E.validate(.{ .oid = "\x55\x1d\x11", .critical = false, .value = "\x30\x02\x82\x00" }, .{}));
+}

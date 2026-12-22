@@ -70,3 +70,22 @@ test "F14 catalogue_verification_flood_charges_every_branch (constraint work: vi
     var short: Work = .{ .remaining = cost - 1 };
     try expect.failure(error.VerificationLimit, constraints.check(&path, &.{}, &short));
 }
+
+test "a DNS constraint of no labels holds for every DNS name and for no other form" {
+    var work: Work = .{ .remaining = 4 * 1024 * 1024 };
+    const named = try C.parse(testdata.file("verify/fixtures/vectors/leaf.der"), .{});
+    var addressed = named;
+    for (addressed.extensions[0..addressed.extension_count]) |*e| if (std.mem.eql(u8, e.oid, "\x55\x1d\x11")) {
+        e.value = "\x30\x06\x87\x04\x7f\x00\x00\x01";
+    };
+    var ca = try C.parse(testdata.file("verify/fixtures/vectors/p256.der"), .{});
+    ca.extensions[ca.extension_count] = .{ .oid = "\x55\x1d\x1e", .critical = true, .value = "\x30\x06\xa1\x04\x30\x02\x82\x00" };
+    ca.extension_count += 1;
+    // Excluded: a CA that issues for no DNS name still does for an address.
+    try expect.failure(error.NameConstraintViolation, constraints.check(&.{ named, ca }, &.{}, &work));
+    try constraints.check(&.{ addressed, ca }, &.{}, &work);
+    // Permitted: every DNS name is.
+    ca.extensions[ca.extension_count - 1].value = "\x30\x06\xa0\x04\x30\x02\x82\x00";
+    try constraints.check(&.{ named, ca }, &.{}, &work);
+    try constraints.check(&.{ addressed, ca }, &.{}, &work);
+}

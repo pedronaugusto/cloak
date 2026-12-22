@@ -81,6 +81,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   std looks in, in its order.
 - `Pkcs12.certificates` keeps the certificates outside the key's chain in file order wherever the key's own certificate
   is in the file, and `Pkcs12.chain` takes the first in the file of two issuers with one Name.
+- A CA certificate whose name constraints hold a zero-length dNSName, as one that may issue for no DNS name excludes
+  them all, is read and enforced: excluded, no DNS name under that CA verifies, and an address or a client
+  certificate does.
 
 ## [0.25.1] - 2026-12-20
 
