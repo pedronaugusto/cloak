@@ -48,6 +48,45 @@ test "C2 session streams plaintext both ways over std.Io and closes cleanly" {
     try std.testing.expect(peer.close_notify);
 }
 
+test "C2 session seals the slices of one write together, and a repeated byte in whole buffers" {
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    // Without a write buffer, with one shorter than what a write gathers in, and with a longer one.
+    var write_buffer: [2048]u8 = undefined;
+    for ([_]usize{ 0, 256, 2048 }) |buffered| {
+        var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{});
+        defer peer.deinit();
+        var transport: Loopback(@TypeOf(peer)) = undefined;
+        var transport_read: [4096]u8 = undefined;
+        transport.init(&peer, &transport_read, &.{});
+        var session: Session = undefined;
+        var read_buffer: [64]u8 = undefined;
+        try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, write_buffer[0..buffered], options(snapshot));
+        defer session.deinit();
+        const before = session.conn.tx.?.records();
+        try session.writer().splatByteAll('x', 4096);
+        var slices: [100][]const u8 = @splat("0123456789abcdefghijklmnopqrstuvwxyz");
+        try session.writer().writeVecAll(&slices);
+        // A slice longer than any buffer here, after a short one, and a pattern repeated.
+        const long: [5000]u8 = @splat('y');
+        var mixed = [_][]const u8{ "head", &long, "ab" };
+        try session.writer().writeSplatAll(&mixed, 1000);
+        try session.writer().flush();
+        try std.testing.expect(session.conn.tx.?.records() - before <= 24);
+        const got = peer.received.items;
+        try expect.equal(@as(usize, 4096 + 3600 + 4 + 5000 + 2000), got.len);
+        for (got[0..4096]) |byte| try expect.equal(@as(u8, 'x'), byte);
+        for (0..100) |i| try expect.equalSlices(u8, slices[0], got[4096 + i * 36 ..][0..36]);
+        try expect.equalSlices(u8, "head", got[7696..7700]);
+        try expect.equalSlices(u8, &long, got[7700..12700]);
+        for (0..1000) |i| try expect.equalSlices(u8, "ab", got[12700 + i * 2 ..][0..2]);
+    }
+}
+
 test "C2 session takes a fully qualified name's trailing dot as the same host" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);

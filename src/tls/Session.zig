@@ -991,18 +991,80 @@ fn writerDrain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io
     const output = held.value().*;
     session.sendAll(output, w.buffer[0..w.end]) catch return error.WriteFailed;
     w.end = 0;
-    var consumed: usize = 0;
-    for (data[0 .. data.len - 1]) |slice| {
-        session.sendAll(output, slice) catch return error.WriteFailed;
-        consumed += slice.len;
-    }
     const last = data[data.len - 1];
-    for (0..splat) |_| {
+    if (data.len == 1 and splat == 1) {
         session.sendAll(output, last) catch return error.WriteFailed;
-        consumed += last.len;
+        return last.len;
     }
-    return consumed;
+    // Several slices share records, in the buffer just emptied or, where that is shorter, here.
+    var short_owner: aegis.Secret([1024]u8) = .init(undefined);
+    defer short_owner.deinit();
+    const short: []u8 = short_owner.exposeMut();
+    var pieces: Pieces = .{ .session = session, .output = output, .buffer = if (w.buffer.len > short.len) w.buffer else short };
+    return pieces.sendSplat(data, splat) catch error.WriteFailed;
 }
+
+/// The slices of one write, gathered so that short ones share a record.
+const Pieces = struct {
+    session: *Session,
+    output: *std.Io.Writer,
+    /// What is gathered, `buffer[0..len]`; sent whenever it is full.
+    buffer: []u8,
+    len: usize = 0,
+
+    /// Sends `data`, its last slice `splat` times; returns its length.
+    fn sendSplat(self: *Pieces, data: []const []const u8, splat: usize) !usize {
+        @setRuntimeSafety(true);
+        var sent: usize = 0;
+        for (data[0 .. data.len - 1]) |slice| {
+            try self.add(slice);
+            sent += slice.len;
+        }
+        const last = data[data.len - 1];
+        switch (last.len) {
+            0 => {},
+            1 => try self.repeat(last[0], splat),
+            else => for (0..splat) |_| try self.add(last),
+        }
+        try self.send();
+        return sent + last.len * splat;
+    }
+
+    fn add(self: *Pieces, bytes: []const u8) !void {
+        @setRuntimeSafety(true);
+        var rest = bytes;
+        while (rest.len != 0) {
+            // What would fill the buffer by itself is sealed where it lies.
+            if (self.len == 0 and rest.len >= self.buffer.len) return self.session.sendAll(self.output, rest);
+            const n = @min(rest.len, self.buffer.len - self.len);
+            @memcpy(self.buffer[self.len..][0..n], rest[0..n]);
+            try self.took(n);
+            rest = rest[n..];
+        }
+    }
+
+    fn repeat(self: *Pieces, byte: u8, count: usize) !void {
+        @setRuntimeSafety(true);
+        var left = count;
+        while (left != 0) {
+            const n = @min(left, self.buffer.len - self.len);
+            @memset(self.buffer[self.len..][0..n], byte);
+            try self.took(n);
+            left -= n;
+        }
+    }
+
+    /// Counts `n` more bytes gathered, and sends them all once the buffer is full.
+    fn took(self: *Pieces, n: usize) !void {
+        self.len += n;
+        if (self.len == self.buffer.len) try self.send();
+    }
+
+    fn send(self: *Pieces) !void {
+        try self.session.sendAll(self.output, self.buffer[0..self.len]);
+        self.len = 0;
+    }
+};
 
 fn writerFlush(w: *std.Io.Writer) std.Io.Writer.Error!void {
     const session = fromWriter(w);
