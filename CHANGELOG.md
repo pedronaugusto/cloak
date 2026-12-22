@@ -4,6 +4,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+## [0.25.2] - 2026-12-22
+
 ### Added
 
 - `Pkcs12.Limits.derivations`: the most password derivations one file may ask for, 8 by default.
@@ -12,98 +14,64 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
-- `Limits.message` and `Limits.handshake` raised past their defaults hold for the whole handshake, its transcript
-  included: a longer certificate chain completes where it ended with `error.HandshakeLimit`.
-- `tls.quic.Handshake` releases the handshake's scratch and the buffers of the initial and handshake levels once the
-  peer is authenticated, as the stream and DTLS connections do.
+- A `Session`'s transport write that fails or is canceled ends its writing: every later write is `WriteFailed` with the
+  first cause in `failure`, and no byte is sealed or sent twice. What the peer sent can still be read.
+- A server resumes a session only under the `peer_schemes` and `require_pq_auth` its ticket was issued under, and a TLS
+  1.2 session only while its `groups` list the session's.
+- A client resumes a session only under the `peer_schemes`, and for TLS 1.2 the `groups`, it was made with.
+- `Pkcs12.parse` bounds a whole file's password derivations by `Pkcs12.Limits.derivations`, then `KdfLimit`: the MAC's,
+  each encrypted content's and each shrouded key's. An identity's file asks for three or four.
+- `Pkcs12.parse` erases every buffer it reads a file into before freeing it, an unencrypted key's among them.
+- Encrypted Client Hello's HPKE contexts are erased with their owner, and no copy of them stays on the stack.
+- A client that fails erases its application write secret at once, with its other secrets.
+- A verification's `revocation` is `.good` only when evidence covers every certificate the policy's `coverage` names.
+- A server that asks for certificates after the handshake is refused at init when its `peer_schemes` or `client_verify`
+  limits leave a request nothing to accept.
 - A connected TLS 1.3 client answers any handshake message but a ticket, a CertificateRequest or a KeyUpdate with
   unexpected_message.
-- A server's `Info.server_name` is the name its client sent whenever the handshake completes: with no memory to keep it,
-  the handshake ends with `error.OutOfMemory`.
-- `tls.SessionCache` makes room for a long ticket among short ones: a ticket within the cache's bounds is kept, however
-  many of the oldest it displaces.
-- Encrypted Client Hello's HPKE contexts are made where they are kept, at both ends and in a server's stateless retry:
-  their keys and nonces are erased with their owner and no copy of them stays on the stack.
-- A server that asks for certificates after the handshake is refused at init when its `peer_schemes` leave a TLS 1.3
-  request nothing to name, or its `client_verify` limits allow no certificate.
-- A client answers a post-handshake CertificateRequest whose context is as long as 255 bytes with any certificate it
-  holds, an ML-DSA-87 one included.
-- A certificate with an empty subject passes a CA's directoryName constraints, which apply to a subject that is not
-  empty (RFC 5280 section 4.2.1.10); its alternative names stay constrained.
-- A verification's `revocation` is `.good` only when evidence covers every certificate the policy's `coverage` names;
-  evidence for another certificate of the path alone reads `.not_present`.
-- `tls.quic.Handshake`: the bytes of a `handshake_data` event stay in place until `ack` when a request is answered in
-  between, whatever the answer adds to the flight.
-- A server resumes a session only under the `peer_schemes` and `require_pq_auth` its ticket was issued under, as under
-  the rest of its client-certificate policy, and a TLS 1.2 session only while its `groups` list the group the session
-  agreed on.
-- A client that fails erases its application write secret at once, with its other secrets.
-- A client hello's buffer counts the connection ID, the session id and a HelloVerifyRequest's cookie: a DTLS 1.3 client
-  offering ECH or ECH GREASE takes connection IDs up to their 255 bytes, where one past some 160 failed with
-  `BufferTooSmall` before it sent anything.
-- A client's session is resumed only under the `peer_schemes` it was made with, and a TLS 1.2 session only under the
-  same `groups` too: both are part of the `SessionCache` key, as the rest of the client's policy is.
-- `dtls.Datagram.timeout` leaves out the ACK a server may not send yet, having sent an unproven address three times what
-  it received, so each time it names is one at which `send` moves the association on.
-- DTLS 1.3: a NewSessionTicket, KeyUpdate or connection ID message is never given up on: past the last retransmission
-  it goes again when the peer is next heard from. A peer reads these messages in order, so one it never got held back
-  every later one, a key update among them, and the data after that update could not be read.
-- DTLS 1.3: a key update takes over once the peer has acknowledged every message before it as well as its own, so no
-  record goes under keys the peer does not have yet.
-- DTLS 1.3: `newConnectionIds` and `requestConnectionIds` called while a key update of this end waits for its ACK send
-  their message once the update took effect, under its keys; a peer ends the association over one sent before.
-- DTLS: `Timing.retransmissions` may be any value it can hold: at 255 a silent peer ends the handshake with
-  `HandshakeTimeout`, as at every other limit.
-- A `Session`'s writer seals the slices of one vectored or repeated write together, in its own buffer or 1 KiB at a
-  time where that is shorter: `splatByteAll` and `writeVecAll` made a record of every byte and every slice.
-- A `Session` read canceled while it answers the peer (a signer, an entropy draw or a verifier that was canceled)
-  leaves the request to the next read, which answers it before it waits for the peer; and a request answered with a
+- `Session.Signer.sign` is given `PrivateKey.max_signature` bytes (4627, where it was 1024), enough for ML-DSA; a signer
+  that returns more is `SigningFailed`.
+- A `Session` read canceled while it answers the peer leaves the request to the next read; a request answered with a
   failure sends the peer its fatal alert at once.
-- A `Session`'s transport write that fails or is canceled ends the session's writing, as a canceled session stays failed
-  by design: every later write, flush, `keyUpdate`, `requestCertificate` and `finish` is `WriteFailed` with the first
-  cause in `failure`, and no byte is sealed or sent twice. What the peer sent can still be read.
-- `Session.Signer.sign` is given `PrivateKey.max_signature` bytes (4627), so a key held elsewhere signs under every
-  scheme cloak speaks, ML-DSA among them, and `SignRequest.signWith` signs straight into them; they were 1024. A signer
-  that returns a longer length is `SigningFailed`.
-- When the reading task fails while another task writes, the fatal alert the failure owes the peer is always sent, or
-  `Diagnostics.alert_unsent` says why not: the failure and its alert reach the writing half together. A connection whose
-  two halves fail at once sends one fatal alert, the first failure's, which is the one `diagnostics` reports.
-- A connection whose reading and writing halves close at the same moment, on two tasks, always reaches `Phase.closed`.
-- A host name with `--` in a label's third and fourth places that is no A-label (`r1---sn-ab5l6nrk.example.com`,
-  `v2--mysite.example.com`) is a name like any other, as the identity a client asks for and as a certificate's
-  subjectAltName: only an `xn--` label's encoding is checked.
-- A wildcard certificate (`*.example.com`) covers an internationalised subdomain (`xn--bcher-kva.example.com`): the
-  wildcard is a whole label and stands for any one label.
-- `cms.verify` finds a signer, and a timestamp's, whose certificate has a serial number with its top bit set (the
-  INTEGER then written with a leading zero byte), where it was `SignerNotFound`.
-- `cms.verify` reads an RFC 3161 timestamp that states a fraction of a second (`20240514191406.385Z`), and
-  `Verified.time` carries it to the nanosecond.
-- `Trust.Limits` raised above its defaults holds through `Trust.freeze`: every root the builder admitted, whatever
-  their count, total size or `certificate_bytes`, is in the snapshot and its issuer index. Verifying through a root
-  larger than a verification's own `chain_bytes` and `receipt_bytes` (64 KiB each) needs those raised too.
-- `Trust.addDir` loads a directory's certificate files on a file system whose listing does not tell files from
-  directories (some NFS and FUSE mounts, XFS made without `ftype`), where it added none and reported success.
-- `Trust.addSystem` finds the root bundle of openSUSE and SLES (`/etc/ssl/ca-bundle.pem`), OpenELEC
-  (`/etc/pki/tls/cacert.pem`) and CentOS and RHEL 7 (`/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`): the paths
-  std looks in, in its order.
-- `Pkcs12.certificates` keeps the certificates outside the key's chain in file order wherever the key's own certificate
-  is in the file, and `Pkcs12.chain` takes the first in the file of two issuers with one Name.
-- A CA certificate whose name constraints hold a zero-length dNSName, as one that may issue for no DNS name excludes
-  them all, is read and enforced: excluded, no DNS name under that CA verifies, and an address or a client
-  certificate does.
-- `Pkcs12.parse` bounds the password derivations of a whole file, as it bounds the rounds of each: at most
-  `Pkcs12.Limits.derivations` (8 by default), counting each password the MAC is checked under, each encrypted content
-  and each shrouded key, then `KdfLimit`. An identity's file asks for three or four.
-- `Pkcs12.parse` erases every buffer it reads a file into before freeing it, those of a file whose key is not encrypted
-  among them.
-- `PrivateKey.parse` reads the file `openssl ecparam -genkey` writes: an `EC PARAMETERS` block beside the key is checked
-  as DER and left, as a certificate is, where the file was `UnsupportedKey`.
-- `NativeVerification` takes a request's `anchor_policies`, one per explicit anchor as the portable verifier does, and
-  holds the path the system chose to the policy of the anchor it ends at (`verify.nativePathTo`), where every such
-  request was `InvalidAnchorPolicy`.
-- `NativeVerification` asks the system for its verdict on what the request's `purpose` names: a `code_signing` or
-  `time_stamping` certificate is judged as one, where it was judged as a TLS client's and refused
-  (`NativePolicyFailure`).
+- When reading fails while another task writes, the peer is sent the first failure's fatal alert, once, or
+  `Diagnostics.alert_unsent` says why not.
+- A connection whose two halves close at the same moment, on two tasks, always reaches `Phase.closed`.
+- A `Session`'s writer seals the slices of one vectored or repeated write together, where each made a record.
+- `Limits.message` and `Limits.handshake` raised past their defaults hold for the handshake's transcript too.
+- A server's `Info.server_name` is always the name its client sent; with no memory to keep it the handshake ends with
+  `error.OutOfMemory`.
+- `tls.SessionCache` keeps every ticket within its bounds, however many of the oldest it displaces.
+- A client answers a post-handshake CertificateRequest with a context of up to 255 bytes, whatever its certificate.
+- DTLS 1.3: a NewSessionTicket, KeyUpdate or connection ID message is never given up on: past the last retransmission it
+  goes again when the peer is next heard from.
+- DTLS 1.3: a key update takes over once the peer has acknowledged every message before it as well as its own.
+- DTLS 1.3: `newConnectionIds` and `requestConnectionIds` called while a key update waits for its ACK send their message
+  under the keys it brings.
+- DTLS 1.3: a client offering ECH or ECH GREASE takes connection IDs up to 255 bytes, where one past some 160 failed
+  with `BufferTooSmall`.
+- DTLS: `dtls.Datagram.timeout` leaves out an ACK the server may not send to an unproven address yet.
+- DTLS: at 255 `Timing.retransmissions` a silent peer ends the handshake with `HandshakeTimeout`.
+- `tls.quic.Handshake`: the bytes of a `handshake_data` event stay in place until `ack`, whatever is provided meanwhile.
+- `tls.quic.Handshake` releases the handshake's scratch and its first two levels' buffers once the peer is
+  authenticated.
+- A host name with `--` in a label's third and fourth places (`r1---sn-ab5l6nrk.example.com`) is a name like any other:
+  only an `xn--` label's encoding is checked.
+- A wildcard certificate (`*.example.com`) covers an internationalised subdomain (`xn--bcher-kva.example.com`).
+- A certificate with an empty subject passes a CA's directoryName constraints (RFC 5280 section 4.2.1.10); its
+  alternative names stay constrained.
+- A CA certificate whose name constraints hold a zero-length dNSName is read, and the constraint covers every DNS name.
+- `cms.verify` finds a signer, and a timestamp's, whose serial number has its top bit set.
+- `cms.verify` reads an RFC 3161 timestamp that states a fraction of a second, and `Verified.time` carries it.
+- `Trust.Limits` raised above its defaults holds through `Trust.freeze`. Verifying through a root over 64 KiB needs the
+  verification's `chain_bytes` and `receipt_bytes` raised too.
+- `Trust.addDir` loads a directory's files where the listing does not tell their kinds (some NFS, FUSE and XFS mounts).
+- `Trust.addSystem` finds the root bundle of openSUSE, SLES, OpenELEC, and CentOS and RHEL 7.
+- `Pkcs12.certificates` keeps the certificates outside the key's chain in file order wherever the key's own is.
+- `PrivateKey.parse` reads the file `openssl ecparam -genkey` writes, with its `EC PARAMETERS` block.
+- `NativeVerification` takes a request's `anchor_policies` and holds the system's path to the policy of the anchor it
+  ends at, where every such request was `InvalidAnchorPolicy`.
+- `NativeVerification` has a `code_signing` or `time_stamping` certificate judged as one, where it was judged as a TLS
+  client's and refused.
 
 ## [0.25.1] - 2026-12-20
 
