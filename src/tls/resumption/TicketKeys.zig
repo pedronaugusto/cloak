@@ -20,7 +20,7 @@ pub const Options = struct {
     lifetime: std.Io.Duration = .fromSeconds(24 * 60 * 60),
     /// How long a key issues tickets after it is installed. A lifetime needs a key for each rotation
     /// begun in it, and one more, at most `max_keys`: seven days take a rotation of 19510 seconds
-    /// (5 h 26 min) or longer.
+    /// (5 h 25 min 10 s) or longer.
     rotation: std.Io.Duration = .fromSeconds(6 * 60 * 60),
 };
 
