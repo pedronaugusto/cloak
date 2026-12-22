@@ -1,7 +1,7 @@
 {
   "legs_seconds": {
     "ReleaseSafe": 223,
-    "ReleaseFast": 298,
+    "ReleaseFast": 440,
     "hardened": 221,
     "coverage": 127
   },
