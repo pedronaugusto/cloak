@@ -455,6 +455,67 @@ test "C8 a NewConnectionId and a key update in flight together both arrive" {
     try carriesData(pair);
 }
 
+test "C8 a message after the handshake outlasts a path that is gone past every retransmission, and a key update waits for those before it" {
+    // The peer reads messages in order of their message_seq, so a ticket it never got would hold
+    // back every later one. The path goes with the tickets on it, and with a key update as well.
+    for ([_]bool{ false, true }) |update_too| {
+        var t = try ticketsAndKeys();
+        defer t.cache.deinit();
+        defer t.keys.deinit();
+        const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .cache = &t.cache, .tickets = &t.keys, .drop_server = &.{2} });
+        defer pair.deinit();
+        try pair.run();
+        try expect.equal(@as(usize, 0), t.cache.count());
+        // Every timer runs out on the lost path, and none is left.
+        pair.options.loss = 1000;
+        pair.settle = true;
+        if (update_too) try pair.server.dtls.keyUpdate(false);
+        try pair.run();
+        try expect.equal(null, pair.server.dtls.timeout());
+        try expect.equal(Datagram.Phase.connected, pair.server.dtls.phase());
+        // The path is back: what the client sends brings the tickets again, then the update.
+        pair.options.loss = 0;
+        if (!update_too) try pair.server.dtls.keyUpdate(false);
+        try pair.exchange(&pair.client, "back");
+        try pair.run();
+        try expect.equal(@as(usize, 2), t.cache.count());
+        for (pair.server.dtls.flights) |slot| try std.testing.expect(slot == null);
+        var out: [256]u8 = undefined;
+        try expect.equal(@as(u8, 0), (try pair.server.dtls.write("x", &out))[0] & 3);
+        try carriesData(pair);
+    }
+}
+
+test "C8 a key update takes over once the peer has every message before it, not at its own ACK" {
+    var t = try ticketsAndKeys();
+    defer t.cache.deinit();
+    defer t.keys.deinit();
+    // The tickets are lost, and the KeyUpdate behind them is not.
+    const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .cache = &t.cache, .tickets = &t.keys, .drop_server = &.{2} });
+    defer pair.deinit();
+    try pair.run();
+    try pair.server.dtls.keyUpdate(false);
+    try pair.flush();
+    // The client holds it for its turn, and ACKs it.
+    var ack: [2048]u8 = undefined;
+    const now = pair.client.dtls.ack_at.?;
+    while (try pair.client.dtls.send(&ack, now)) |datagram| try pair.server.dtls.receive(datagram, now);
+    const acked = for (pair.server.dtls.flights) |slot| {
+        const flight = slot orelse continue;
+        if (flight.category == .key_update) break flight.entries.items[0].acked;
+    } else false;
+    try std.testing.expect(acked);
+    try expect.failure(error.UpdatePending, pair.server.dtls.keyUpdate(false));
+    // So the server still writes under the keys the client reads.
+    try carriesData(pair);
+    pair.settle = true;
+    try pair.run();
+    try expect.equal(@as(usize, 2), t.cache.count());
+    var out: [256]u8 = undefined;
+    try expect.equal(@as(u8, 0), (try pair.server.dtls.write("x", &out))[0] & 3);
+    try carriesData(pair);
+}
+
 test "C8 a connection ID message made while a key update waits for its ACK goes under the keys the update brings" {
     // No handshake message follows a KeyUpdate under the epoch it ends (RFC 8446 section 5.1).
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "cc", .server_cid = "ss" });

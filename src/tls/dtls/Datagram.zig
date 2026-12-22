@@ -46,7 +46,8 @@ pub const TicketKeys = Server.TicketKeys;
 pub const Srtp = Hello.Srtp;
 
 /// The retransmission timer (RFC 9147 section 5.8.2): the first wait, its doubling cap, and how
-/// many retransmissions before the handshake gives up.
+/// many retransmissions before the handshake gives up. A message after the handshake is never given
+/// up on: past them it goes again when the peer is next heard from.
 pub const Timing = struct {
     initial: std.Io.Duration = types.secondsSpan(1),
     max: std.Io.Duration = types.secondsSpan(60),
@@ -262,6 +263,9 @@ pub const Outgoing = struct {
     retransmissions: u8 = 0,
     /// An ACK made this flight go again before its timer did: at most once a timer period.
     early: bool = false,
+    /// A message after the handshake went out as often as the timer allows with no ACK: no timer
+    /// runs, and it goes again when the peer is next heard from.
+    resting: bool = false,
     /// Tells this flight from an earlier one in the same slot.
     generation: u32,
 
@@ -1003,10 +1007,9 @@ fn queue(self: *Datagram, entry: Sent, category: Category) Error!void {
         // Each post-handshake message is a flight of its own (RFC 9147 section 5.8.4).
         else => try self.openFlight(category),
     };
-    if (self.flight_bytes + entry.bytes.view().len > self.limits.flight) {
-        if (flight.entries.items.len == 0) self.dropFlight(flight);
-        return error.FlightLimit;
-    }
+    // A flight holds a message at least.
+    errdefer if (flight.entries.items.len == 0) self.dropFlight(flight);
+    if (self.flight_bytes + entry.bytes.view().len > self.limits.flight) return error.FlightLimit;
     try flight.entries.append(self.gpa, entry);
     flight.bytes += entry.bytes.view().len;
     self.flight_bytes += entry.bytes.view().len;
@@ -1107,6 +1110,8 @@ pub fn receive(self: *Datagram, datagram: []u8, now: std.Io.Timestamp) Error!voi
         // but the client's final flight at a server at once: it ends the client's handshake. The
         // server's last handshake flight is answered by the client's final one, never ACKed.
         if (self.dtls13() and self.acked_now and !connected_before and self.role == .server) self.ack_due = true;
+        // The peer is there: a message that rested goes again.
+        if (self.received_newest) for (&self.flights) |*slot| if (slot.*) |*flight| if (flight.resting and !flight.done()) restartTransmission(flight);
     }
 }
 
@@ -1455,6 +1460,7 @@ fn restartTransmission(flight: *Outgoing) void {
         entry.pending = true;
     };
     flight.transmitting = true;
+    flight.resting = false;
 }
 
 /// An ACK left part of a flight unacknowledged, or named nothing: the rest goes again now
@@ -1553,20 +1559,26 @@ fn cover(self: *Datagram, flight: *Outgoing, sent: Sent_record) Error!void {
 }
 
 /// A whole flight is acknowledged: it is done with, and a KeyUpdate moves the write keys on and
-/// sends the messages made behind it.
+/// sends the messages made behind it. The peer ACKs a message it holds for its turn too, and reads
+/// them in order: a KeyUpdate counts once every message before it is acknowledged, so the peer has
+/// its keys before a record goes under them, and no message is left under an epoch long retired.
 fn flightAcknowledged(self: *Datagram, flight: *Outgoing) Error!void {
     @setRuntimeSafety(true);
-    const updated = flight.category == .key_update;
-    self.dropFlight(flight);
-    if (updated) {
-        const current = find(&self.writers, self.write_current) orelse return error.UnexpectedMessage;
-        // Epochs never wrap; a sender stops at 2^48 (RFC 9147 section 8).
-        if (current.number + 1 >= 1 << 48) return error.RecordLimit;
-        const number = current.number + 1;
-        current.next(claim(&self.writers, number));
-        self.write_current = number;
-        for (&self.flights) |*slot| if (slot.*) |*held| for (held.entries.items) |entry| if (entry.epoch == number) restartTransmission(held);
-    }
+    if (flight.category != .key_update) self.dropFlight(flight);
+    const update = self.flightOf(.key_update) orelse return;
+    if (!update.done()) return;
+    update.transmitting = false;
+    update.deadline = null;
+    const sequence = update.entries.items[0].sequence;
+    for (&self.flights) |*slot| if (slot.*) |*held| if (held.entries.items[0].sequence < sequence) return;
+    self.dropFlight(update);
+    const current = find(&self.writers, self.write_current) orelse return error.UnexpectedMessage;
+    // Epochs never wrap; a sender stops at 2^48 (RFC 9147 section 8).
+    if (current.number + 1 >= 1 << 48) return error.RecordLimit;
+    const number = current.number + 1;
+    current.next(claim(&self.writers, number));
+    self.write_current = number;
+    for (&self.flights) |*slot| if (slot.*) |*held| for (held.entries.items) |entry| if (entry.epoch == number) restartTransmission(held);
 }
 
 // ---------------------------------------------------------------- connection IDs
@@ -1808,18 +1820,21 @@ pub fn send(self: *Datagram, out: []u8, now: std.Io.Timestamp) Error!?[]u8 {
     return datagram[0..used];
 }
 
-/// A flight whose timer passed goes again with its wait doubled, or is given up on.
+/// A flight whose timer passed goes again with its wait doubled, as often as the timing allows:
+/// then a handshake fails, and a message after it rests until the peer is heard from.
 fn expire(self: *Datagram, flight: *Outgoing, now: std.Io.Timestamp) Error!void {
     @setRuntimeSafety(true);
     if (flight.transmitting) return;
     const when = flight.deadline orelse return;
     if (now.compare(.lt, when)) return;
     if (flight.retransmissions >= self.timing.retransmissions) {
-        // A handshake gives up; after it, a flight whose ACK never came (the final flight, a
-        // ticket, a key update, a connection ID message) is only given up on: the association
-        // is established.
-        if (flight.category == .handshake and self.phase_now != .connected) return self.fail(error.HandshakeTimeout);
-        self.dropFlight(flight);
+        if (self.phase_now == .handshaking) return self.fail(error.HandshakeTimeout);
+        // The association is established and goes on, and so must the message (the final flight, a
+        // ticket, a key update, a connection ID message): the peer reads messages in order of
+        // their message_seq, so none after one it never got would count.
+        flight.resting = true;
+        flight.deadline = null;
+        flight.early = false;
         return;
     }
     flight.retransmissions += 1; // below the limit, so below 255
@@ -1871,7 +1886,7 @@ fn packFlight(self: *Datagram, flight: *Outgoing, out: []u8, used: *usize, filli
     const slot = self.slotOf(flight);
     for (flight.entries.items, 0..) |*entry, index| {
         if (entry.acked) continue;
-        // Keys a later update retired cannot resend what went under them: given up on.
+        // The keys are gone with the association's end: nothing more goes under them.
         if (entry.epoch != 0 and find(&self.writers, entry.epoch) == null) {
             entry.acked = true;
             entry.pending = false;
@@ -2143,7 +2158,7 @@ pub fn close(self: *Datagram) void {
 
 /// DTLS 1.3: updates this end's write keys, asking the peer to update its own when
 /// `request_peer`. The KeyUpdate goes out under the current keys; the new ones take over when the
-/// peer acknowledges it.
+/// peer has acknowledged it and every message before it.
 pub fn keyUpdate(self: *Datagram, request_peer: bool) Error!void {
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();

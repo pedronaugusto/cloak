@@ -6,6 +6,11 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- DTLS 1.3: a NewSessionTicket, KeyUpdate or connection ID message is never given up on: past the last retransmission
+  it goes again when the peer is next heard from. A peer reads these messages in order, so one it never got held back
+  every later one, a key update among them, and the data after that update could not be read.
+- DTLS 1.3: a key update takes over once the peer has acknowledged every message before it as well as its own, so no
+  record goes under keys the peer does not have yet.
 - DTLS 1.3: `newConnectionIds` and `requestConnectionIds` called while a key update of this end waits for its ACK send
   their message once the update took effect, under its keys; a peer ends the association over one sent before.
 - DTLS: `Timing.retransmissions` may be any value it can hold: at 255 a silent peer ends the handshake with

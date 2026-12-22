@@ -1746,9 +1746,11 @@ data is one record per datagram (`write`), and what `receive` opened is read in 
   in the clear counts once DTLS 1.3 is settled, and for plaintext records only (an ACK's epoch
   is at least its records'): a forged one holds back at most one retransmission of a plaintext
   flight, which the peer's own timer recovers; an empty one makes the handshake flight go again
-  before its timer, once a timer period. After the handshake a flight whose ACK never comes, or
-  whose keys a later update retired, is given up on without ending the association (BoringSSL
-  ends it). DTLS 1.2's last flight has no timer: it goes again when the peer repeats its own.
+  before its timer, once a timer period. After the handshake a flight whose ACK never comes ends
+  nothing (BoringSSL ends the association), and is never given up on: the peer reads messages in
+  order of their message_seq, so none after a missing one would count. Past the last
+  retransmission it rests with no timer, and goes again when an authenticated record of the peer
+  comes. DTLS 1.2's last flight has no timer: it goes again when the peer repeats its own.
 - Return routability. A server first checks a ClientHello with `dtls.Cookies`, statelessly:
   a hello without a valid cookie gets a HelloVerifyRequest (DTLS 1.2) or a HelloRetryRequest
   with a cookie (DTLS 1.3) written into the caller's buffer, at most three times the
@@ -1779,7 +1781,8 @@ data is one record per datagram (`write`), and what `receive` opened is read in 
   one, RFC 5705 section 4) in RFC 5764 section 4.2's layout, split into this end's and the
   peer's, in a value the caller erases; the SRTP itself is the application's.
 - Key updates (DTLS 1.3): one at a time (`UpdatePending` until its ACK); the KeyUpdate goes
-  under the old keys and the sender switches when it is acknowledged; a message made while it
+  under the old keys and the sender switches when it and every message before it are
+  acknowledged (the peer ACKs a message it only holds for its turn); a message made while it
   waits goes after the switch, under the new keys, since none may follow it under the old
   (RFC 8446 section 5.1); a peer's update adds
   the next read epoch beside the current, and the first record under the new one sets the old
