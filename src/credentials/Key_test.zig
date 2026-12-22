@@ -84,6 +84,19 @@ test "credential PEM key after the attributes a PKCS #12 export writes" {
     try expect.equal(@as(?usize, 0), key.noiseLength());
 }
 
+test "credential PEM key after the EC parameters openssl ecparam -genkey writes" {
+    @setRuntimeSafety(true);
+    // prime256v1's OID.
+    const parameters = "-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMBBw==\n-----END EC PARAMETERS-----\n";
+    const key = try PrivateKey.parse(std.testing.allocator, parameters ++ testdata.file("credentials/testdata/p256.sec1.pem"), .{});
+    defer key.deinit();
+    try std.testing.expect(key.matches(testdata.file("credentials/testdata/p256.cert.der")));
+    // The parameters alone are no key, and they are DER like any other block.
+    try rejectKey(error.InvalidKey, PrivateKey.parse(std.testing.allocator, parameters, .{}));
+    const cut = "-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMB\n-----END EC PARAMETERS-----\n";
+    try rejectKey(error.InvalidDer, PrivateKey.parse(std.testing.allocator, cut ++ testdata.file("credentials/testdata/p256.sec1.pem"), .{}));
+}
+
 // The unencrypted RFC 8410 seed is a public dummy fixture, not a deployed key.
 test "credential PKCS8 attributes require Attribute grammar and implicit SET order" {
     @setRuntimeSafety(true);

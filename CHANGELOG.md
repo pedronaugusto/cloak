@@ -90,6 +90,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   and each shrouded key, then `KdfLimit`. An identity's file asks for three or four.
 - `Pkcs12.parse` erases every buffer it reads a file into before freeing it, those of a file whose key is not encrypted
   among them.
+- `PrivateKey.parse` reads the file `openssl ecparam -genkey` writes: an `EC PARAMETERS` block beside the key is checked
+  as DER and left, as a certificate is, where the file was `UnsupportedKey`.
 
 ## [0.25.1] - 2026-12-20
 

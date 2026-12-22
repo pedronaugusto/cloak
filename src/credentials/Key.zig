@@ -87,7 +87,9 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, options: Options, out: *
         while (try pem.next(gpa, options.bytes.raw())) |decoded| {
             var block = decoded;
             defer block.deinit(gpa);
-            if (std.mem.eql(u8, block.label, "CERTIFICATE")) {
+            // Beside the key: its certificates, and the curve's name `openssl ecparam -genkey` writes
+            // before it, which an ECPrivateKey carries itself.
+            if (std.mem.eql(u8, block.label, "CERTIFICATE") or std.mem.eql(u8, block.label, "EC PARAMETERS")) {
                 try validate(block.der, options);
                 continue;
             }
