@@ -6,6 +6,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- A `Session`'s transport write that fails or is canceled ends the session's writing, as a canceled session stays failed
+  by design: every later write, flush, `keyUpdate`, `requestCertificate` and `finish` is `WriteFailed` with the first
+  cause in `failure`, and no byte is sealed or sent twice. What the peer sent can still be read.
 - `Session.Signer.sign` is given `PrivateKey.max_signature` bytes (4627), so a key held elsewhere signs under every
   scheme cloak speaks, ML-DSA among them, and `SignRequest.signWith` signs straight into them; they were 1024. A signer
   that returns a longer length is `SigningFailed`.

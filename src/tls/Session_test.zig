@@ -690,6 +690,80 @@ test "C10 session accept asks for a client certificate after the handshake and g
     try expect.equalSlices(u8, "HTTP/1.1 200 OK\r\n\r\n", peer.received.items);
 }
 
+/// A `Loopback` one of whose writes is canceled, as a task's timeout cancels it, after the
+/// transport took some bytes; writes after it would go through.
+fn CanceledWrite(comptime PeerType: type) type {
+    return struct {
+        const Self = @This();
+
+        inner: Loopback(PeerType) = undefined,
+        writer: std.Io.Writer = .{ .vtable = &.{ .drain = drain }, .buffer = &.{} },
+        /// Bytes still taken before the canceled write; null when no write is.
+        takes: ?usize = null,
+        err: ?anyerror = null,
+
+        fn drain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+            const self: *Self = @fieldParentPtr("writer", w);
+            const left = self.takes orelse return self.inner.writer.vtable.drain(&self.inner.writer, data, splat);
+            if (left == 0) {
+                self.takes = null;
+                self.err = error.Canceled;
+                return error.WriteFailed;
+            }
+            const n = @min(left, data[0].len);
+            self.inner.peer.feed(data[0][0..n]) catch return error.WriteFailed;
+            self.takes = left - n;
+            return n;
+        }
+
+        fn writeEnd(self: *Self) aegis.io.WriteEnd {
+            return .init(&self.writer, self, cause);
+        }
+
+        fn cause(context: *const anyopaque) ?anyerror {
+            const self: *const Self = @ptrCast(@alignCast(context));
+            return self.err;
+        }
+    };
+}
+
+test "a transport write that is canceled is the session's last, and the peer's data can still be read" {
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    // The transport takes nothing of the record, or its first bytes.
+    for ([_]usize{ 0, 10 }) |takes| {
+        var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{});
+        defer peer.deinit();
+        var transport: CanceledWrite(@TypeOf(peer)) = .{};
+        var transport_read: [4096]u8 = undefined;
+        transport.inner.init(&peer, &transport_read, &.{});
+        var session: Session = undefined;
+        var read_buffer: [256]u8 = undefined;
+        var write_buffer: [256]u8 = undefined;
+        try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.inner.reader), transport.writeEnd(), &read_buffer, &write_buffer, options(snapshot));
+        defer session.deinit();
+        try session.writer().writeAll("PAY 100");
+        transport.takes = takes;
+        try expect.failure(error.WriteFailed, session.writer().flush());
+        try expect.equal(@as(?anyerror, error.Canceled), session.failure());
+        // The transport would take more, and the session gives it none: nothing is sealed twice.
+        try expect.failure(error.WriteFailed, session.writer().flush());
+        try expect.failure(error.WriteFailed, session.writer().writeAll(&@as([300]u8, @splat('x'))));
+        try expect.failure(error.WriteFailed, session.keyUpdate(false));
+        try expect.failure(error.WriteFailed, session.finish());
+        try expect.equalSlices(u8, "", peer.received.items);
+        try expect.equal(takes, peer.input.items.len);
+        try std.testing.expect(!peer.close_notify and peer.alert == null);
+        try peer.send("receipt");
+        var line: [8]u8 = undefined;
+        try expect.equalSlices(u8, "receipt", line[0..try session.reader().readSliceShort(line[0..7])]);
+    }
+}
+
 /// A transport that keeps what is written to it and ends its reads.
 const RecordingTransport = struct {
     reader: std.Io.Reader = .{ .vtable = &.{ .stream = stream }, .buffer = &.{}, .seek = 0, .end = 0 },

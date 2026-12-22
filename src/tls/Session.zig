@@ -13,8 +13,14 @@
 //! or as it lets the lock go, so neither end can wait on the other's reader. The transport's reader is
 //! the reading task's alone, its writer is used under the write lock. Two tasks may not read at
 //! once, nor two write at once; `rebind` and `deinit` run with neither. `info`, `diagnostics`,
-//! `closeNotified`, `failure` and `exportKeyingMaterial` may be called from either task. The
-//! session stores `io` for the entropy and clock requests and for the adapters' vtables; open it
+//! `closeNotified`, `failure` and `exportKeyingMaterial` may be called from either task.
+//!
+//! A transport write that fails or is canceled ends the session's writing: how much of the sealed
+//! records the transport took is not known, so nothing more is sealed or sent, and every later
+//! write, flush, key update or `finish` is `WriteFailed` with the first cause in `failure`. What
+//! the peer sent can still be read.
+//!
+//! The session stores `io` for the entropy and clock requests and for the adapters' vtables; open it
 //! in place and do not move it afterwards.
 const std = @import("std");
 const aegis = @import("aegis");
@@ -241,6 +247,8 @@ reading: aegis.BlockingGuarded(*std.Io.Reader),
 /// The transport's writer, held by whichever task writes to the connection's write half or to
 /// the transport.
 writing: aegis.BlockingGuarded(*std.Io.Writer),
+/// Whether a transport write failed, under the write lock: nothing is sealed or sent after it.
+write_failed: bool = false,
 reader_interface: std.Io.Reader,
 writer_interface: std.Io.Writer,
 
@@ -650,11 +658,13 @@ fn transportFailedWith(session: *Session, err: anyerror) error{ReadFailed} {
 
 /// A transport read or write that failed: the end's cause is recorded (the interface's error where
 /// the end records none), and a cancel comes out as `error.Canceled`, which owes the peer nothing.
+/// A failed write, reported under the write lock, is the last.
 fn transportFailed(session: *Session, err: error{ ReadFailed, WriteFailed }) (@TypeOf(err) || std.Io.Cancelable) {
     const cause = switch (err) {
         error.ReadFailed => session.input_end.failure(),
         error.WriteFailed => session.output_end.failure(),
     };
+    if (err == error.WriteFailed) session.write_failed = true;
     session.noteFailure(cause orelse err);
     if (cause) |c| if (c == error.Canceled) return error.Canceled;
     return err;
@@ -783,13 +793,14 @@ fn pushHandshake(session: *Session, always: bool) OpenError!bool {
     defer writing.deinit(session.io);
     const output = writing.value().*;
     const wrote = try session.flushOutput(output);
-    if (wrote or always) output.flush() catch return session.transportFailed(error.WriteFailed);
+    if (wrote or always) try session.flushTransport(output);
     return wrote;
 }
 
 /// Moves committed ciphertext to the transport writer. Returns whether any moved.
 fn flushOutput(session: *Session, output: *std.Io.Writer) OpenError!bool {
     @setRuntimeSafety(true);
+    if (session.write_failed) return error.WriteFailed;
     const pending = session.conn.output();
     if (pending.len == 0) return false;
     output.writeAll(pending) catch return session.transportFailed(error.WriteFailed);
@@ -797,10 +808,16 @@ fn flushOutput(session: *Session, output: *std.Io.Writer) OpenError!bool {
     return true;
 }
 
+/// Flushes the transport writer.
+fn flushTransport(session: *Session, output: *std.Io.Writer) OpenError!void {
+    if (session.write_failed) return error.WriteFailed;
+    output.flush() catch return session.transportFailed(error.WriteFailed);
+}
+
 /// Moves committed ciphertext to the transport and flushes it.
 fn pushOutput(session: *Session, output: *std.Io.Writer) OpenError!void {
     @setRuntimeSafety(true);
-    if (try session.flushOutput(output)) output.flush() catch return session.transportFailed(error.WriteFailed);
+    if (try session.flushOutput(output)) try session.flushTransport(output);
 }
 
 /// What the read half owes the peer, written by the reading task when the write lock is free;
@@ -992,16 +1009,14 @@ fn flushLocked(session: *Session, output: *std.Io.Writer) std.Io.Writer.Error!vo
         session.noteFailure(err);
         return error.WriteFailed;
     };
-    output.flush() catch {
-        session.noteFailure(session.output_end.failure() orelse error.WriteFailed);
-        return error.WriteFailed;
-    };
+    session.flushTransport(output) catch return error.WriteFailed;
     // Idle until the next write: no output buffer held.
     session.conn.trimOutput();
 }
 
 fn sendAll(session: *Session, output: *std.Io.Writer, bytes: []const u8) !void {
     @setRuntimeSafety(true);
+    if (session.write_failed) return error.WriteFailed;
     var rest = bytes;
     while (rest.len != 0) {
         const n = session.conn.send(rest) catch |err| {
@@ -1031,7 +1046,7 @@ pub fn requestCertificate(session: *Session) RequestError!u64 {
     try session.flushLocked(output);
     const number = try session.conn.requestCertificate();
     _ = try session.flushOutput(output);
-    try output.flush();
+    try session.flushTransport(output);
     return number;
 }
 
@@ -1054,7 +1069,7 @@ pub fn keyUpdate(session: *Session, request_peer: bool) KeyUpdateError!void {
     try session.flushLocked(output);
     try session.conn.keyUpdate(request_peer);
     _ = try session.flushOutput(output);
-    try output.flush();
+    try session.flushTransport(output);
 }
 
 /// Sends close_notify and flushes, as the writing task. Reading may continue until the peer
@@ -1066,7 +1081,7 @@ pub fn finish(session: *Session) FinishError!void {
     try session.flushLocked(output);
     try session.conn.finish();
     _ = try session.flushOutput(output);
-    try output.flush();
+    try session.flushTransport(output);
 }
 
 test {
