@@ -1802,8 +1802,7 @@ fn expire(self: *Datagram, flight: *Outgoing, now: std.Io.Timestamp) Error!void 
     if (flight.transmitting) return;
     const when = flight.deadline orelse return;
     if (now.compare(.lt, when)) return;
-    flight.retransmissions += 1;
-    if (flight.retransmissions > self.timing.retransmissions) {
+    if (flight.retransmissions >= self.timing.retransmissions) {
         // A handshake gives up; after it, a flight whose ACK never came (the final flight, a
         // ticket, a key update, a connection ID message) is only given up on: the association
         // is established.
@@ -1811,6 +1810,7 @@ fn expire(self: *Datagram, flight: *Outgoing, now: std.Io.Timestamp) Error!void 
         self.dropFlight(flight);
         return;
     }
+    flight.retransmissions += 1; // below the limit, so below 255
     flight.backoff = shorter(Span.fromIoDuration(flight.backoff, .exact).saturatingMul(2), self.timing.max);
     flight.deadline = null;
     flight.early = false;

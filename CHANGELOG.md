@@ -6,6 +6,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Fixed
 
+- DTLS: `Timing.retransmissions` may be any value it can hold: at 255 a silent peer ends the handshake with
+  `HandshakeTimeout`, as at every other limit.
 - A `Session`'s writer seals the slices of one vectored or repeated write together, in its own buffer or 1 KiB at a
   time where that is shorter: `splatByteAll` and `writeVecAll` made a record of every byte and every slice.
 - A `Session` read canceled while it answers the peer (a signer, an entropy draw or a verifier that was canceled)

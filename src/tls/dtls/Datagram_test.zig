@@ -649,6 +649,23 @@ test "C8 setTiming rescales the running retransmission timer" {
     try expect.equal(std.Io.Duration.fromMilliseconds(250), client.timing.initial);
 }
 
+test "C8 a client goes on for as many retransmissions as its timing names, 255 of them too, then gives up" {
+    for ([_]u8{ 0, 1, 255 }) |limit| {
+        var lonely = try Datagram.client(gpa, .{ .identity = .none, .verify = .none, .timing = .{ .initial = .fromMilliseconds(100), .max = .fromSeconds(1), .retransmissions = limit } });
+        defer lonely.deinit();
+        var buffer: [2048]u8 = @splat(0x5a);
+        while (lonely.request()) |request| try lonely.provide(request.token, .{ .entropy = buffer[0..request.service.entropy] });
+        var now: std.Io.Timestamp = .fromNanoseconds(0);
+        var sent: usize = 0;
+        while (lonely.phase() == .handshaking) {
+            while (lonely.send(&buffer, now) catch null) |_| sent += 1;
+            now = lonely.timeout() orelse break;
+        }
+        try expect.equal(@as(?Datagram.Error, error.HandshakeTimeout), lonely.failure());
+        try expect.equal(@as(usize, limit) + 1, sent);
+    }
+}
+
 test "C8 setTiming rescales a waiting ACK" {
     // An ACK waits a quarter of the retransmission wait: a new first wait moves it with the rest
     // (BoGo's DTLS-Retransmit-PartialProgress-Server-SetTimeout).
