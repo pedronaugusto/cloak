@@ -22,7 +22,7 @@ patch release never breaks.
 
 ## Usage
 
-Load trust before traffic, freeze it, and verify chains against the snapshot. The time and the identity are always said; a client's or a signer's chain, which has no name to check, says `.identity = .none`:
+Load trust before traffic, freeze it, and verify chains against the snapshot. The time and the identity are always said; a client's or a signer's chain, which has no name to check, says `.identity = .none` and its `.purpose`:
 
 <!-- BEGIN GENERATED zig build docs -- usage -->
 ```zig

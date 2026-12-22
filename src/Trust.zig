@@ -418,8 +418,10 @@ pub const Snapshot = struct {
 
     /// Checks a chain against this snapshot: by the portable verifier, or, for the system's policy
     /// on macOS and Windows, by the system's verifier on the calling task and then the portable one
-    /// over the path it chose, with the snapshot's own roots trusted besides. The snapshot is
-    /// borrowed for the call; the result is the caller's, to `deinit`.
+    /// over the path it chose, with the snapshot's own roots trusted besides. A chain refused under the
+    /// system's policy, by a snapshot with no roots of its own, is `NoTrustedPath` whatever the reason,
+    /// or `InvalidValidity` once its receipt has expired. The snapshot is borrowed for the call; the
+    /// result is the caller's, to `deinit`.
     pub fn verify(s: Snapshot, gpa: std.mem.Allocator, options: VerifyOptions) VerifyError!types.Verification {
         @setRuntimeSafety(true);
         return s.judge(gpa, .{
