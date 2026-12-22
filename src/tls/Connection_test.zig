@@ -752,6 +752,32 @@ fn allocationLifetime(gpa: std.mem.Allocator) !void {
     try pair.flush();
 }
 
+test "C2 a server that completes a handshake names what its client asked for, whichever allocation fails" {
+    const Duo = @import("../testing/Duo.zig");
+    const gpa = std.testing.allocator;
+    for ([_]@import("crypto/Suite.zig").Version{ .tls13, .tls12 }) |version| {
+        var at: usize = 0;
+        while (true) : (at += 1) {
+            // Fails that allocation and every one after it.
+            var failing: std.testing.FailingAllocator = .init(gpa, .{ .fail_index = at });
+            const duo = Duo.init(gpa, .{ .server_gpa = failing.allocator(), .client_max = version }) catch |err| {
+                if (err != error.OutOfMemory) return err;
+                continue;
+            };
+            defer duo.deinit();
+            duo.handshake() catch |err| {
+                if (!failing.has_induced_failure) return err;
+                continue;
+            };
+            const info = duo.server.info().?;
+            try expect.equal(version, info.version);
+            try std.testing.expectEqualStrings("example.com", info.server_name);
+            if (!failing.has_induced_failure) break;
+        }
+        try std.testing.expect(at != 0);
+    }
+}
+
 const receive_examples = [_][]const u8{ "\x16\x03\x03\x00\x01\x00", "\x15\x03\x03\x00\x02\x02\x28", "\x17\x03\x03\x00\x20xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "\x14\x03\x03\x00\x01\x01\x16\x03\x03\xff\xff" };
 
 test "C2 connection takes odd records after a hello without connecting or surfacing plaintext" {

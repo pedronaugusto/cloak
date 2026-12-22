@@ -250,6 +250,7 @@ retried: bool = false,
 answered: bool = false,
 ccs_sent: bool = false,
 app_read: ?Traffic = null,
+/// The client's server name, kept for `info` when the connection is established; owned.
 server_name_copy: []const u8 = &.{},
 /// The handshake resumed a session from a ticket.
 resumed: bool = false,
@@ -1754,7 +1755,7 @@ fn onFinished(self: *Server, msg: []const u8, epoch: Epoch, boundary: bool) Clie
     emit.* = .{ .secret = .{ .direction = .read, .epoch = .application, .traffic = undefined } };
     self.app_read.?.moveInto(&emit.secret.traffic);
     self.app_read = null;
-    self.established = true;
+    try self.establish();
     // A provisioned key authenticates the client; otherwise only a fully verified certificate does.
     self.authenticated = self.external or (self.authenticated and self.options.client_verify != .none);
     try self.issueTickets();
@@ -1849,13 +1850,18 @@ fn onKeyUpdate(self: *Server, msg: []const u8, epoch: Epoch, boundary: bool) Cli
 
 // ---------------------------------------------------------------- results
 
+/// The client's Finished checked: the connection is established, and what `info` lends past the
+/// scratch is its own.
+pub fn establish(self: *Server) std.mem.Allocator.Error!void {
+    const scratch = self.scratch.?;
+    self.server_name_copy = try self.gpa.dupe(u8, scratch.server_name[0..scratch.server_name_len]);
+    self.established = true;
+}
+
 /// Releases handshake scratch once the connection is established and every output was read.
 pub fn settle(self: *Server) void {
     @setRuntimeSafety(true);
     if (!self.established or self.pending()) return;
-    const scratch = self.scratch orelse return;
-    // The negotiated name outlives the scratch only through `info`, which borrows the credentials.
-    self.server_name_copy = self.gpa.dupe(u8, scratch.server_name[0..scratch.server_name_len]) catch &.{};
     self.releaseScratch();
     if (self.held.len != 0) {
         self.gpa.free(self.held);
@@ -1871,7 +1877,7 @@ pub fn info(self: *const Server) ?Info {
         .suite = if (self.suite12) |suite| suites.Suite.from12(suite) else suites.Suite.from13(self.suite.?),
         .group = self.group,
         .alpn = self.alpn,
-        .server_name = if (self.scratch) |scratch| scratch.server_name[0..scratch.server_name_len] else self.server_name_copy,
+        .server_name = self.server_name_copy,
         .peer_authenticated = self.authenticated,
         .peer_parameters = self.peer_parameters,
         .resumed = self.resumed,

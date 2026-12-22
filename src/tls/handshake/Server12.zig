@@ -631,7 +631,7 @@ fn onFinished(self: anytype, msg: []const u8, epoch: Epoch, boundary: bool) Erro
             }
         },
     }
-    self.established = true;
+    try self.establish();
     // A provisioned key authenticated the client whatever the certificate policy.
     self.authenticated = self.authenticated and (self.external or self.options.client_verify != .none);
     try self.push(.complete);

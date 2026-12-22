@@ -98,6 +98,8 @@ pub const Options = struct {
     server_psk_only: bool = false,
     /// What the client connection allocates from, to measure it; the harness's own otherwise.
     client_gpa: ?std.mem.Allocator = null,
+    /// What the server connection allocates from, likewise.
+    server_gpa: ?std.mem.Allocator = null,
     /// Raw public keys (RFC 7250): the server's credentials (its certificate's, or the raw key of
     /// the same key alone, or the raw key first and the certificate after), the pins the client
     /// trusts the server's key by, the client's credential as a raw key, and the pins the server
@@ -294,7 +296,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Duo {
         .keep_peer_leaf = options.keep_peer_leaf,
     });
     errdefer self.client.deinit();
-    self.server = try Connection.server(gpa, .{
+    self.server = try Connection.server(options.server_gpa orelse gpa, .{
         .credentials = if (options.server_psk_only) &.{} else switch (options.server_raw) {
             .none => self.credentials(),
             .only => &.{.{ .identity = self.raw_identity.?, .scts = options.server_scts }},
