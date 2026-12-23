@@ -12,6 +12,51 @@ test "public Ed25519 signature verifies possession and rejects changed messages"
     try expect.failure(error.InvalidSignature, S.verify(.{ .ed25519 = &pk }, .ed25519, "other", &bytes));
 }
 
+test "an Ed25519 verification decodes the key alone, and refuses a commitment of x = 0 whose equation holds" {
+    const E = @import("../crypto/edwards25519.zig");
+    const work = @import("../crypto/work.zig");
+    const one: [32]u8 = .{1} ++ @as([31]u8, @splat(0));
+    const zero: [32]u8 = @splat(0);
+    const scalar: [32]u8 = @as([31]u8, @splat(0x5a)) ++ .{0x05};
+    const r: [32]u8 = @as([31]u8, @splat(0x33)) ++ .{0x07};
+    var plain: [32]u8 = undefined;
+    E.base(&plain, &scalar);
+    // The same key with the point of order 2 added: [k] of it is that point for an odd k.
+    var mixed: [32]u8 = undefined;
+    E.mulDoubleBasePublic(&mixed, &one, &E.decode(&E.Affine.order_two_encoding).?, &scalar);
+    var held = [_]usize{ 0, 0, 0 };
+    for (0..64) |i| {
+        const message = [_]u8{@truncate(i)};
+        inline for (.{ &plain, &plain, &mixed }, .{ null, &E.Affine.identity_encoding, &E.Affine.order_two_encoding }, 0..) |key, commitment, which| {
+            var signature: [64]u8 = undefined;
+            if (comptime which == 0) E.base(signature[0..32], &r) else signature[0..32].* = commitment.*;
+            var wide: [64]u8 = undefined;
+            var hash = std.crypto.hash.sha2.Sha512.init(.{});
+            hash.update(signature[0..32]);
+            hash.update(key);
+            hash.update(&message);
+            hash.final(&wide);
+            const k = E.reduce64(&wide);
+            // S = k a + r, or k a: [S]B - [k]A is the commitment, where k is odd for the last.
+            signature[32..].* = E.mulAdd(&k, &scalar, if (which == 0) &r else &zero);
+            var found: [32]u8 = undefined;
+            E.mulDoubleBasePublic(&found, &k, &E.decode(key).?.neg(), signature[32..]);
+            if (!std.mem.eql(u8, &found, signature[0..32])) continue;
+            held[which] += 1;
+            var counts: work.Counts = .{};
+            work.observe(&counts);
+            defer work.observe(null);
+            const verdict = S.verify(.{ .ed25519 = key }, .ed25519, &message, &signature);
+            if (which == 0) try verdict else try expect.failure(error.InvalidSignature, verdict);
+            try expect.equal(@as(usize, 1), counts.ed25519_decodings);
+        }
+    }
+    // Each equation held, the last for the odd k among 64.
+    try expect.equal(@as(usize, 64), held[0]);
+    try expect.equal(@as(usize, 64), held[1]);
+    try std.testing.expect(held[2] > 8 and held[2] < 56);
+}
+
 test "F09 catalogue_rsa_signature_full_encoding (modern public certificate signature vectors including full PSS padding)" {
     const C = @import("../certificate.zig");
     inline for (.{ "p256", "p384", "ed25519", "rsa2048", "rsa3072", "rsa4096", "rsa2048-pss0", "rsa2048-pss32", "rsa2048-pss48", "rsa3072-pss0", "rsa3072-pss32", "rsa3072-pss48", "rsa4096-pss0", "rsa4096-pss32", "rsa4096-pss48" }) |name| {

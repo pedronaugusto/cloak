@@ -46,15 +46,19 @@ pub fn verify(key: A.PublicKey, algorithm: A.Signature, message: []const u8, sig
     }
 }
 /// RFC 8032 5.1.7, cofactorless (std's `verifyStrict`, RFC 8032's "[S]B = R + [k]A"): S below L,
-/// A and R decoded and neither of x = 0, and R's bytes the encoding of [S]B - [k]A. A key whose
-/// y is not below p is a bad key; every other failure is a bad signature.
+/// A decoded, and R's bytes the encoding of [S]B - [k]A, neither of the two of x = 0. R is not
+/// decoded: bytes that name no point, or one by another spelling, are the encoding of none. A key
+/// whose y is not below p is a bad key; every other failure is a bad signature.
 fn ed25519(key: *const [32]u8, message: []const u8, signature: *const [64]u8) Error!void {
     if (!edwards25519.isCanonicalY(key)) return error.InvalidPublicKey;
     const s = signature[32..64];
     if (!edwards25519.isCanonical(s)) return error.InvalidSignature;
     const a = edwards25519.decode(key) orelse return error.InvalidSignature;
-    const r = edwards25519.decode(signature[0..32]) orelse return error.InvalidSignature;
-    if (a.xIsZero() or r.xIsZero()) return error.InvalidSignature;
+    if (a.xIsZero()) return error.InvalidSignature;
+    // The points of x = 0 are (0, 1) and (0, -1), each with one encoding.
+    inline for (.{ &edwards25519.Affine.identity_encoding, &edwards25519.Affine.order_two_encoding }) |encoding| {
+        if (std.mem.eql(u8, encoding, signature[0..32])) return error.InvalidSignature;
+    }
     var wide: [64]u8 = undefined;
     var hash = std.crypto.hash.sha2.Sha512.init(.{});
     hash.update(signature[0..32]);

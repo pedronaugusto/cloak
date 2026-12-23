@@ -17,6 +17,7 @@ const aegis = @import("aegis");
 const Secret = @import("aegis").Secret;
 const s2n = @import("field.zig").s2n;
 const Fe = @import("field.zig").curve25519.Fe;
+const work = @import("work.zig");
 const Montgomery = @import("field.zig").Montgomery;
 
 pub const encoded_length = 32;
@@ -39,6 +40,9 @@ pub const Affine = struct {
 
     /// The encoding of the identity, (0, 1).
     pub const identity_encoding: [encoded_length]u8 = .{1} ++ @as([encoded_length - 1]u8, @splat(0));
+
+    /// The encoding of (0, -1), the point of order 2: p - 1.
+    pub const order_two_encoding: [encoded_length]u8 = .{0xec} ++ @as([encoded_length - 2]u8, @splat(0xff)) ++ .{0x7f};
 
     /// RFC 8032 5.1.2: y, with x's low bit as the top bit.
     pub fn encode(a: *const Affine) [encoded_length]u8 {
@@ -72,6 +76,7 @@ pub fn base(out: *[encoded_length]u8, scalar: *const [32]u8) void {
 /// RFC 8032 5.1.3: the point an encoding names, or null when y is not below p, no x exists,
 /// or x is zero with the sign bit set.
 pub fn decode(bytes: *const [encoded_length]u8) ?Affine {
+    work.count(.ed25519_decodings);
     return With(backend, null).decode(bytes);
 }
 

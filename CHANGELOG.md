@@ -50,6 +50,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   where it computed one for each window of the scalar, about an eighth of its field products.
 - A P-384 or P-521 signature is verified with the generator's multiples 1 to 127 as constants, 15 KB of them for the
   two curves, where each verification computed eight of its own and added more often.
+- An Ed25519 signature is verified without decoding its commitment, a field square root whose result the comparison
+  that follows already decides.
 
 ### Fixed
 

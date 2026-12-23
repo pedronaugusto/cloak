@@ -16,6 +16,8 @@ pub const Counts = struct {
     point_doublings: usize = 0,
     /// Tables of a point's odd multiples computed for a public walk.
     odd_tables: usize = 0,
+    /// Ed25519 points decoded, a field square root each.
+    ed25519_decodings: usize = 0,
 };
 
 threadlocal var observer: ?*Counts = null;
