@@ -16,9 +16,10 @@
 //! One operation:
 //! 1. Blinding: r is drawn by SHAKE256 from a caller seed, a secret the key derives from its
 //!    factors and the message, so a weak seed alone does not make r predictable; the message
-//!    becomes m * r^e mod n.
-//! 2. Each half raises the blinded message reduced mod p (and q) to dp (dq), then multiplies by
-//!    r^-1 mod p (q), computed as r^(p-2) by the same constant-time exponentiation (Fermat).
+//!    becomes mb = m * r^e mod n, by way of u = m * r^(e-1) mod n.
+//! 2. Each half raises mb reduced mod p (and q) to dp - 1 (dq - 1), then multiplies by u, which
+//!    takes r out again with no inverse: mb^(dp-1) * u = m^dp * r^(e*dp-1) = m^dp mod p, for
+//!    e * dp = 1 mod p - 1. What is exponentiated is mb alone, uniform as r is.
 //! 3. Garner recombination: s = sq + q * (qinv * (sp - sq) mod p), all in constant time.
 //! 4. Fault check on the exact bytes to be released: they must encode a value below n whose
 //!    e-th power mod n is m. A result that fails it is never written out.
@@ -28,6 +29,7 @@ const aegis = @import("aegis");
 const builtin = @import("builtin");
 const ct = @import("field.zig").Montgomery;
 const bignum = @import("field.zig").bignum;
+const work = @import("work.zig");
 const Secret = aegis.Secret;
 /// RSA key generation (FIPS 186-5 A.1.3), on these moduli.
 pub const keygen = @import("rsa/keygen.zig");
@@ -237,16 +239,18 @@ pub const Modulus = struct {
     /// `out = base^exponent` in Montgomery form for a secret `exponent` of `len` limbs: fixed
     /// four-bit windows from the top over all 64 * len bits, each window's multiple chosen by a
     /// scan of the whole table.
+    /// `out` may alias `base` or `exponent`: it is written last.
     pub fn powSecret(self: *const Modulus, out: []u64, base: []const u64, exponent: []const u64) void {
         @setRuntimeSafety(true);
+        work.count(.secret_walks);
         const len = self.len;
         var owner: Secret(struct { table: [16][max_half]u64, acc: [max_half]u64, chosen: [max_half]u64, window: u64 }) = .init(undefined);
         defer owner.deinit();
-        const work = owner.exposeMut();
-        const table = &work.table;
-        const acc = &work.acc;
-        const chosen = &work.chosen;
-        const window = &work.window;
+        const walk = owner.exposeMut();
+        const table = &walk.table;
+        const acc = &walk.acc;
+        const chosen = &walk.chosen;
+        const window = &walk.window;
         aegis.assert.invariant(len <= max_half, "a CRT half fits its buffers");
         // table[i] = base^i: table[0] is R mod m, the form of one.
         var one: Limbs = @splat(0);
@@ -322,9 +326,6 @@ pub const PrivateKey = struct {
     dp: Limbs,
     dq: Limbs,
     qinv: Limbs,
-    /// p - 2 and q - 2, the inversion exponents.
-    p2: Limbs,
-    q2: Limbs,
     e: u64,
     /// The modulus in bytes and bits: the result's length and the PSS encoding's width.
     size: usize,
@@ -353,12 +354,6 @@ pub const PrivateKey = struct {
         try decode(out.dp[0..half], dp);
         try decode(out.dq[0..half], dq);
         try decode(out.qinv[0..half], qinv);
-        var two: Limbs = @splat(0);
-        two[0] = 2;
-        var borrow: u1 = 0;
-        for (0..half) |i| out.p2[i], borrow = subb(out.p.m[i], two[i], borrow);
-        borrow = 0;
-        for (0..half) |i| out.q2[i], borrow = subb(out.q.m[i], two[i], borrow);
         var xof_owner: Secret(std.crypto.hash.sha3.Shake256) = .init(.init(.{}));
         defer xof_owner.deinit();
         const xof = xof_owner.exposeMut();
@@ -390,8 +385,8 @@ pub const PrivateKey = struct {
         const s = owner.exposeMut();
         try key.blind(m_bytes, seed, s);
 
-        key.crtHalf(&key.p, &key.dp, &key.p2, s, s.sp[0..h]);
-        key.crtHalf(&key.q, &key.dq, &key.q2, s, s.sq[0..h]);
+        key.crtHalf(&key.p, &key.dp, s, s.sp[0..h]);
+        key.crtHalf(&key.q, &key.dq, s, s.sq[0..h]);
         switch (fault) {
             .none => {},
             .p_half => s.sp[0] ^= 1,
@@ -443,8 +438,8 @@ pub const PrivateKey = struct {
         @memcpy(out, bytes);
     }
 
-    /// Fills `s.m` with the message, `s.r` with a fresh blinding value r and `s.mb` with
-    /// m * r^e mod n, all plain.
+    /// Fills `s.m` with the message, `s.u` with m * r^(e-1) mod n for a fresh blinding value r
+    /// and `s.mb` with m * r^e mod n, all plain; `s.r` with r in Montgomery form.
     fn blind(key: *const PrivateKey, m_bytes: []const u8, seed: *const [seed_length]u8, s: *Scratch) Error!void {
         @setRuntimeSafety(true);
         const n = &key.n;
@@ -470,25 +465,28 @@ pub const PrivateKey = struct {
         xof.squeeze(draw[0 .. (l + 1) * 8]);
         for (0..l + 1) |i| s.wide[i] = std.mem.readInt(u64, draw[i * 8 ..][0..8], .little);
         n.reduce(s.r[0..l], s.wide[0 .. l + 1]);
-        // mb = m * r^e mod n, plain.
+        // u = m * r^(e-1) and mb = u * r mod n, both plain; e is at least 3.
         n.mul(s.t[0..l], s.m[0..l], n.rr[0..l]);
-        n.powPublic(s.u[0..l], s.r[0..l], key.e);
+        n.powPublic(s.u[0..l], s.r[0..l], key.e - 1);
         n.mul(s.t[0..l], s.t[0..l], s.u[0..l]);
+        n.reduce(s.u[0..l], s.t[0..l]);
+        n.mul(s.t[0..l], s.t[0..l], s.r[0..l]);
         n.reduce(s.mb[0..l], s.t[0..l]);
-        // r plain, for its inverses mod p and q.
-        n.reduce(s.r[0..l], s.r[0..l]);
     }
 
-    /// One CRT half: `out = (mb mod m)^d * (r mod m)^-1 mod m`, in Montgomery form.
-    fn crtHalf(key: *const PrivateKey, m: *const Modulus, d: *const Limbs, minus_two: *const Limbs, s: *Scratch, out: []u64) void {
+    /// One CRT half: `out = (mb mod m)^(d - 1) * (u mod m) mod m`, in Montgomery form.
+    fn crtHalf(key: *const PrivateKey, m: *const Modulus, d: *const Limbs, s: *Scratch, out: []u64) void {
         @setRuntimeSafety(true);
         const l = key.n.len;
         const h = m.len;
-        // mb < n = pq and the other factor is below R_m, so mb < m * R_m.
+        // mb and u are below n = pq and the other factor is below R_m, so both are below m * R_m.
         m.toMontgomery(s.x[0..h], s.mb[0..l]);
-        m.powSecret(s.y[0..h], s.x[0..h], d[0..h]);
-        m.toMontgomery(s.x[0..h], s.r[0..l]);
-        m.powSecret(s.x[0..h], s.x[0..h], minus_two[0..h]);
+        // e * d = 1 mod the even m - 1, so d is odd and d - 1 is d without its low bit. The
+        // exponent is walked at its full width as d would be.
+        @memcpy(s.y[0..h], d[0..h]);
+        s.y[0] &= ~@as(u64, 1);
+        m.powSecret(s.y[0..h], s.x[0..h], s.y[0..h]);
+        m.toMontgomery(s.x[0..h], s.u[0..l]);
         m.mul(out, s.y[0..h], s.x[0..h]);
     }
 };
@@ -523,7 +521,7 @@ pub fn blindingForTest(key: *const PrivateKey, m: []const u8, seed: *const [seed
     defer owner.deinit();
     const s = owner.exposeMut();
     try key.blind(m, seed, s);
-    @memcpy(r, s.r[0..key.n.len]);
+    key.n.reduce(r, s.r[0..key.n.len]);
     @memcpy(mb, s.mb[0..key.n.len]);
 }
 

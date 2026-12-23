@@ -892,9 +892,10 @@ the factor's full width, every window's multiple read by a masked scan of the wh
 on 64-bit limbs at the key's public widths with masked conditional subtractions, so the
 instructions and addresses depend only on the key's size. The message is blinded first,
 m r^e with r drawn by SHAKE256 from 32 bytes of the noise, a secret the key derives from
-its factors and the message, and r^-1 is taken in each half by Fermat with the same
-exponentiation; Garner recombines the halves. A fault in either half would give the
-factors away (Bellcore), so every result is checked against the public key on the exact
+its factors and the message. Each half raises m r^e to dp - 1 (dq - 1) and multiplies by
+m r^(e-1), which came on the way to m r^e: the product is m^dp, since e dp = 1 modulo p - 1,
+so r is taken out with no inverse and one secret exponentiation a half. Garner recombines
+the halves. A fault in either half would give the factors away (Bellcore), so every result is checked against the public key on the exact
 bytes to be released: they must encode a value below n whose e-th power is the encoded
 message, and nothing is written otherwise. The check costs a public exponentiation, a
 small share of the private one. The rest of the 96 noise bytes is the PSS salt;

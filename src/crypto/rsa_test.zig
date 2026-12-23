@@ -2,6 +2,7 @@ const std = @import("std");
 const expect = @import("shakedown").expect;
 const rsa = @import("rsa.zig");
 const testdata = @import("testdata");
+const work = @import("work.zig");
 const Modulus = std.crypto.ff.Modulus(4096);
 
 /// openssl-generated two-prime keys (PKCS#1 DER). 2056 bits gives an n of 33 limbs and factors
@@ -103,6 +104,40 @@ test "RSA blinding never changes the result" {
     m[255] -= 1;
     try key.private(&m, &@as([32]u8, @splat(9)), &first);
     try expect.equalSlices(u8, &m, &first);
+}
+
+test "RSA takes one secret exponentiation for each factor, blinding and unblinding among them" {
+    inline for (keys) |der| {
+        var key: rsa.PrivateKey = undefined;
+        const k = try load(der, &key);
+        var m: [rsa.max_bytes]u8 = @splat(0x17);
+        m[0] = 1;
+        var out: [rsa.max_bytes]u8 = undefined;
+        var counts: work.Counts = .{};
+        work.observe(&counts);
+        defer work.observe(null);
+        try key.private(m[0..k.n.len], &@as([32]u8, @splat(5)), out[0..k.n.len]);
+        try expect.equal(@as(usize, 2), counts.secret_walks);
+    }
+}
+
+test "RSA private operation of a message a factor divides" {
+    // m = 0 mod p, where the half is zero and nothing has an inverse.
+    inline for (keys) |der| {
+        var key: rsa.PrivateKey = undefined;
+        const k = try load(der, &key);
+        const n = try Modulus.fromBytes(k.n, .big);
+        for ([_][]const u8{ k.p, k.q }) |factor| {
+            var m: [rsa.max_bytes]u8 = @splat(0);
+            @memcpy(m[k.n.len - factor.len ..][0..factor.len], factor);
+            var ours: [rsa.max_bytes]u8 = undefined;
+            try key.private(m[0..k.n.len], &@as([32]u8, @splat(6)), ours[0..k.n.len]);
+            const expected = try n.powWithEncodedExponent(try Modulus.Fe.fromBytes(n, m[0..k.n.len], .big), k.d, .big);
+            var theirs: [rsa.max_bytes]u8 = undefined;
+            try expected.toBytes(theirs[0..k.n.len], .big);
+            try expect.equalSlices(u8, theirs[0..k.n.len], ours[0..k.n.len]);
+        }
+    }
 }
 
 test "RSA private operation rejects a message at or above n and a wrong length" {

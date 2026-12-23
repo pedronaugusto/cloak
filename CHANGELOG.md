@@ -39,6 +39,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `Limits.output`, where the buffer doubled as each was sealed and copied those before it.
 - A small write that overflows a `Session`'s write buffer fills it, sends it as one record and leaves its rest there
   until the next overflow or flush, where the piece went out at once as a second, short record.
+- An RSA signature or decryption takes one secret exponentiation for each factor, where it took two: the second
+  inverted the blinding value, which now comes out with a product.
 
 ### Fixed
 

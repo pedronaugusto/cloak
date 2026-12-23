@@ -1,0 +1,30 @@
+//! Counts of the work the kernels do, which tests read to hold an operation to what it claims:
+//! how many exponentiations, doublings or decodings one takes. A count never holds a value, only
+//! how often a step ran, which the instruction trace shows already. The observer belongs to the
+//! test that installs it, and each thread has its own. Outside test builds every call compiles to
+//! nothing.
+const builtin = @import("builtin");
+
+pub const Counts = struct {
+    /// RSA's exponentiations by a secret exponent, at a factor's width.
+    secret_walks: usize = 0,
+};
+
+threadlocal var observer: ?*Counts = null;
+
+/// Counts this thread's work into `counts` until the next call; null ends it.
+pub fn observe(counts: ?*Counts) void {
+    if (builtin.is_test) observer = counts;
+}
+
+/// One more of `what`.
+pub inline fn count(comptime what: @EnumLiteral()) void {
+    add(what, 1);
+}
+
+/// `n` more of `what`.
+pub inline fn add(comptime what: @EnumLiteral(), n: usize) void {
+    if (builtin.is_test and !@inComptime()) if (observer) |counts| {
+        @field(counts, @tagName(what)) += n;
+    };
+}
