@@ -18,6 +18,8 @@ pub const Counts = struct {
     odd_tables: usize = 0,
     /// Ed25519 points decoded, a field square root each.
     ed25519_decodings: usize = 0,
+    /// Checks that an Ed25519 key has no small-order component, a point multiplication each.
+    subgroup_checks: usize = 0,
     /// Digests of a server's client-certificate policy, evidence and pins among it.
     ticket_policies: usize = 0,
 };

@@ -349,6 +349,9 @@ pub const Scratch = struct {
     /// RFC 9345: the client's delegated credential (in `held`) and, once checked, its key.
     delegated: ?[]const u8 = null,
     delegated_key: ?Delegation.Checked = null,
+    /// The key of the peer's verified leaf, in `held`: kept from the check that it may sign, so its
+    /// CertificateVerify parses nothing again. Null where no chain was verified.
+    leaf_key: ?certificates.certificate.PublicKey = null,
 };
 
 /// Encrypted Client Hello on the server: whether the first hello's ECH decrypted, the HPKE
@@ -619,9 +622,10 @@ pub fn provideVerification(self: *Server, token: types.Token, receipt: *const ty
     if (self.established) return self.post_auth.?.provideVerification(token, receipt, self.postPolicy());
     if (self.need_now != .verify) return error.UnexpectedService;
     receipt.check(self.verification(token)) catch return error.VerificationRejected;
-    if (!try Possession.signs(receipt.path[0])) return error.KeyUsage;
-    if (self.options.require_pq_auth and !Possession.postQuantumPath(receipt.path)) return error.PqAuthenticationRequired;
     const scratch = self.scratch.?;
+    // The path's leaf is the chain's, byte for byte, and the chain is held until the key signed.
+    scratch.leaf_key = try Possession.signer(scratch.chain[0]) orelse return error.KeyUsage;
+    if (self.options.require_pq_auth and !Possession.postQuantumPath(receipt.path)) return error.PqAuthenticationRequired;
     if (scratch.delegated) |bytes| {
         const view = Delegation.parse(bytes) catch return error.IllegalParameter;
         const pq = self.options.require_pq_auth;
@@ -1691,6 +1695,7 @@ fn onCertificate(self: *Server, msg: []const u8, epoch: Epoch, boundary: bool) C
     self.held = try self.gpa.dupe(u8, msg);
     const reparsed = try Messages.certificate(self.held, limits.certificates, limits.chain_bytes, &scratch.chain, accept);
     scratch.chain_len = reparsed.count;
+    scratch.leaf_key = null;
     scratch.delegated = reparsed.leaf.delegated;
     if (scratch.peer_raw) {
         // The raw key this server selected for the client (RFC 7250), one its policy pins.
@@ -1732,7 +1737,7 @@ fn onCertificateVerify(self: *Server, msg: []const u8, epoch: Epoch, boundary: b
         self.delegated_used = true;
     } else {
         var taken: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
-        try Possession.verifyKey(parsed.scheme, Hello.peerSchemes(self.options.peer_schemes, Hello.verifySchemes(.{ .require_pq_auth = self.options.require_pq_auth }), &taken), try Possession.peerKey(scratch.chain[0], scratch.peer_raw), content, parsed.signature);
+        try Possession.verifyKey(parsed.scheme, Hello.peerSchemes(self.options.peer_schemes, Hello.verifySchemes(.{ .require_pq_auth = self.options.require_pq_auth }), &taken), scratch.leaf_key orelse try Possession.peerKey(scratch.chain[0], scratch.peer_raw), content, parsed.signature);
     }
     self.peer_scheme = @fromBackingInt(parsed.scheme);
     try self.state.advance(.certificate_verify, epoch, .possession, boundary);

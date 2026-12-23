@@ -469,6 +469,7 @@ fn onCertificate(self: anytype, msg: []const u8, epoch: Epoch, boundary: bool) E
     // The chain outlives this call: a verification request borrows it until answered.
     if (self.held.len != 0) self.gpa.free(self.held);
     self.held = &.{};
+    scratch.leaf_key = null;
     self.held = try self.gpa.dupe(u8, msg);
     scratch.chain_len = try Messages12.certificate(self.held, limits.certificates, limits.chain_bytes, &scratch.chain);
     try scratch.transcripts.commit(msg);
@@ -501,6 +502,7 @@ fn onRawKey(self: anytype, msg: []const u8, epoch: Epoch, boundary: bool) Error!
     try self.state.advance(.certificate, epoch, .parsed, boundary);
     if (self.held.len != 0) self.gpa.free(self.held);
     self.held = &.{};
+    scratch.leaf_key = null;
     self.held = try self.gpa.dupe(u8, spki);
     scratch.chain[0] = self.held;
     scratch.chain_len = 1;
@@ -577,7 +579,7 @@ fn onCertificateVerify(self: anytype, msg: []const u8, epoch: Epoch, boundary: b
     const parsed = try Messages.certificateVerify(msg);
     const scheme: Hello.SignatureScheme = @fromBackingInt(parsed.scheme);
     if (!scheme.supported()) return error.UnofferedScheme;
-    const key = try Possession.peerKey(scratch.chain[0], scratch.peer_raw);
+    const key = scratch.leaf_key orelse try Possession.peerKey(scratch.chain[0], scratch.peer_raw);
     var taken: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
     if (scheme == .ed25519) {
         // Ed25519 signs the handshake messages, which the transcript kept whole.

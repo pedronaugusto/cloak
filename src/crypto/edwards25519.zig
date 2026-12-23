@@ -94,6 +94,7 @@ pub fn mulDoubleBasePublic(out: *[encoded_length]u8, h: *const [32]u8, a: *const
 
 /// Whether [L]A is the identity: A has no small-order component.
 pub fn inPrimeOrderSubgroup(a: *const Affine) bool {
+    work.count(.subgroup_checks);
     var out: [encoded_length]u8 = undefined;
     mulDoubleBasePublic(&out, &order_bytes, a, &zero_scalar);
     return std.mem.eql(u8, &out, &Affine.identity_encoding);

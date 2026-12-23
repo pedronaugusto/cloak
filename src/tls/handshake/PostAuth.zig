@@ -130,6 +130,9 @@ pub const Exchange = struct {
     held: Buffer = .{},
     chain: [Messages.max_certificates][]const u8 = undefined,
     chain_len: usize = 0,
+    /// The key of the peer's verified leaf, in `held`: kept from the check that it may sign, so its
+    /// CertificateVerify parses nothing again. Null where no chain was verified.
+    leaf_key: ?certificates.certificate.PublicKey = null,
     now: ?std.Io.Timestamp = null,
     /// Server: the leaf's copy once its key signed, kept by `settled`.
     leaf: []u8 = &.{},
@@ -456,6 +459,7 @@ pub fn onCertificate(self: *PostAuth, msg: []const u8, policy: Policy) Error!voi
     @memcpy(held, msg);
     const kept = try Messages.certificate(held, policy.limits.certificates, policy.limits.chain_bytes, &ex.chain, .{});
     ex.chain_len = kept.count;
+    ex.leaf_key = null;
     try ex.transcript.exposeMut().commit(msg);
     ex.presented = true;
     if (self.raw_client) {
@@ -512,7 +516,9 @@ pub fn provideVerification(self: *PostAuth, token: types.Token, receipt: *const 
     @setRuntimeSafety(true);
     if (self.need != .verify) return error.UnexpectedService;
     receipt.check(self.verification(token, policy)) catch return error.VerificationRejected;
-    if (!try Possession.signs(receipt.path[0])) return error.KeyUsage;
+    // The path's leaf is the chain's, byte for byte, and the chain is held until the key signed.
+    const ex = self.exchange.?;
+    ex.leaf_key = try Possession.signer(ex.chain[0]) orelse return error.KeyUsage;
     if (policy.require_pq_auth and !Possession.postQuantumPath(receipt.path)) return error.PqAuthenticationRequired;
     self.need = .none;
     return self.chainVerified(true);
@@ -533,7 +539,7 @@ pub fn onCertificateVerify(self: *PostAuth, msg: []const u8) Error!void {
     var content_buf: [Messages.max_signed]u8 = undefined;
     const content = Messages.signedContent(&content_buf, false, ex.transcript.expose().digest(&digest_buf));
     var taken: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
-    try Possession.verifyKey(parsed.scheme, Hello.peerSchemes(self.peer, Hello.verifySchemes(.{ .require_pq_auth = self.pq_only }), &taken), try Possession.peerKey(ex.chain[0], self.raw_client), content, parsed.signature);
+    try Possession.verifyKey(parsed.scheme, Hello.peerSchemes(self.peer, Hello.verifySchemes(.{ .require_pq_auth = self.pq_only }), &taken), ex.leaf_key orelse try Possession.peerKey(ex.chain[0], self.raw_client), content, parsed.signature);
     self.advanceServer(.certificate_verify);
     try ex.transcript.exposeMut().commit(msg);
     if (self.keep_leaf) try Possession.keepLeaf(self.gpa, &ex.leaf, ex.chain[0], self.raw_client);

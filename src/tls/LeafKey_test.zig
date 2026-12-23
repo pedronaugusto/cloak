@@ -173,3 +173,22 @@ test "F141 catalogue_pin_without_authorities (the pin is the SubjectPublicKeyInf
     try expect.failure(error.PinMismatch, Possession.pinnedLeaf(pki.p256, &.{Duo.pinOf(pki.p384)}));
     try expect.failure(error.InvalidCertificate, Possession.pinnedLeaf("not a certificate", &.{other}));
 }
+
+test "a handshake reads the peer's leaf twice, once to verify its chain and once for its own use" {
+    const work = @import("../crypto/work.zig");
+    // An Ed25519 key is checked by a point multiplication each time its certificate is read: the
+    // server's, then a client's.
+    for ([_]Duo.Options{
+        .{ .cert = .ed25519 },
+        .{ .client_auth = .required, .client_cert = true, .client_ed25519 = true },
+    }) |options| {
+        const duo = try Duo.init(gpa, options);
+        defer duo.deinit();
+        var counts: work.Counts = .{};
+        work.observe(&counts);
+        defer work.observe(null);
+        try duo.handshake();
+        try std.testing.expect(if (options.client_cert) duo.server.info().?.peer_authenticated else duo.client.info().?.peer_authenticated);
+        try expect.equal(@as(usize, 2), counts.subgroup_checks);
+    }
+}

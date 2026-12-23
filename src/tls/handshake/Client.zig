@@ -327,6 +327,9 @@ pub const Scratch = struct {
     /// RFC 9345: the server's delegated credential (in `held`) and, once checked, its key.
     delegated: ?[]const u8 = null,
     delegated_key: ?Delegation.Checked = null,
+    /// The key of the peer's verified leaf, in `held`: kept from the check that it may sign, so its
+    /// CertificateVerify parses nothing again. Null where no chain was verified.
+    leaf_key: ?certificates.certificate.PublicKey = null,
     cr_schemes: [1024]u8 = undefined,
     cr_len: u16 = 0,
     /// The credentials that chain to an authority the CertificateRequest named, a bit each; null
@@ -1096,7 +1099,8 @@ pub fn provideVerification(self: *Client, token: types.Token, receipt: *const ty
     @setRuntimeSafety(true);
     if (self.need_now != .verify) return error.UnexpectedService;
     receipt.check(self.verification(token)) catch return error.VerificationRejected;
-    if (!try Possession.signs(receipt.path[0])) return error.KeyUsage;
+    // The path's leaf is the chain's, byte for byte, and the chain is held until the key signed.
+    self.scratch.?.leaf_key = try Possession.signer(self.scratch.?.chain[0]) orelse return error.KeyUsage;
     if (self.options.hello.require_pq_auth and !Possession.postQuantumPath(receipt.path)) return error.PqAuthenticationRequired;
     // A delegated credential is checked against the certificate just verified (RFC 9345 section
     // 4.1.3); its key then proves possession.
@@ -1886,6 +1890,7 @@ fn takeCertificate(self: *Client, wire: []const u8) Error!void {
     if (parsed.context.len != 0) return error.IllegalParameter;
     if (parsed.count == 0) return error.EmptyCertificate;
     self.scratch.?.chain_len = parsed.count;
+    self.scratch.?.leaf_key = null;
     self.scratch.?.delegated = parsed.leaf.delegated;
     try self.keepScts(parsed.leaf.scts);
     try self.keepOcsp(parsed.leaf.ocsp);
@@ -1926,7 +1931,7 @@ fn onCertificateVerify(self: *Client, msg: []const u8, epoch: Epoch, boundary: b
         self.delegated_used = true;
     } else {
         var taken: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
-        try Possession.verifyKey(parsed.scheme, Hello.peerSchemes(self.options.hello.peer_schemes, Hello.verifySchemes(self.options.hello), &taken), try Possession.peerKey(self.scratch.?.chain[0], self.scratch.?.peer_raw), content, parsed.signature);
+        try Possession.verifyKey(parsed.scheme, Hello.peerSchemes(self.options.hello.peer_schemes, Hello.verifySchemes(self.options.hello), &taken), self.scratch.?.leaf_key orelse try Possession.peerKey(self.scratch.?.chain[0], self.scratch.?.peer_raw), content, parsed.signature);
     }
     self.peer_scheme = @fromBackingInt(parsed.scheme);
     try self.state.advance(.certificate_verify, epoch, .possession, boundary);

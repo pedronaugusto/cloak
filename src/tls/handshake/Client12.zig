@@ -123,6 +123,7 @@ fn onCertificate(self: anytype, msg: []const u8, epoch: Epoch, boundary: bool) E
     // The chain outlives this call: a verification request borrows it until answered.
     if (self.held.len != 0) self.gpa.free(self.held);
     self.held = &.{};
+    self.scratch.?.leaf_key = null;
     self.held = try self.gpa.dupe(u8, msg);
     if (scratch.peer_raw) {
         // The one SubjectPublicKeyInfo, which a pin names (RFC 7250 section 3).
@@ -217,7 +218,7 @@ fn onServerKeyExchange(self: anytype, msg: []const u8, epoch: Epoch, boundary: b
     const scratch = self.scratch.?;
     const ske = try Messages12.serverKeyExchange(msg);
     if (!std.mem.containsAtLeast(Group, self.options.hello.groups, 1, &.{ske.group})) return error.UnofferedSelection;
-    const key = try Possession.peerKey(scratch.chain[0], scratch.peer_raw);
+    const key = scratch.leaf_key orelse try Possession.peerKey(scratch.chain[0], scratch.peer_raw);
     try suiteKey(self.suite12.?, key);
     var content_buf: [Messages12.max_signed]u8 = undefined;
     const content = Messages12.signedParams(&content_buf, self.tls12.?.clientRandom(), self.tls12.?.serverRandom(), ske.params);

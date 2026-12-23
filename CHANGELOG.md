@@ -54,6 +54,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   that follows already decides.
 - A server with ticket keys digests its client-certificate policy once in a handshake, where it did for each ticket it
   opened or issued: with revocation lists in the policy that read each of them two or three times.
+- A handshake parses the peer's leaf certificate once beside its verification, where it did again for the leaf's
+  signature: an Ed25519 leaf saves a point multiplication.
 
 ### Fixed
 

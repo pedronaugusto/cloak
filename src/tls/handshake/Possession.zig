@@ -94,15 +94,16 @@ fn pss(key: Algorithm.PublicKey, restricted: bool, hash: Algorithm.Hash, salt: u
     return .{ .pss = .{ .hash = hash, .mgf_hash = hash, .salt_length = salt } };
 }
 
-/// Whether a verified leaf's key may sign the handshake: RFC 8446 section 4.4.2.2 (and TLS 1.2's
-/// signing suites) ask digitalSignature when Key Usage is present. Checked on every verified chain,
-/// since a caller's verifier may not (F152); a leaf that does not parse is that error.
-pub fn signs(leaf_der: []const u8) certificates.certificate.ParseError!bool {
+/// A verified leaf's key, borrowing `leaf_der`, or null when it may not sign the handshake: RFC
+/// 8446 section 4.4.2.2 (and TLS 1.2's signing suites) ask digitalSignature when Key Usage is
+/// present. Checked on every verified chain, since a caller's verifier may not (F152); a leaf that
+/// does not parse is that error.
+pub fn signer(leaf_der: []const u8) certificates.certificate.ParseError!?Algorithm.PublicKey {
     @setRuntimeSafety(true);
     const cert = try certificates.certificate.parse(leaf_der, .{});
-    const usage = cert.x509(0x0f) orelse return true;
+    const usage = cert.x509(0x0f) orelse return cert.public_key;
     const mask = try certificates.certificate.Extensions.keyUsage(usage.value);
-    return mask & 1 != 0;
+    return if (mask & 1 != 0) cert.public_key else null;
 }
 
 /// Whether a verified path (leaf first, the trust anchor last) is signed with ML-DSA at every
