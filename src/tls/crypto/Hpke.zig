@@ -8,6 +8,7 @@ const suites = @import("Suite.zig");
 const Kernels = @import("Kernels.zig");
 
 const X25519 = @import("../../crypto/x25519.zig").Dh;
+const work = @import("../../crypto/work.zig");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 const Hmac = std.crypto.auth.hmac.Hmac(Sha256);
 
@@ -88,6 +89,7 @@ fn derivePair(ikm: []const u8) KeyPair {
 
 /// The public key of an X25519 secret key.
 pub fn publicKey(secret: *const [secret_length]u8) [public_length]u8 {
+    work.count(.x25519_publics);
     return aegis.secret.scrubbed(secret_stack, recoverPublic, .{secret});
 }
 

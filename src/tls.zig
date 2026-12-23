@@ -32,8 +32,9 @@ pub const SessionCache = @import("tls/resumption.zig").SessionCache;
 pub const TicketKeys = @import("tls/resumption.zig").TicketKeys;
 /// Encrypted Client Hello (RFC 9849): what a client is given and what a server holds. A client
 /// takes the server's ECHConfigList (from its HTTPS record; finding it is the caller's) as
-/// `Mode.config_list`, or sends GREASE. A server holds `Key`s: each an ECHConfig and the X25519
-/// secret of its public key, made with `keyPair` and `writeConfig`.
+/// `Mode.config_list`, or sends GREASE. A server holds `Key`s, each an ECHConfig and the X25519
+/// secret of its public key, made with `keyPair` and `writeConfig`: `Key.init` checks the two
+/// against each other once and keeps its own copies, and any number of connections share the key.
 pub const ech = struct {
     const Ech = @import("tls/handshake/Ech.zig");
     const Hpke = @import("tls/crypto/Hpke.zig");

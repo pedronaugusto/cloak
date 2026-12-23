@@ -1487,7 +1487,7 @@ pub fn buildEncrypted(out: []u8, parts: EncryptedParts) Writer.WriteError![]u8 {
     if (parts.record_size_limit) |limit| try recordSizeExtension(&w, limit);
     var retry_len: usize = 0;
     for (parts.ech_retry) |key| if (key.retry) {
-        retry_len += key.config.len;
+        retry_len += key.wire().len;
     };
     if (retry_len != 0) {
         // An ECHConfigList of the retry configs (RFC 9849 section 7.1); `Ech.max_keys` configs of
@@ -1496,7 +1496,7 @@ pub fn buildEncrypted(out: []u8, parts: EncryptedParts) Writer.WriteError![]u8 {
         try w.int(u16, Ech.extension_id);
         try w.int(u16, @intCast(retry_len + 2)); // checked above
         try w.int(u16, @intCast(retry_len)); // checked above
-        for (parts.ech_retry) |key| if (key.retry) try w.put(key.config);
+        for (parts.ech_retry) |key| if (key.retry) try w.put(key.wire());
     }
     // Parameters are bounded at 64 KiB by the options.
     std.mem.writeInt(u16, out[ext_at..][0..2], @intCast(w.pos - ext_at - 2), .big);

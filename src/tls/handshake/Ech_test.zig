@@ -184,16 +184,38 @@ test "C8 ECH over DTLS: a datagram hello's cookie field is read past, and the in
 }
 
 test "C6 ECH server keys must match their configs" {
+    const gpa = std.testing.allocator;
     var pair = Hpke.deriveKeyPair(&(@as([32]u8, @splat(1))));
     defer pair.deinit();
     var buf: [128]u8 = undefined;
     const config = try sampleConfig(&buf, 1, "public.example");
-    try Ech.checkKeys(&.{.{ .config = config, .secret = pair.secret.expose() }});
+    var secret: [Hpke.secret_length]u8 = pair.secret.expose().*;
+    const key = try Ech.Key.init(gpa, config, &secret);
+    defer key.deinit();
+    // The key keeps its own copies, and every handle is of the same pair.
+    const published = try gpa.dupe(u8, config);
+    defer gpa.free(published);
+    @memset(config, 0);
+    @memset(&secret, 0);
+    {
+        const other_handle = key.retain();
+        defer other_handle.deinit();
+        try expect.equalSlices(u8, published, other_handle.wire());
+    }
+    try expect.equalSlices(u8, published, key.wire());
     var other = Hpke.deriveKeyPair(&(@as([32]u8, @splat(2))));
     defer other.deinit();
-    try expect.failure(error.InvalidConfig, Ech.checkKeys(&.{.{ .config = config, .secret = other.secret.expose() }}));
-    try expect.failure(error.InvalidConfig, Ech.checkKeys(&.{.{ .config = config[0 .. config.len - 1], .secret = pair.secret.expose() }}));
+    try expect.failure(error.InvalidConfig, Ech.Key.init(gpa, published, other.secret.expose()));
+    try expect.failure(error.InvalidConfig, Ech.Key.init(gpa, published[0 .. published.len - 1], pair.secret.expose()));
+    try expect.failure(error.InvalidConfig, Ech.Key.init(gpa, "", pair.secret.expose()));
     try expect.failure(error.InvalidConfig, Ech.writeConfig(&buf, .{ .id = 1, .public_key = pair.public, .public_name = "1.2.3.4" }));
+    // No allocation that fails leaves anything behind.
+    try std.testing.checkAllAllocationFailures(gpa, makeKey, .{ published, pair.secret.expose() });
+}
+
+fn makeKey(gpa: std.mem.Allocator, config: []const u8, secret: *const [Hpke.secret_length]u8) !void {
+    const key = try Ech.Key.init(gpa, config, secret);
+    key.deinit();
 }
 
 const shakedown = @import("shakedown");

@@ -42,9 +42,11 @@ test "C6 permute_extensions with ECH: the server rebuilds the permuted inner hel
     const config = try Ech.writeConfig(&config_buf, .{ .id = 3, .public_key = pair.public, .public_name = "public.example.org", .max_name_length = 24 });
     var list_buf: [140]u8 = undefined;
     const list = try Ech.writeList(&list_buf, &.{config});
+    const server_key = try Ech.Key.init(gpa, config, pair.secret.expose());
+    defer server_key.deinit();
     const root = (try certificates.certificate.parse(Duo.pki.ca, .{})).subject;
     for (0..8) |seed| for ([_][]const @import("crypto/Group.zig").Group{ &.{ .x25519_mlkem768, .x25519 }, &.{.p384} }) |server_groups| {
-        const duo = try connect(.{ .seed = seed, .client_permute = true, .client_grease = true, .server_groups = server_groups, .client_authorities = &.{root}, .client_ech = .{ .config_list = list }, .server_ech = &.{.{ .config = config, .secret = pair.secret.expose() }} });
+        const duo = try connect(.{ .seed = seed, .client_permute = true, .client_grease = true, .server_groups = server_groups, .client_authorities = &.{root}, .client_ech = .{ .config_list = list }, .server_ech = &.{server_key} });
         defer duo.deinit();
         try std.testing.expect(duo.client.info().?.ech_accepted and duo.server.info().?.ech_accepted);
     };

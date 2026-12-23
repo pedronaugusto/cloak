@@ -152,7 +152,7 @@ pub const Options = struct {
     /// section 4.6.2), checked by `client_verify`; TLS 1.3 over a stream only.
     post_handshake_auth: bool = false,
     /// Encrypted Client Hello (RFC 9849, shared mode): the configs this server decrypts with,
-    /// at most `Ech.max_keys`, borrowed for the life of the connection. A client whose ECH does
+    /// at most `Ech.max_keys`, their handles borrowed for the life of the connection. A client whose ECH does
     /// not decrypt is answered with the configs marked `retry`.
     ech_keys: []const Ech.Key = &.{},
     /// Certificate encoders (RFC 8879), in the server's order of preference: the first whose
@@ -418,7 +418,8 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Server {
     if (options.limits.message < 1024 or options.limits.handshake < options.limits.message or options.limits.certificates == 0) return error.InvalidOptions;
     // The TLS 1.2 PSK suites are spoken only with provisioned keys to complete them.
     for (options.suites) |suite| if (suite.tls12()) |s12| if (s12.authentication() == .psk and options.external_psk == null) return error.InvalidOptions;
-    Ech.checkKeys(options.ech_keys) catch return error.InvalidOptions;
+    // Each key was checked when it was made (`Ech.Key.init`).
+    if (options.ech_keys.len > Ech.max_keys) return error.InvalidOptions;
     Compression.validate(options.certificate_compression, .compress) catch return error.InvalidOptions;
     // ECH is TLS 1.3: a server that cannot speak it has no use for the keys.
     if (options.ech_keys.len != 0 and options.max_version != .tls13) return error.InvalidOptions;
@@ -1470,7 +1471,7 @@ fn sendEncrypted(self: *Server) Client.Error!void {
     @setRuntimeSafety(true);
     const scratch = self.scratch.?;
     var retry_len: usize = 0;
-    for (self.options.ech_keys) |key| retry_len += key.config.len;
+    for (self.options.ech_keys) |key| retry_len += key.wire().len;
     const dst = try self.reserve(1024 + self.options.parameters.len + retry_len);
     const message = try Hello.buildEncrypted(dst, .{
         // RFC 6066 section 3: a resumed session's name is the session's, never acknowledged.

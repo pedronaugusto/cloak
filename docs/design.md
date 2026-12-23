@@ -1085,8 +1085,11 @@ resumes only inside the same ECH policy. Those six extensions are one contiguous
 form, in that order, and everything of the inner hello's own goes before or after it, so the
 hello the server rebuilds is the one the client hashed (F157).
 
-A server holds `ech_keys` (at most 16, borrowed): each an ECHConfig and the X25519 secret of its
-public key, checked against each other at init. It tries the keys of the offered config id
+A server holds `ech_keys` (at most 16, borrowed), each an `ech.Key`: an ECHConfig and the X25519
+secret of its public key, copied and checked against each other once, by `Key.init`, and shared
+by the server's connections, none of which checks it again. A key whose halves do not match is
+therefore no key, never one that rejects every client. The last handle erases the secret. It
+tries the keys of the offered config id
 whose config lists the offered suite; a failure to decrypt is no error (it may be GREASE): the
 handshake goes on with the outer hello and EncryptedExtensions offers the configs marked
 `retry`. A decrypted inner hello is rebuilt linearly (section 5.1: the outer session id, and

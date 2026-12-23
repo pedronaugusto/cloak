@@ -47,7 +47,9 @@ test "C2 GREASE: a client offering reserved values completes in TLS 1.3, TLS 1.2
         const config = try Ech.writeConfig(&config_buf, .{ .id = 3, .public_key = pair.public, .public_name = "public.example.org", .max_name_length = 24 });
         var list_buf: [140]u8 = undefined;
         const list = try Ech.writeList(&list_buf, &.{config});
-        const duo = try connect(.{ .client_grease = true, .client_ech = .{ .config_list = list }, .server_ech = &.{.{ .config = config, .secret = pair.secret.expose() }} });
+        const server_key = try Ech.Key.init(gpa, config, pair.secret.expose());
+        defer server_key.deinit();
+        const duo = try connect(.{ .client_grease = true, .client_ech = .{ .config_list = list }, .server_ech = &.{server_key} });
         defer duo.deinit();
         try std.testing.expect(duo.client.info().?.ech_accepted);
     }

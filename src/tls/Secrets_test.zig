@@ -473,6 +473,39 @@ test "F93 catalogue_secret_diagnostics_and_release_campaign (HPKE: an ECH contex
     }
 }
 
+test "F93 catalogue_secret_diagnostics_and_release_campaign (ECH: a server key made, shared, refused and released leaves its secret neither on the stack nor in released memory)" {
+    const Ech = @import("handshake/Ech.zig");
+    var stack: Stack = try .init();
+    defer stack.deinit();
+    var grave: Graveyard = .{ .child = std.testing.allocator };
+    defer grave.deinit();
+    var needles: Needles = .{};
+    defer needles.deinit();
+    var pair = Hpke.deriveKeyPair(&(@as([32]u8, @splat(9))));
+    defer pair.deinit();
+    try needles.add(pair.secret.expose());
+    var config_buf: [128]u8 = undefined;
+    const config = try Ech.writeConfig(&config_buf, .{ .id = 7, .public_key = pair.public, .public_name = "public.example" });
+    aegis.secret.scrubStack(Stack.window + Stack.margin);
+    {
+        const key = try Ech.Key.init(grave.allocator(), config, pair.secret.expose());
+        defer key.deinit();
+        const shared = key.retain();
+        defer shared.deinit();
+        // The last byte of the public name: another config, and still one of this secret.
+        config[config.len - 3] ^= 0x01;
+        const renamed = try Ech.Key.init(grave.allocator(), config, pair.secret.expose());
+        defer renamed.deinit();
+        // The public key's first byte, after the versions, lengths, id and KEM: not this secret's.
+        config[9] ^= 0x01;
+        try std.testing.expectError(error.InvalidConfig, Ech.Key.init(grave.allocator(), config, pair.secret.expose()));
+    }
+    stack.capture();
+    try needles.expectAbsent(stack.bytes, "the stack");
+    if (heap_searched) try needles.expectAbsent(grave.buried.items, "released memory");
+    try grave.expectUntouched();
+}
+
 test "F93 catalogue_secret_diagnostics_and_release_campaign (ECH: opening a hello and releasing both ends leave neither side's context on the stack or in released memory)" {
     const Ech = @import("handshake/Ech.zig");
     const ClientHello = @import("handshake/ClientHello.zig");

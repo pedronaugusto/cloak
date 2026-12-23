@@ -171,29 +171,73 @@ pub fn info(out: []u8, config_raw: []const u8) []const u8 {
     return out[0 .. 8 + config_raw.len];
 }
 
-/// A config a server decrypts with: the ECHConfig as published and the X25519 secret key of its
-/// public key, borrowed for the life of the connections using it.
+/// A config a server decrypts with: an ECHConfig as published and the X25519 secret of its public
+/// key, checked against each other once, when the key is made. It is shared, immutable and
+/// reference counted, for all the connections of a server, and the last handle erases the secret.
 pub const Key = struct {
-    /// One ECHConfig (version 0xfe0d), version and length included.
-    config: []const u8,
-    secret: *const [Hpke.secret_length]u8,
-    /// Offered in retry_configs to a client whose ECH this server could not decrypt.
+    /// Private: the checked pair.
+    state: Handle,
+    /// Offered in retry_configs to a client whose ECH this server could not decrypt. Each copy of
+    /// a handle has its own.
     retry: bool = true,
-};
 
-/// Checks a server's keys: each config one well-formed ECHConfig of this version, X25519, a
-/// supported suite, a usable public name, and the public key of its secret.
-pub fn checkKeys(keys: []const Key) error{InvalidConfig}!void {
-    @setRuntimeSafety(true);
-    if (keys.len > max_keys) return error.InvalidConfig;
-    for (keys) |key| {
-        const parsed = parseConfig(key.config) catch return error.InvalidConfig;
-        const config = parsed.config orelse return error.InvalidConfig;
-        if (parsed.len != key.config.len or !config.usable()) return error.InvalidConfig;
-        const public = Hpke.publicKey(key.secret);
-        if (!std.mem.eql(u8, &public, config.public_key)) return error.InvalidConfig;
+    const Handle = aegis.Shared(State, release);
+    const State = struct {
+        gpa: std.mem.Allocator,
+        bytes: []u8,
+        /// Borrows `bytes`.
+        config: Config,
+        secret: aegis.Secret([Hpke.secret_length]u8),
+    };
+
+    pub const InitError = std.mem.Allocator.Error || error{InvalidConfig};
+
+    /// Takes copies of `config_bytes`, one ECHConfig (version 0xfe0d) with its version and length,
+    /// and of `secret`, both borrowed for the call. The config must be well formed, X25519 with a
+    /// supported suite, a usable public name and no mandatory extension, and hold the public key
+    /// of `secret`.
+    pub fn init(gpa: std.mem.Allocator, config_bytes: []const u8, secret: *const [Hpke.secret_length]u8) InitError!Key {
+        @setRuntimeSafety(true);
+        const Build = struct {
+            fn run(c: struct { std.mem.Allocator, []const u8, *const [Hpke.secret_length]u8 }, state: *State) InitError!void {
+                @setRuntimeSafety(true);
+                // The config is parsed from the copy the key keeps, which it borrows.
+                const owned = try c[0].dupe(u8, c[1]);
+                errdefer c[0].free(owned);
+                const parsed = parseConfig(owned) catch return error.InvalidConfig;
+                const config = parsed.config orelse return error.InvalidConfig;
+                if (parsed.len != owned.len or !config.usable()) return error.InvalidConfig;
+                const public = Hpke.publicKey(c[2]);
+                if (!std.mem.eql(u8, &public, config.public_key)) return error.InvalidConfig;
+                state.* = .{ .gpa = c[0], .bytes = owned, .config = config, .secret = .init(undefined) };
+                // Straight into the shared block: the secret is in no frame of this one's.
+                @memcpy(state.secret.exposeMut(), c[2]);
+            }
+        };
+        return .{ .state = try .createInPlace(gpa, .{ gpa, config_bytes, secret }, Build.run) };
     }
-}
+
+    /// Another handle to the same key, `retry` as this one has it. Release both.
+    pub fn retain(self: Key) Key {
+        return .{ .state = self.state.retain(), .retry = self.retry };
+    }
+
+    pub fn deinit(self: Key) void {
+        var handle = self.state;
+        handle.release();
+    }
+
+    /// The last handle's cleanup.
+    fn release(state: *State) void {
+        state.secret.deinit();
+        state.gpa.free(state.bytes);
+    }
+
+    /// The ECHConfig as published, for a config list or retry_configs.
+    pub fn wire(self: *const Key) []const u8 {
+        return self.state.get().bytes;
+    }
+};
 
 /// How a stateless retry request answered a first hello's ECH (`dtls.Cookies`), for the server
 /// that takes the second: no ECH offered (or no keys to open it), not opened (the second is not
@@ -304,13 +348,12 @@ pub fn open(gpa: std.mem.Allocator, keys: []const Key, wire: []const u8, offer: 
     encoded_owner.resizeWithinCapacity(encoded_owner.capacity()) catch aegis.assert.never("the live prefix grows to the capacity it is within");
     const encoded = encoded_owner.exposeMut();
     for (keys) |key| {
-        // A configured key whose config does not parse cannot open this offer: the next key is tried.
-        const config = (if (parseConfig(key.config)) |parsed| parsed.config else |_| null) orelse continue;
-        if (config.id != offer.config_id or !config.lists(offer.suite)) continue;
-        const info_buf = try gpa.alloc(u8, 8 + key.config.len);
+        const state = key.state.get();
+        if (state.config.id != offer.config_id or !state.config.lists(offer.suite)) continue;
+        const info_buf = try gpa.alloc(u8, 8 + state.bytes.len);
         defer gpa.free(info_buf);
         // A key whose HPKE context cannot be set up for this offer cannot open it: the next key is tried.
-        const usable = if (Hpke.setupRecipient(context, offer.suite, enc, key.secret, info(info_buf, key.config))) |_| true else |_| false;
+        const usable = if (Hpke.setupRecipient(context, offer.suite, enc, state.secret.expose(), info(info_buf, state.bytes))) |_| true else |_| false;
         if (!usable) continue;
         context.seq = seq;
         context.open(encoded, aad, offer.payload) catch {

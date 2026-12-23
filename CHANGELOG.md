@@ -22,6 +22,12 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `secondsSpan(s)`, std's `Timestamp.compare` for `before` and `sameInstant`,
   `types.Nanoseconds.fromIoDuration(span, .exact).isPositive()` for `positive(span)`, and a comparison of the two
   spans' `nanoseconds` for `longer`.
+- `tls.ech.Key` is made with `tls.ech.Key.init(gpa, config, secret)`, once for all the connections of a server, and
+  released with `deinit`: it copies the ECHConfig and the secret, checks them against each other there
+  (`error.InvalidConfig`), and its last handle erases the secret (`retain` makes another). Its fields `config` and
+  `secret` are gone: read the config with `wire()`. `retry` stays a field, set after `init` for a key that is not to
+  be offered. A mismatched pair is no longer `error.InvalidOptions` from a server's `init`, which worked out every
+  key's public half again for each connection.
 
 ### Added
 

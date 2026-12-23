@@ -457,3 +457,26 @@ test "C6 ECH session: a rejection fails open and hands the caller the retry conf
     try expect.equal(0, retry.len);
     try expect.equal(Alert.ech_required, report.alert_sent.?);
 }
+
+test "C6 ECH keys are checked when they are made, and no connection checks them again" {
+    const work = @import("../crypto/work.zig");
+    var counts: work.Counts = .{};
+    work.observe(&counts);
+    defer work.observe(null);
+    var first: Keys = undefined;
+    try first.init(13, 7, public_name);
+    defer first.deinit();
+    var second: Keys = undefined;
+    try second.init(14, 8, public_name);
+    defer second.deinit();
+    try expect.equal(@as(usize, 2), counts.x25519_publics);
+    for (0..3) |seed| {
+        const duo = try connect(.{ .seed = seed, .client_ech = .{ .config_list = first.list }, .server_ech = &.{ second.key(), first.key() } });
+        defer duo.deinit();
+        try std.testing.expect(duo.server.info().?.ech_accepted);
+    }
+    try expect.equal(@as(usize, 2), counts.x25519_publics);
+    // A server takes so many keys and no more.
+    const many: [Ech.max_keys + 1]Ech.Key = @splat(first.key());
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_ech = &many }));
+}
