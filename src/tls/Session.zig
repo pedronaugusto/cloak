@@ -1032,9 +1032,19 @@ fn writerDrain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io
     };
     defer session.releaseWrite(&held);
     const output = held.value().*;
+    const last = data[data.len - 1];
+    if (data.len == 1 and splat == 1 and last.len < w.buffer.len) {
+        // A piece the buffer has no room for: its start fills the buffer, which goes out as one
+        // record, and its rest waits in the buffer.
+        const n = @min(last.len, w.buffer.len - w.end);
+        @memcpy(w.buffer[w.end..][0..n], last[0..n]);
+        session.sendAll(output, w.buffer[0 .. w.end + n]) catch return error.WriteFailed;
+        w.end = last.len - n;
+        @memcpy(w.buffer[0..w.end], last[n..]);
+        return last.len;
+    }
     session.sendAll(output, w.buffer[0..w.end]) catch return error.WriteFailed;
     w.end = 0;
-    const last = data[data.len - 1];
     if (data.len == 1 and splat == 1) {
         session.sendAll(output, last) catch return error.WriteFailed;
         return last.len;

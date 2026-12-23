@@ -37,6 +37,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   before it waits for more, where each record allocated, cleared and freed one.
 - A write of many records to a `Session` or a `Connection` allocates its output buffer once, for all of them within
   `Limits.output`, where the buffer doubled as each was sealed and copied those before it.
+- A small write that overflows a `Session`'s write buffer fills it, sends it as one record and leaves its rest there
+  until the next overflow or flush, where the piece went out at once as a second, short record.
 
 ### Fixed
 

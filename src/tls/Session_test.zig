@@ -125,6 +125,36 @@ test "C2 session reads the records already in the transport's buffer into one bu
     try expect.equal(allocations + 2, count.allocations);
 }
 
+test "C2 session seals small writes in whole buffers" {
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{});
+    defer peer.deinit();
+    var transport: Loopback(@TypeOf(peer)) = undefined;
+    var transport_read: [4096]u8 = undefined;
+    transport.init(&peer, &transport_read, &.{});
+    var session: Session = undefined;
+    var read_buffer: [256]u8 = undefined;
+    var write_buffer: [4096]u8 = undefined;
+    try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, options(snapshot));
+    defer session.deinit();
+    const before = session.conn.tx.?.records();
+    var piece: [100]u8 = undefined;
+    for (0..1000) |i| {
+        @memset(&piece, @truncate(i));
+        try session.writer().writeAll(&piece);
+    }
+    try session.writer().flush();
+    // 100,000 bytes: 24 buffers of 4096 and what is left.
+    try expect.equal(@as(u64, 25), session.conn.tx.?.records() - before);
+    try expect.equal(@as(usize, 1000 * piece.len), peer.received.items.len);
+    for (peer.received.items, 0..) |byte, i| try expect.equal(@as(u8, @truncate(i / piece.len)), byte);
+}
+
 test "C2 session allocates its output once for a write of many records" {
     const shakedown = @import("shakedown");
     const gpa = std.testing.allocator;
