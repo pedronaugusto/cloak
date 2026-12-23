@@ -1,11 +1,12 @@
 //! Public-key encryption to a parsed key: RSAES-OAEP (RFC 8017 7.1.1), the encoding
-//! `crypto/pkcs1.zig`'s and the public operation std's, as signature verification takes it.
+//! `crypto/pkcs1.zig`'s and the public operation `crypto/rsa.zig`'s, as signature verification
+//! takes it.
 //! No private operation here: decryption is `PrivateKey.decrypt`'s.
-const std = @import("std");
 const aegis = @import("aegis");
 const Secret = aegis.Secret;
 const A = @import("../certificate/Algorithm.zig");
 const pkcs1 = @import("../crypto/pkcs1.zig");
+const kernel = @import("../crypto/rsa.zig");
 
 pub const Error = error{
     /// Not an RSA key, or one restricted to RSASSA-PSS (a signing key).
@@ -46,13 +47,10 @@ pub fn encrypt(key: A.PublicKey, scheme: A.Encryption, message: []const u8, seed
     switch (scheme) {
         .oaep => |oaep| try pkcs1.encode(oaep, message, seed, em[0..k]),
     }
-    const Modulus = std.crypto.ff.Modulus(4096);
-    // checkRsa held the modulus odd and 2048 to 4096 bits, and the exponent nonzero and below it:
-    // std refuses neither, and would refuse them as no key RSA encrypts to.
-    const n = Modulus.fromBytes(rsa.modulus, .big) catch return error.InvalidPublicKey;
-    const e = Modulus.Fe.fromBytes(n, rsa.exponent, .big) catch return error.InvalidPublicKey;
-    const m = Modulus.Fe.fromBytes(n, em[0..k], .big) catch aegis.assert.never("EM's leading byte is zero, so it is below n");
-    const c = n.powPublic(m, e) catch return error.InvalidPublicKey;
-    c.toBytes(out[0..k], .big) catch aegis.assert.never("c is below n, which is k bytes");
+    kernel.public(rsa.modulus, rsa.exponent, em[0..k], out[0..k]) catch |err| switch (err) {
+        // checkRsa held the modulus odd and 2048 to 4096 bits, and the exponent nonzero.
+        error.InvalidKey => return error.InvalidPublicKey,
+        error.OutOfRange => aegis.assert.never("EM's leading byte is zero, so it is below n"),
+    };
     return out[0..k];
 }

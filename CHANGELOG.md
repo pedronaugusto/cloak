@@ -43,6 +43,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   inverted the blinding value, which now comes out with a product.
 - RSA's products are worked out in storage erased once when an exponentiation ends, where each of the thousands in a
   signature cleared 1.8 KB.
+- An RSA signature is verified, and an RSA-OAEP message encrypted, by the arithmetic RSA signs with, s2n-bignum's
+  where the build has it, where std's rebuilt its constants with some two thousand passes over a 2048-bit modulus each
+  time.
 
 ### Fixed
 

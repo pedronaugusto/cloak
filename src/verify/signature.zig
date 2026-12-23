@@ -8,6 +8,7 @@ const p521 = @import("../crypto/p521.zig");
 const edwards25519 = @import("../crypto/edwards25519.zig");
 const mldsa = @import("../crypto/mldsa.zig");
 const pkcs1 = @import("../crypto/pkcs1.zig");
+const rsa = @import("../crypto/rsa.zig");
 pub const Error = error{ InvalidSignature, UnsupportedAlgorithm, InvalidPublicKey };
 /// The longest digest an algorithm here uses.
 pub const max_digest = 64;
@@ -185,17 +186,16 @@ fn ecdsa(comptime curve: type, comptime H: type, comptime form: enum { der, p136
 const rsa_key = @FieldType(A.PublicKey, "rsa");
 fn recover(key: rsa_key, signature: []const u8, out: *[512]u8) Error!struct { bytes: []const u8, bits: usize } {
     @setRuntimeSafety(true);
-    const Modulus = std.crypto.ff.Modulus(4096);
     // A key built by a caller gets the checks a parsed one got.
     try A.checkRsa(key.modulus, key.exponent);
     if (signature.len != key.modulus.len) return error.InvalidSignature;
-    const n = Modulus.fromBytes(key.modulus, .big) catch return error.InvalidPublicKey;
-    const m = Modulus.Fe.fromBytes(n, signature, .big) catch return error.InvalidSignature;
-    const e = Modulus.Fe.fromBytes(n, key.exponent, .big) catch return error.InvalidPublicKey;
-    const value = n.powPublic(m, e) catch return error.InvalidPublicKey;
     const bytes = out[0..key.modulus.len];
-    value.toBytes(bytes, .big) catch return error.InvalidSignature;
-    return .{ .bytes = bytes, .bits = n.bits() };
+    rsa.public(key.modulus, key.exponent, signature, bytes) catch |err| return switch (err) {
+        error.InvalidKey => error.InvalidPublicKey,
+        error.OutOfRange => error.InvalidSignature,
+    };
+    // checkRsa held the modulus's first byte nonzero.
+    return .{ .bytes = bytes, .bits = 8 * bytes.len - @clz(key.modulus[0]) };
 }
 fn rsaPkcs1(comptime H: type, key: rsa_key, digest: []const u8, signature: []const u8) Error!void {
     @setRuntimeSafety(true);

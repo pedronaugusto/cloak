@@ -143,6 +143,47 @@ test "RSA private operation of a message a factor divides" {
     }
 }
 
+test "RSA public operation equals the standard library's m^e mod n, at every kind of width" {
+    var prng: std.Random.DefaultPrng = .init(0x9b1c);
+    const random = prng.random();
+    // Whole words and not, the smallest and the largest.
+    for ([_]usize{ 256, 257, 263, 264, 384, 389, 511, 512 }) |len| {
+        for ([_]u8{ 0x80, 0xff, 0x01 }) |top| {
+            var n_bytes: [rsa.max_bytes]u8 = undefined;
+            random.bytes(n_bytes[0..len]);
+            n_bytes[0] = top;
+            n_bytes[len - 1] |= 1;
+            const n = try Modulus.fromBytes(n_bytes[0..len], .big);
+            for ([_][]const u8{ "\x03", "\x11", "\x01\x00\x01", "\xff\xff\xff\xff" }) |e| {
+                var m: [rsa.max_bytes]u8 = undefined;
+                random.bytes(m[0..len]);
+                m[0] = 0;
+                var ours: [rsa.max_bytes]u8 = undefined;
+                try rsa.public(n_bytes[0..len], e, m[0..len], ours[0..len]);
+                const expected = try n.powPublic(try Modulus.Fe.fromBytes(n, m[0..len], .big), try Modulus.Fe.fromBytes(n, e, .big));
+                var theirs: [rsa.max_bytes]u8 = undefined;
+                try expected.toBytes(theirs[0..len], .big);
+                try expect.equalSlices(u8, theirs[0..len], ours[0..len]);
+            }
+            // Below n and no further.
+            var m: [rsa.max_bytes]u8 = undefined;
+            var out: [rsa.max_bytes]u8 = undefined;
+            @memcpy(m[0..len], n_bytes[0..len]);
+            try expect.failure(error.OutOfRange, rsa.public(n_bytes[0..len], "\x03", m[0..len], out[0..len]));
+            m[len - 1] -= 1;
+            // (n - 1)^3 = -1.
+            try rsa.public(n_bytes[0..len], "\x03", m[0..len], out[0..len]);
+            try expect.equalSlices(u8, m[0..len], out[0..len]);
+            @memset(m[0..len], 0xff);
+            try expect.failure(error.OutOfRange, rsa.public(n_bytes[0..len], "\x03", m[0..len], out[0..len]));
+            // No key.
+            try expect.failure(error.InvalidKey, rsa.public(n_bytes[0..len], "\x00", m[0..len], out[0..len]));
+            n_bytes[len - 1] &= 0xfe;
+            try expect.failure(error.InvalidKey, rsa.public(n_bytes[0..len], "\x03", m[0..len], out[0..len]));
+        }
+    }
+}
+
 test "RSA private operation rejects a message at or above n and a wrong length" {
     var key: rsa.PrivateKey = undefined;
     const k = try load(keys[0], &key);

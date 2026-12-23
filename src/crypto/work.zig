@@ -10,6 +10,8 @@ pub const Counts = struct {
     secret_walks: usize = 0,
     /// Owners made and erased for the intermediates of modular products.
     product_owners: usize = 0,
+    /// Passes over an RSA modulus that double a value, as its constants are made.
+    modulus_doublings: usize = 0,
 };
 
 threadlocal var observer: ?*Counts = null;

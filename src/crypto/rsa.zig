@@ -1,5 +1,6 @@
 //! The RSA private operation, constant time on every secret: `m^d mod n` by the Chinese
-//! remainder theorem with base blinding and a public verification of the result.
+//! remainder theorem with base blinding and a public verification of the result; and the public
+//! operation `m^e mod n`, which verifies a signature or encrypts.
 //!
 //! Every number is little-endian 64-bit limbs at a public width: the modulus's limb count for
 //! values mod n, the larger factor's limb count for values mod p and q. Loops run over those
@@ -95,6 +96,7 @@ pub const Modulus = struct {
         const rr = out.rr[0..len];
         const width = bitLength(out.m[0..len]);
         rr[(width - 1) / 64] = @as(u64, 1) << @intCast((width - 1) % 64); // the remainder of a division by 64
+        work.add(.modulus_doublings, 65 * len - (width - 1));
         for (0..65 * len - (width - 1)) |_| {
             var carry: u64 = 0;
             for (rr) |*limb| {
@@ -344,6 +346,40 @@ fn bitLength(limbs: []const u64) usize {
         if (limbs[i] != 0) return 64 * i + 64 - @clz(limbs[i]);
     }
     return 0;
+}
+
+pub const PublicError = error{
+    /// The modulus is even or longer than `max_bytes`, or the exponent is zero or longer than 8
+    /// bytes.
+    InvalidKey,
+    /// The value is not below the modulus.
+    OutOfRange,
+};
+
+/// `out = m^e mod n`, all big-endian, `m` and `out` as long as `n`: what verifies a signature, and
+/// encrypts an encoded message. The key is public and its length and bits may show in timing;
+/// nothing of `m` does but whether it is below n, and its copies here are erased.
+pub fn public(n: []const u8, e: []const u8, m: []const u8, out: []u8) PublicError!void {
+    @setRuntimeSafety(true);
+    aegis.assert.invariant(m.len == n.len and out.len == n.len, "a value is as long as its modulus");
+    if (n.len == 0 or n.len > max_bytes or e.len > 8) return error.InvalidKey;
+    var exponent: u64 = 0;
+    for (e) |byte| exponent = (exponent << 8) | byte;
+    if (exponent == 0) return error.InvalidKey;
+    var modulus: Modulus = undefined;
+    try modulus.init(n, limbsOf(n));
+    const l = modulus.len;
+    var owner: Secret(Limbs) = .init(undefined);
+    defer owner.deinit();
+    const x = owner.exposeMut()[0..l];
+    decode(x, m) catch aegis.assert.never("m is as long as n, whose limbs these are");
+    var borrow: u1 = 0;
+    for (x, modulus.m[0..l]) |limb, bound| _, borrow = subb(limb, bound, borrow);
+    if (borrow == 0) return error.OutOfRange;
+    modulus.mul(x, x, modulus.rr[0..l]);
+    modulus.powPublic(x, x, exponent);
+    modulus.reduce(x, x);
+    encode(out, x);
 }
 
 /// A two-prime RSA private key, ready for the CRT operation. Holds secrets: the owner erases it.

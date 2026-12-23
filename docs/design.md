@@ -364,7 +364,8 @@ both backends: verified, inlined, and cheaper than a call into the assembly. RSA
 Karatsuba (`bignum_kmul`/`ksqr`) and `bignum_emontredc_8n` at multiples of 8 limbs on AArch64
 and on x86_64 with BMI2 and ADX, the generic `bignum_montmul`/`montsqr` elsewhere the assembly
 is, and the CIOS loop (the reference) where it is not; the walk, CRT, blinding and the check of
-every result stay cloak's. No hand-written per-curve code remains.
+every result stay cloak's. An RSA signature is verified and an OAEP message encrypted by the same
+modulus code (`rsa.public`). No hand-written per-curve code remains.
 
 The verified code is s2n-bignum's assembly (HOL Light proofs of correctness and constant time) where `build.zig`
 assembles it, x86_64 on every OS and AArch64 on ELF and Mach-O, and fiat-crypto's generated Zig

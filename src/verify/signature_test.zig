@@ -48,6 +48,19 @@ test "F08 catalogue_signature_workspace_and_rsa_size (oversized and resized sign
     try expect.failure(error.InvalidSignature, S.verify(p256.public_key, p256.signature_algorithm, p256.tbs, huge[0 .. 4 + 2 * (half + 4)]));
 }
 
+test "an RSA verification makes its modulus's constants with doublings a word's width past it" {
+    const work = @import("../crypto/work.zig");
+    const C = @import("../certificate.zig");
+    inline for (.{ .{ "rsa2048", 33 }, .{ "rsa3072", 49 }, .{ "rsa4096", 65 } }) |case| {
+        const cert = try C.parse(testdata.file("verify/fixtures/vectors/" ++ case[0] ++ ".der"), .{});
+        var counts: work.Counts = .{};
+        work.observe(&counts);
+        defer work.observe(null);
+        try S.verify(cert.public_key, cert.signature_algorithm, cert.tbs, cert.signature);
+        try expect.equal(@as(usize, case[1]), counts.modulus_doublings);
+    }
+}
+
 test "a message's digest is refused for the algorithms that sign the message itself" {
     var out: [S.max_digest]u8 = undefined;
     try expect.failure(error.UnsupportedAlgorithm, S.digestOf(.ed25519, "message", &out));
