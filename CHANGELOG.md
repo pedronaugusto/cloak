@@ -48,6 +48,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   time.
 - A key agreement on a NIST curve, and a signature or a key on P-384 and P-521, computes one spare point doubling
   where it computed one for each window of the scalar, about an eighth of its field products.
+- A P-384 or P-521 signature is verified with the generator's multiples 1 to 127 as constants, 15 KB of them for the
+  two curves, where each verification computed eight of its own and added more often.
 
 ### Fixed
 

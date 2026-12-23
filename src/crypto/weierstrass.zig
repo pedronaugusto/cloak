@@ -29,6 +29,9 @@ pub const Params = struct {
     /// `secret(scalar)` returns a point with `z` and `affine()`, `public(limbs)` a Jacobian
     /// point.
     Comb: ?fn (comptime type) type = null,
+    /// The generator's odd multiples 1, 3, .., 127 as x and y, which a curve without a comb
+    /// verifies with.
+    odd: ?*const [64][2]comptime_int = null,
 };
 
 pub fn Curve(comptime params: Params) type {
@@ -336,22 +339,34 @@ pub fn Curve(comptime params: Params) type {
         /// The recoded scalar's length in bits, with the width-5 NAF's carry.
         const naf_length = Scalar.bits + 1;
 
-        /// Public u1 * G + u2 * q for verification: the curve's comb for G, or one width-5 NAF
-        /// walk over both.
+        /// G, 3G, .., 127G of a curve without a comb: constant, and so wide a table that a
+        /// width-8 NAF of the generator's scalar has few digits to add.
+        const generator_odd: [64]Affine = blk: {
+            @setEvalBranchQuota(100_000);
+            var out: [64]Affine = undefined;
+            for (&out, params.odd.?) |*entry, point| entry.* = .{ .x = Fe.constant(point[0]), .y = Fe.constant(point[1]) };
+            break :blk out;
+        };
+
+        /// Public u1 * G + u2 * q for verification: the curve's comb for G, or one walk over a
+        /// width-8 NAF for G, whose multiples are constant, and a width-5 one for q.
         pub fn mulDoubleBasePublic(g_scalar: *const Limbs, q: *const Affine, q_scalar: *const Limbs) Jacobian {
             if (params.Comb != null) return mulPublic(q, q_scalar).addPublic(&Base.public(g_scalar));
-            const g_odd = oddMultiples(&generator);
             const q_odd = oddMultiples(q);
             var g_naf: [naf_length]i8 = undefined;
             var q_naf: [naf_length]i8 = undefined;
-            const g_top = wnaf(g_scalar, &g_naf);
-            const q_top = wnaf(q_scalar, &q_naf);
+            const g_top = wnaf(8, g_scalar, &g_naf);
+            const q_top = wnaf(5, q_scalar, &q_naf);
             var acc = Jacobian.identity;
             var i: usize = @max(g_top, q_top);
             while (i > 0) {
                 i -= 1;
                 acc = acc.dbl();
-                if (i < g_top) acc = addDigit(&acc, &g_odd, g_naf[i]);
+                if (i < g_top and g_naf[i] != 0) {
+                    var multiple = generator_odd[@abs(g_naf[i]) / 2];
+                    if (g_naf[i] < 0) multiple.y = multiple.y.neg();
+                    acc = acc.addAffinePublic(&multiple);
+                }
                 if (i < q_top) acc = addDigit(&acc, &q_odd, q_naf[i]);
             }
             return acc;
@@ -361,7 +376,7 @@ pub fn Curve(comptime params: Params) type {
         fn mulPublic(q: *const Affine, scalar: *const Limbs) Jacobian {
             const odd = oddMultiples(q);
             var naf: [naf_length]i8 = undefined;
-            const top = wnaf(scalar, &naf);
+            const top = wnaf(5, scalar, &naf);
             var acc = Jacobian.identity;
             var i: usize = top;
             while (i > 0) {
@@ -374,6 +389,7 @@ pub fn Curve(comptime params: Params) type {
 
         /// p, 3p, .., 15p.
         fn oddMultiples(p: *const Affine) [8]Jacobian {
+            work.count(.odd_tables);
             var odd: [8]Jacobian = undefined;
             odd[0] = Jacobian.fromAffine(p);
             const twice = odd[0].dbl();
@@ -387,17 +403,19 @@ pub fn Curve(comptime params: Params) type {
             return acc.*;
         }
 
-        /// Width-5 non-adjacent form of a public scalar; returns the number of digits used.
-        fn wnaf(scalar: *const Limbs, out: *[naf_length]i8) usize {
+        /// Non-adjacent form of a public scalar at `width` bits, its digits odd and below
+        /// 2^(width - 1) or zero; returns the number of digits used.
+        fn wnaf(comptime width: u4, scalar: *const Limbs, out: *[naf_length]i8) usize {
+            const range = 1 << width;
             const Wide = @Int(.unsigned, 64 * Scalar.n + 1);
             var k: Wide = 0;
             for (scalar, 0..) |limb, i| k |= @as(Wide, limb) << @intCast(64 * i);
             var len: usize = 0;
             while (k != 0) : (len += 1) {
                 if (k & 1 == 1) {
-                    var d: i8 = @intCast(k & 31);
-                    if (d > 15) d -= 32;
-                    out[len] = d;
+                    var d: i16 = @intCast(k & (range - 1));
+                    if (d >= range / 2) d -= range;
+                    out[len] = @intCast(d); // odd, and within 2^(width - 1) of zero: at most 127
                     if (d > 0) k -= @intCast(d) else k += @intCast(-d);
                 } else out[len] = 0;
                 k >>= 1;

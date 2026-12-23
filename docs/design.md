@@ -391,7 +391,9 @@ for all beats a verified one for two of three. ECDSA nonces are hedged for every
 HMAC-DRBG over the key, the reduced digest (RFC 6979's bits2octets) and fresh noise.
 
 P-521 is `weierstrass.zig`'s curve over `field/p521.zig`. Its base point takes the
-variable-point walk (no comb table yet; one is built if the benchmark rows ask). In TLS the
+variable-point walk (no comb table yet; one is built if the benchmark rows ask). Verification on
+P-384 and P-521 takes the generator's odd multiples 1 to 127 from a constant table of public
+points. In TLS the
 signature scheme ecdsa_secp521r1_sha512 is offered by default (verifying one costs nothing until
 a P-521 peer appears) and the group secp521r1 only when listed. TLS 1.2's CertificateVerify keeps
 to SHA-256 and SHA-384 transcripts, so a P-521 client key signs under those there.
@@ -723,7 +725,8 @@ one is listed. P-256 key generation, agreement, ECDSA
 signing and verification run cloak's own kernel (`src/crypto/p256.zig`): a precomputed
 comb of the base point with complete projective additions for secret scalars, signed
 five-bit windows over a public table of the peer's multiples for agreement (every entry
-scanned; identity and doubling handled by selection), and a public double-base walk
+scanned; identity handled by selection, and in the last window, the one that can meet it,
+doubling), and a public double-base walk
 for verification. Field arithmetic is Montgomery over four limbs, in assembly on AArch64
 and portable Zig elsewhere, the two tested equal; the generated code of the secret walks
 has no branch on secret data. P-384 agreement runs the masked fixed-window walk

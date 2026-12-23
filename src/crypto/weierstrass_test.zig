@@ -49,3 +49,42 @@ test "the walk is right where a sum meets the point it adds, its negative or the
         }
     }
 }
+
+test "the generator's odd multiples are its odd multiples" {
+    inline for (.{ curves[1], curves[2] }, .{ @import("p384/odd.zig").multiples, @import("p521/odd.zig").multiples }) |curve, multiples| {
+        const one = curve.Jacobian.fromAffine(&curve.generator);
+        const two = one.dbl();
+        var point = one;
+        inline for (multiples) |entry| {
+            const affine = point.affine();
+            try expect.equalSlices(u8, &curve.Fe.constant(entry[0]).toBytes(), &affine.x.toBytes());
+            try expect.equalSlices(u8, &curve.Fe.constant(entry[1]).toBytes(), &affine.y.toBytes());
+            point = point.addPublic(&two);
+        }
+    }
+}
+
+test "a double-base walk is the sum of two walks, and computes multiples of the peer's point alone" {
+    var random = std.Random.DefaultPrng.init(0x0dd);
+    inline for (.{ curves[1], curves[2] }) |curve| {
+        const Int = @Int(.unsigned, 8 * curve.scalar_length);
+        const p = somePoint(curve);
+        for (0..24) |i| {
+            // Small scalars and those next to n, whose digits reach each end of the table, too.
+            const edges = [_]Int{ 1, 2, 127, 128, 129, 255, 256, curve.order - 1, curve.order - 127, curve.order - 128 };
+            const g_value = if (i < edges.len) edges[i] else 1 + random.random().int(Int) % (curve.order - 1);
+            const q_value = 1 + random.random().int(Int) % (curve.order - 1);
+            var g_bytes: [curve.scalar_length]u8 = undefined;
+            var q_bytes: [curve.scalar_length]u8 = undefined;
+            std.mem.writeInt(Int, &g_bytes, g_value, .big);
+            std.mem.writeInt(Int, &q_bytes, q_value, .big);
+            const want = curve.baseMul(&g_bytes).addPublic(&curve.mul(&p, &q_bytes)).affine();
+            var counts: work.Counts = .{};
+            work.observe(&counts);
+            defer work.observe(null);
+            const got = curve.mulDoubleBasePublic(&curve.Scalar.limbsFromBytes(&g_bytes), &p, &curve.Scalar.limbsFromBytes(&q_bytes));
+            try expect.equal(@as(usize, 1), counts.odd_tables);
+            try expect.equalSlices(u8, &want.toSec1(), &got.affine().toSec1());
+        }
+    }
+}

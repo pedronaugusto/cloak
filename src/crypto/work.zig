@@ -14,6 +14,8 @@ pub const Counts = struct {
     modulus_doublings: usize = 0,
     /// Doublings of a point on a NIST curve, selected or not.
     point_doublings: usize = 0,
+    /// Tables of a point's odd multiples computed for a public walk.
+    odd_tables: usize = 0,
 };
 
 threadlocal var observer: ?*Counts = null;
