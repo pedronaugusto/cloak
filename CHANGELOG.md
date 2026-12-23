@@ -56,6 +56,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   opened or issued: with revocation lists in the policy that read each of them two or three times.
 - A handshake parses the peer's leaf certificate once beside its verification, where it did again for the leaf's
   signature: an Ed25519 leaf saves a point multiplication.
+- The ROCA check reads an RSA modulus in 32-bit words, once for its first nine primes together, where it read it byte
+  by byte for each prime.
 
 ### Fixed
 

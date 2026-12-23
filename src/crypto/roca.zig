@@ -6,6 +6,9 @@
 //! detector's moduli test (crocs-muni/roca, `has_fingerprint_moduli`), its masks derived here
 //! from their definition and checked against the published ones in the test.
 
+const std = @import("std");
+const work = @import("work.zig");
+
 /// The primes the published detector tests: 3 to 167.
 pub const primes = [_]u8{ 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167 };
 
@@ -30,12 +33,37 @@ pub const masks: [primes.len]u256 = blk: {
 /// factor, never to be trusted or used.
 pub fn fingerprinted(modulus: []const u8) bool {
     @setRuntimeSafety(true);
-    for (primes, masks) |p, mask| {
-        var r: u32 = 0;
-        for (modulus) |byte| r = (r * 256 + byte) % p;
+    // One pass answers for the first primes, which clear nearly every ordinary modulus.
+    const first = remainder(modulus, first_product);
+    for (primes, masks, 0..) |p, mask, i| {
+        const r = if (i < first_primes) first % p else remainder(modulus, p);
         if ((mask >> @intCast(r)) & 1 == 0) return false;
     }
     return true;
+}
+
+/// The primes one pass serves, 3 to 29: as many as have a product of 32 bits.
+const first_primes = 9;
+const first_product: u32 = blk: {
+    var product: u32 = 1;
+    for (primes[0..first_primes]) |p| product *= p;
+    break :blk product;
+};
+
+/// The modulus (big-endian bytes) modulo `m`, a 32-bit word at a time.
+fn remainder(modulus: []const u8, m: u32) u32 {
+    @setRuntimeSafety(true);
+    const head = modulus.len % 4;
+    var r: u64 = 0;
+    for (modulus[0..head]) |byte| r = r << 8 | byte;
+    r %= m;
+    var rest = modulus[head..];
+    work.add(.roca_divisions, rest.len / 4);
+    while (rest.len != 0) : (rest = rest[4..]) {
+        // The remainder is below a 32-bit modulus, so with the next word it fits 64 bits.
+        r = (r << 32 | std.mem.readInt(u32, rest[0..4], .big)) % m;
+    }
+    return @intCast(r); // below m
 }
 
 test {

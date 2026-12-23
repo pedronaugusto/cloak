@@ -3,6 +3,7 @@
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const roca = @import("roca.zig");
+const work = @import("work.zig");
 const testdata = @import("testdata");
 
 test "C1 ROCA masks: derived from 65537's powers, equal to the published detector's" {
@@ -26,4 +27,42 @@ test "C1 ROCA moduli: the published positive moduli have it, its negatives do no
     try std.testing.expect(roca.fingerprinted(hexModulus(testdata.file("crypto/testdata/roca/mod03.txt"))));
     try std.testing.expect(roca.fingerprinted(hexModulus(testdata.file("crypto/testdata/roca/mod09.txt"))));
     try std.testing.expect(!roca.fingerprinted(hexModulus(testdata.file("crypto/testdata/roca/mod04.txt"))));
+}
+
+test "C1 ROCA words: the answer is the byte-wise one at every length" {
+    // A power of 65537 has the fingerprint by its definition; what is near one mostly has not.
+    var value: u512 = 1;
+    for (0..30) |_| {
+        value *= 65537;
+        for (0..4) |near| {
+            var bytes: [64]u8 = undefined;
+            std.mem.writeInt(u512, &bytes, value + 2 * near, .big);
+            const zeros = @clz(value + 2 * near) / 8;
+            for (0..zeros + 1) |start| {
+                const modulus = bytes[start..];
+                try expect.equal(byteWise(modulus), roca.fingerprinted(modulus));
+                if (near == 0) try std.testing.expect(roca.fingerprinted(modulus));
+            }
+        }
+    }
+}
+
+fn byteWise(modulus: []const u8) bool {
+    for (roca.primes, roca.masks) |p, mask| {
+        var r: u32 = 0;
+        for (modulus) |byte| r = (r * 256 + byte) % p;
+        if ((mask >> @intCast(r)) & 1 == 0) return false;
+    }
+    return true;
+}
+
+test "C1 ROCA cost: one pass by words clears a modulus the first primes clear" {
+    // Two is a power of 65537 modulo 3, 5 and 7 and not modulo 11.
+    var modulus: [256]u8 = @splat(0);
+    modulus[255] = 2;
+    var counts: work.Counts = .{};
+    work.observe(&counts);
+    defer work.observe(null);
+    try std.testing.expect(!roca.fingerprinted(&modulus));
+    try expect.equal(@as(usize, 64), counts.roca_divisions);
 }
