@@ -35,6 +35,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 - A `Session` opens the records its transport's buffer already holds in one record buffer, given back and erased
   before it waits for more, where each record allocated, cleared and freed one.
+- A write of many records to a `Session` or a `Connection` allocates its output buffer once, for all of them within
+  `Limits.output`, where the buffer doubled as each was sealed and copied those before it.
 
 ### Fixed
 

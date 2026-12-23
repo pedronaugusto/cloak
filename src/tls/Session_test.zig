@@ -125,6 +125,44 @@ test "C2 session reads the records already in the transport's buffer into one bu
     try expect.equal(allocations + 2, count.allocations);
 }
 
+test "C2 session allocates its output once for a write of many records" {
+    const shakedown = @import("shakedown");
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{});
+    defer peer.deinit();
+    var transport: Loopback(@TypeOf(peer)) = undefined;
+    var transport_read: [4096]u8 = undefined;
+    transport.init(&peer, &transport_read, &.{});
+    var count = shakedown.alloc.Counting.init(gpa);
+    var session: Session = undefined;
+    var read_buffer: [256]u8 = undefined;
+    var write_buffer: [256]u8 = undefined;
+    try session.open(count.allocator(), std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, options(snapshot));
+    defer session.deinit();
+    const body = try gpa.alloc(u8, 100 * 1024);
+    defer gpa.free(body);
+    for (body, 0..) |*byte, i| byte.* = @truncate(i / 7);
+    // Each flush gives the buffer back, so each write starts with none.
+    try session.writer().flush();
+    for (0..2) |_| {
+        const allocations = count.allocations;
+        const live = count.live_bytes;
+        count.resetPeak();
+        peer.received.clearRetainingCapacity();
+        try session.writer().writeAll(body);
+        try session.writer().flush();
+        try expect.equal(allocations + 1, count.allocations);
+        // Seven records' worth, and no more of the output's bound than that.
+        try std.testing.expect(count.peak_bytes - live <= body.len + 7 * 32);
+        try expect.equalSlices(u8, body, peer.received.items);
+    }
+}
+
 test "C2 session takes a fully qualified name's trailing dot as the same host" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);

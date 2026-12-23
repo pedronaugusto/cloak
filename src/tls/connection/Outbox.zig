@@ -27,6 +27,12 @@ pub fn acknowledge(self: *Outbox, n: usize) void {
 
 /// Free space for `want` more bytes, compacting or growing within `cap`.
 pub fn tail(self: *Outbox, gpa: std.mem.Allocator, want: usize, cap: usize) Error![]u8 {
+    return self.tailAhead(gpa, want, want, cap);
+}
+
+/// `tail`, where `ahead` bytes are to come, `want` of them now: a buffer that has to grow grows
+/// once for all of them, as far as `cap` lets it.
+pub fn tailAhead(self: *Outbox, gpa: std.mem.Allocator, want: usize, ahead: usize, cap: usize) Error![]u8 {
     @setRuntimeSafety(true);
     const live = self.end - self.start;
     if (want > cap or live > cap - want) return error.OutputFull;
@@ -37,7 +43,7 @@ pub fn tail(self: *Outbox, gpa: std.mem.Allocator, want: usize, cap: usize) Erro
             self.end = live;
         }
         if (self.buf.len - self.end < want) {
-            const capacity = @min(cap, @max(live + want, @max(4096, self.buf.len * 2)));
+            const capacity = @min(cap, @max(live + want, live +| ahead, 4096, self.buf.len * 2));
             const grown = try gpa.alloc(u8, capacity);
             @memcpy(grown[0..live], self.buf[self.start..self.end]);
             gpa.free(self.buf);

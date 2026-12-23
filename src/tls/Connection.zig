@@ -1014,7 +1014,8 @@ fn midAuth(self: *const Connection) bool {
 }
 
 /// Accepts the longest prefix of `plaintext` that fits one record; returns its length. Zero
-/// means the output backlog must drain first.
+/// means the output backlog must drain first. An output buffer that has to grow grows once for
+/// all of `plaintext`, within `Limits.output`.
 pub fn send(self: *Connection, plaintext: []const u8) SendError!usize {
     @setRuntimeSafety(true);
     aegis.assert.invariant(!self.tx_kernel, "a kernel that holds the write keys seals application data");
@@ -1025,10 +1026,14 @@ pub fn send(self: *Connection, plaintext: []const u8) SendError!usize {
     if (self.phase() != .connected) return error.NotConnected;
     if ((self.write_done.load(.acquire) == .done)) return error.WriteClosed;
     if (plaintext.len == 0) return 0;
-    const n = @min(plaintext.len, self.sealLimit());
-    if (self.outbox.pending().len + n + record_overhead > self.limits.output) return 0;
+    const most = self.sealLimit();
+    const n = @min(plaintext.len, most);
+    const backlog = self.outbox.pending().len;
+    if (backlog + n + record_overhead > self.limits.output) return 0;
+    const sealed = plaintext.len +| (plaintext.len / most + 1) *| record_overhead;
+    const ahead = @min(sealed, self.limits.output - backlog);
     self.budgetWrite(4, 2 * max_content) catch |err| return self.writeFailed(err);
-    const dst = self.outbox.tail(self.gpa, n + record_overhead, self.limits.output + max_record) catch |err| return self.writeFailed(err);
+    const dst = self.outbox.tailAhead(self.gpa, n + record_overhead, ahead, self.limits.output + max_record) catch |err| return self.writeFailed(err);
     const wire = self.tx.?.seal(.application, plaintext[0..n], 0, dst) catch |err| return self.writeFailed(err);
     self.outbox.commit(wire.len);
     return n;
