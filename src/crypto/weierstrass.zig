@@ -5,7 +5,8 @@
 //!
 //! Secret scalars (private keys, ECDSA nonces, ECDH secrets) only meet constant-time code: a
 //! multiplication walks signed five-bit windows over a table of the point's multiples, scans
-//! every entry and handles the identity and the doubling case by selection, never by a branch.
+//! every entry and handles the identity and the doubling case by selection, never by a branch; the
+//! doubling case only in the last window, the one that can meet it.
 //! The base point takes the same walk unless the curve brings a precomputed comb (P-256's).
 //! Signature verification sees only public values and may branch on them. The multiplications
 //! keep their long-lived secret state (accumulator, selected point, digits) in one scratch owner
@@ -14,6 +15,7 @@
 const std = @import("std");
 const Secret = @import("aegis").Secret;
 const Montgomery = @import("field.zig").Montgomery;
+const work = @import("work.zig");
 
 pub const Params = struct {
     /// The base field: `mul`, `sqr`, `add`, `sub`, `neg`, `invert`, `select`, encodings.
@@ -121,6 +123,7 @@ pub fn Curve(comptime params: Params) type {
 
             /// dbl-2001-b for a = -3: 3M + 5S. The identity doubles to the identity.
             pub fn dbl(p: *const Jacobian) Jacobian {
+                work.count(.point_doublings);
                 const delta = p.z.sqr();
                 const gamma = p.y.sqr();
                 const beta = p.x.mul(&gamma);
@@ -164,6 +167,15 @@ pub fn Curve(comptime params: Params) type {
                 out = select(p.z.isZeroMask(), &out, q);
                 out = select(q.z.isZeroMask(), &out, p);
                 return out;
+            }
+
+            /// `addConstantTime` for a sum whose inputs are never the same point but where both are
+            /// the identity: the identity cases are selected, and no doubling is computed. p == -q
+            /// needs no case, its sum's Z being zero.
+            fn addDistinctConstantTime(p: *const Jacobian, q: *const Jacobian) Jacobian {
+                const raw = addRaw(p, q);
+                const out = select(p.z.isZeroMask(), &raw.sum, q);
+                return select(q.z.isZeroMask(), &out, p);
             }
 
             /// Public sum: branches on the exceptional cases.
@@ -283,7 +295,13 @@ pub fn Curve(comptime params: Params) type {
                     inline for (0..window_bits) |_| s.acc = s.acc.dbl();
                 }
                 selectPoint(&s.selected, &multiples, s.digits[i]);
-                s.acc = s.acc.addConstantTime(&s.selected);
+                // Before window i the accumulator is 32K p, for K the value of the digits above it,
+                // and what is added is d p with |d| <= 16. The two are one point where 32K = d
+                // modulo n. K is at most scalar / 32^(i+1) + 1, so above the last window 32K is zero
+                // or lies between 32 and a sixteenth of n: only zero is within 16 of a multiple of n,
+                // and there the accumulator is the identity. In the last window 32K = n + d is the
+                // scalar n + 2d, so its sum decides the doubling too. The window is public.
+                s.acc = if (i == 0) s.acc.addConstantTime(&s.selected) else s.acc.addDistinctConstantTime(&s.selected);
             }
             return s.acc;
         }

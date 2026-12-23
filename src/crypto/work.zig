@@ -12,6 +12,8 @@ pub const Counts = struct {
     product_owners: usize = 0,
     /// Passes over an RSA modulus that double a value, as its constants are made.
     modulus_doublings: usize = 0,
+    /// Doublings of a point on a NIST curve, selected or not.
+    point_doublings: usize = 0,
 };
 
 threadlocal var observer: ?*Counts = null;

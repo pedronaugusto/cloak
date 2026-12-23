@@ -46,6 +46,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - An RSA signature is verified, and an RSA-OAEP message encrypted, by the arithmetic RSA signs with, s2n-bignum's
   where the build has it, where std's rebuilt its constants with some two thousand passes over a 2048-bit modulus each
   time.
+- A key agreement on a NIST curve, and a signature or a key on P-384 and P-521, computes one spare point doubling
+  where it computed one for each window of the scalar, about an eighth of its field products.
 
 ### Fixed
 

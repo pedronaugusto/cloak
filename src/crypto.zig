@@ -24,4 +24,5 @@ test {
     _ = rsa;
     _ = pkcs1;
     _ = @import("crypto/mldsa_test.zig");
+    _ = @import("crypto/weierstrass_test.zig");
 }
