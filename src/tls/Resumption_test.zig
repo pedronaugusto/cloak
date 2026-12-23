@@ -95,6 +95,28 @@ test "C5 a second connection resumes from the first's ticket, for every TLS 1.3 
     }
 }
 
+test "C5 a handshake digests the client policy once, however many tickets it opens and issues" {
+    const work = @import("../crypto/work.zig");
+    for ([_]bool{ false, true }) |tls12| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        for (0..2) |round| {
+            var options = if (tls12) options12(&fixture, 1 + round) else fixture.options(1 + round);
+            // A policy of its own, with a chain to check: what the digest reads in full.
+            options.client_cert = true;
+            options.client_auth = .optional;
+            var counts: work.Counts = .{};
+            work.observe(&counts);
+            defer work.observe(null);
+            const duo = try connect(options);
+            defer duo.deinit();
+            try expect.equal(round == 1, duo.server.info().?.resumed);
+            try expect.equal(@as(usize, 1), counts.ticket_policies);
+        }
+    }
+}
+
 test "C5 resumption across a retry request, and a chain of resumptions" {
     var fixture: Fixture = undefined;
     try fixture.init();

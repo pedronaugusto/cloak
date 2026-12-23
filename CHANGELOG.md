@@ -52,6 +52,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   two curves, where each verification computed eight of its own and added more often.
 - An Ed25519 signature is verified without decoding its commitment, a field square root whose result the comparison
   that follows already decides.
+- A server with ticket keys digests its client-certificate policy once in a handshake, where it did for each ticket it
+  opened or issued: with revocation lists in the policy that read each of them two or three times.
 
 ### Fixed
 

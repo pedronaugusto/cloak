@@ -219,7 +219,7 @@ fn resumeTicket(self: anytype, ring: *const @import("../resumption/TicketKeys.zi
     if (now >= state.expires or state.issued > now +| 60) return;
     if (!std.ascii.eqlIgnoreCase(state.serverName(), scratch.server_name[0..scratch.server_name_len])) return;
     if (!std.mem.eql(u8, state.alpnBytes(), self.alpn)) return;
-    if (!std.mem.eql(u8, &state.policy, &self.policyDigest())) return;
+    if (!std.mem.eql(u8, &state.policy, self.ticketPolicy())) return;
     // A client that does not take the session's type takes no answer a resumption could give.
     if (!hello.takesServerForm(state.server_raw)) return;
     if (state.client_authenticated) {
@@ -375,7 +375,7 @@ fn sendTicket(self: anytype) Error!void {
                 .client_pin = self.pin,
                 .auth_expires = if (self.authenticated) scratch.client_auth_expires else 0,
                 .server_raw = self.session_raw,
-                .policy = self.policyDigest(),
+                .policy = self.ticketPolicy().*,
             };
             defer state.deinit();
             @memcpy(state.secret.exposeMut(), self.tls12.?.master.expose());

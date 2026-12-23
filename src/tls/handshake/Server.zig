@@ -8,6 +8,7 @@ const std = @import("std");
 const bound = @import("../../limit.zig");
 const Der = @import("../../wire/Der.zig");
 const aegis = @import("aegis");
+const work = @import("../../crypto/work.zig");
 const certificates = @import("../../certificates.zig");
 const types = certificates.types;
 const suites = @import("../crypto/Suite.zig");
@@ -312,6 +313,8 @@ pub const Scratch = struct {
     hello_held: bool = false,
     /// The client sent psk_key_exchange_modes with PSK-DHE: tickets may be issued.
     takes_tickets: bool = false,
+    /// The client-certificate policy a ticket is bound to (`ticketPolicy`), once it is asked for.
+    ticket_policy: ?[32]u8 = null,
     /// The client offered early data, which this server never accepts: its records are skipped.
     early_offered: bool = false,
     /// The client offered post_handshake_auth.
@@ -1069,7 +1072,7 @@ fn resumable(self: *const Server, state: *const Ticket.State, hello: *const Clie
     if (now >= state.expires or state.issued > now +| 60) return false;
     if (!std.ascii.eqlIgnoreCase(state.serverName(), scratch.server_name[0..scratch.server_name_len])) return false;
     if (!std.mem.eql(u8, state.alpnBytes(), self.alpn)) return false;
-    if (!std.mem.eql(u8, &state.policy, &self.policyDigest())) return false;
+    if (!std.mem.eql(u8, &state.policy, self.ticketPolicy())) return false;
     // A client that does not take the session's type takes no answer a resumption could give.
     if (!hello.takesServerForm(state.server_raw)) return false;
     if (state.client_authenticated) {
@@ -1180,11 +1183,20 @@ fn choosePsk(self: *Server, msg: []const u8, hello: *const ClientHello) Client.E
     }
 }
 
+/// `policyDigest`, worked out once for the handshake: it reads every CRL and OCSP response the
+/// policy holds, and the options stay as `init` took them.
+pub fn ticketPolicy(self: *const Server) *const [32]u8 {
+    const scratch = self.scratch.?;
+    if (scratch.ticket_policy == null) scratch.ticket_policy = self.policyDigest();
+    return &scratch.ticket_policy.?;
+}
+
 /// What a ticket's resumption depends on beyond its session: how this server treats client
 /// certificates, by mode, by the schemes it takes from the client's key, by whether their
 /// signatures must be post-quantum and by the whole verification policy.
-pub fn policyDigest(self: *const Server) [32]u8 {
+fn policyDigest(self: *const Server) [32]u8 {
     @setRuntimeSafety(true);
+    work.count(.ticket_policies);
     var h = std.crypto.hash.sha2.Sha256.init(.{});
     h.update("cloak ticket policy v1");
     h.update(&.{ @backingInt(self.options.client_auth), @backingInt(std.meta.activeTag(self.options.client_verify)), @intFromBool(self.options.accept_delegated), @intFromBool(self.options.require_pq_auth), @intCast(self.options.peer_schemes.len) }); // `init` bounds the list at `max_peer_schemes`
@@ -1793,7 +1805,7 @@ fn issueTickets(self: *Server) Client.Error!void {
             .client_pin = self.pin,
             .auth_expires = if (self.authenticated) self.scratch.?.client_auth_expires else 0,
             .server_raw = self.session_raw,
-            .policy = self.policyDigest(),
+            .policy = self.ticketPolicy().*,
         };
         defer state.deinit();
         @memcpy(state.alpn[0..self.alpn.len], self.alpn);
