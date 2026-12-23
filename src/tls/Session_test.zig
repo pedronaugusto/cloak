@@ -87,6 +87,44 @@ test "C2 session seals the slices of one write together, and a repeated byte in 
     }
 }
 
+test "C2 session reads the records already in the transport's buffer into one buffer of its own" {
+    const shakedown = @import("shakedown");
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{ .tickets = 0 });
+    defer peer.deinit();
+    var transport: Loopback(@TypeOf(peer)) = undefined;
+    var transport_read: [16 * 1024]u8 = undefined;
+    transport.init(&peer, &transport_read, &.{});
+    var count = shakedown.alloc.Counting.init(gpa);
+    var session: Session = undefined;
+    var read_buffer: [256]u8 = undefined;
+    var write_buffer: [256]u8 = undefined;
+    try session.open(count.allocator(), std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, options(snapshot));
+    defer session.deinit();
+    // 64 records, which one read of the transport brings.
+    const sent: [100]u8 = @splat('r');
+    for (0..64) |_| try peer.send(&sent);
+    const allocations = count.allocations;
+    var got: [100]u8 = undefined;
+    for (0..64) |_| {
+        try session.reader().readSliceAll(&got);
+        try expect.equalSlices(u8, &sent, &got);
+    }
+    try expect.equal(@as(usize, 0), transport.reader.bufferedLen());
+    try expect.equal(allocations + 1, count.allocations);
+    // Before a read that waits, the buffer goes back.
+    const frees = count.frees;
+    try peer.send(&sent);
+    try session.reader().readSliceAll(&got);
+    try expect.equal(frees + 1, count.frees);
+    try expect.equal(allocations + 2, count.allocations);
+}
+
 test "C2 session takes a fully qualified name's trailing dot as the same host" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);

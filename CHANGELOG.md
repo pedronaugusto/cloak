@@ -31,6 +31,11 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   does. `verify.indexed` and `types.Request` are for a caller that keeps generations and tokens.
 - `types.RealMilliseconds`: a calendar instant in whole milliseconds, beside `types.RealSeconds`.
 
+### Changed
+
+- A `Session` opens the records its transport's buffer already holds in one record buffer, given back and erased
+  before it waits for more, where each record allocated, cleared and freed one.
+
 ### Fixed
 
 - `Trust.LoadOptions.timeout` and the waits of `tls.dtls.Datagram.Timing` may be as long as `std.Io.Duration.max`: one

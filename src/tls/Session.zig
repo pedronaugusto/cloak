@@ -869,8 +869,9 @@ fn readMore(session: *Session, input: *std.Io.Reader) (ReadError || OpenError)!v
     @setRuntimeSafety(true);
     if (session.conn.readClosed()) return error.EndOfStream;
     if (session.conn.request() != null) return session.answerPeer();
-    // About to wait: an idle session holds no record or message buffers.
-    session.conn.trim();
+    // About to wait: an idle session holds no record or message buffers. With input here
+    // already, the record it starts takes the last one's buffer over.
+    if (input.bufferedLen() == 0) session.conn.trim();
     const data = input.peekGreedy(1) catch |err| switch (err) {
         error.EndOfStream => {
             if (session.eof == .allow) return error.EndOfStream;
