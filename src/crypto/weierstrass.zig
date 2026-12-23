@@ -279,6 +279,9 @@ pub fn Curve(comptime params: Params) type {
         };
 
         /// scalar * p for a secret big-endian scalar in [1, n) and a public point on the curve.
+        /// Nothing here checks the range: `scalarInRange` is the caller's, first. For a scalar of n
+        /// or more the walk may add a point to itself where it leaves that case out, and the
+        /// product is then wrong, not merely that of the scalar modulo n.
         pub fn mul(p: *const Affine, scalar: *const [scalar_length]u8) Jacobian {
             // Public table: 1p .. 16p.
             var multiples: [16]Jacobian = undefined;
@@ -300,7 +303,8 @@ pub fn Curve(comptime params: Params) type {
                 selectPoint(&s.selected, &multiples, s.digits[i]);
                 // Before window i the accumulator is 32K p, for K the value of the digits above it,
                 // and what is added is d p with |d| <= 16. The two are one point where 32K = d
-                // modulo n. K is at most scalar / 32^(i+1) + 1, so above the last window 32K is zero
+                // modulo n. The scalar is below n: `scalarInRange` stands before every call. So K is
+                // at most scalar / 32^(i+1) + 1, so above the last window 32K is zero
                 // or lies between 32 and a sixteenth of n: only zero is within 16 of a multiple of n,
                 // and there the accumulator is the identity. In the last window 32K = n + d is the
                 // scalar n + 2d, so its sum decides the doubling too. The window is public.

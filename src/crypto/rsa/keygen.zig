@@ -75,8 +75,9 @@ pub const Integers = struct {
 const Limbs = [rsa.max_limbs]u64;
 const Half = [rsa.max_half]u64;
 
-/// The most candidates one prime may take before the source is presumed broken: at the density
-/// of primes among 7 mod 8 values of 2048 bits (about 1 in 355), never reached by chance.
+/// The most candidates one prime may take before the source is presumed broken. Among 7 mod 8
+/// values about 1 in 355 is prime at 1024 bits and 1 in 710 at 2048 bits, so a working source
+/// reaches the bound with a chance of 2^-133 at most: never.
 const max_candidates = 1 << 16;
 
 /// A new key of `size` from `source`, which has `fill(buffer) E!void` for `E` within
