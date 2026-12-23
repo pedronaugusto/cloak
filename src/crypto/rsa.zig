@@ -51,6 +51,22 @@ pub const Error = error{SigningFailed};
 
 const Limbs = [max_limbs]u64;
 
+/// The intermediates of modular products, in one owner for as many as follow each other: erased
+/// when the last of them is done, not after each.
+const Products = struct {
+    owner: Secret(bignum.Product),
+
+    fn init(self: *Products) *bignum.Product {
+        work.count(.product_owners);
+        self.owner = .init(undefined);
+        return self.owner.exposeMut();
+    }
+
+    fn deinit(self: *Products) void {
+        self.owner.deinit();
+    }
+};
+
 /// An odd modulus with its Montgomery constants, R = 2^(64 * len). Key generation
 /// (`rsa/keygen.zig`) tests its candidates and inverts with it.
 pub const Modulus = struct {
@@ -88,8 +104,11 @@ pub const Modulus = struct {
             }
             out.reduceOnce(rr, rr, carry);
         }
-        for (0..6) |_| out.sqr(rr, rr);
-        out.sqr(out.rrr[0..len], rr);
+        var products: Products = undefined;
+        const t = products.init();
+        defer products.deinit();
+        for (0..6) |_| out.sqrIn(t, rr, rr);
+        out.sqrIn(t, out.rrr[0..len], rr);
     }
 
     /// `out = t - m` when `high:t` is at least m, else `t`; `high:t` must be below 2m.
@@ -110,46 +129,48 @@ pub const Modulus = struct {
     }
 
     /// Montgomery product `out = a * b / R mod m` for `a, b` below m; `out` may alias either.
-    /// s2n-bignum's where the build has it (`field/bignum.zig`), else the CIOS loop.
+    /// s2n-bignum's where the build has it (`field/bignum.zig`), else the CIOS loop. Its
+    /// intermediates are erased on return: for one product by itself.
     fn mul(self: *const Modulus, out: []u64, a: []const u64, b: []const u64) void {
+        var products: Products = undefined;
+        const t = products.init();
+        defer products.deinit();
+        self.mulIn(t, out, a, b);
+    }
+
+    /// `mul` with its intermediates in the caller's `t`, which the caller erases.
+    fn mulIn(self: *const Modulus, t: *bignum.Product, out: []u64, a: []const u64, b: []const u64) void {
         @setRuntimeSafety(true);
-        if (comptime !bignum.assembly) return self.mulPortable(out, a, b);
+        if (comptime !bignum.assembly) return self.mulPortable(t, out, a, b);
         switch (bignum.path(self.len)) {
             .fast => {
-                var owner: Secret(bignum.Wide) = .init(undefined);
-                defer owner.deinit();
-                const wide = owner.exposeMut();
-                bignum.mulFast(wide, self.len, a, b, &self.m, self.inv);
-                self.reduceOnce(out, wide.words[self.len .. 2 * self.len], wide.carry);
+                bignum.mulFast(t, self.len, a, b, &self.m, self.inv);
+                self.reduceOnce(out, t.words[self.len .. 2 * self.len], t.carry);
             },
-            .generic => bignum.mulGeneric(out[0..self.len], a, b, self.m[0..self.len]),
+            .generic => bignum.mulGeneric(t, out[0..self.len], a, b, self.m[0..self.len]),
         }
     }
 
-    /// Montgomery square `out = a^2 / R mod m` for `a` below m; `out` may alias it.
-    fn sqr(self: *const Modulus, out: []u64, a: []const u64) void {
+    /// Montgomery square `out = a^2 / R mod m` for `a` below m, its intermediates in the
+    /// caller's `t`, which the caller erases; `out` may alias `a`.
+    fn sqrIn(self: *const Modulus, t: *bignum.Product, out: []u64, a: []const u64) void {
         @setRuntimeSafety(true);
-        if (comptime !bignum.assembly) return self.mulPortable(out, a, a);
+        if (comptime !bignum.assembly) return self.mulPortable(t, out, a, a);
         switch (bignum.path(self.len)) {
             .fast => {
-                var owner: Secret(bignum.Wide) = .init(undefined);
-                defer owner.deinit();
-                const wide = owner.exposeMut();
-                bignum.sqrFast(wide, self.len, a, &self.m, self.inv);
-                self.reduceOnce(out, wide.words[self.len .. 2 * self.len], wide.carry);
+                bignum.sqrFast(t, self.len, a, &self.m, self.inv);
+                self.reduceOnce(out, t.words[self.len .. 2 * self.len], t.carry);
             },
-            .generic => bignum.sqrGeneric(out[0..self.len], a, self.m[0..self.len]),
+            .generic => bignum.sqrGeneric(t, out[0..self.len], a, self.m[0..self.len]),
         }
     }
 
     /// The CIOS loop: the product where there is no assembly, and the reference every
-    /// s2n-bignum path is tested against.
-    fn mulPortable(self: *const Modulus, out: []u64, a: []const u64, b: []const u64) void {
+    /// s2n-bignum path is tested against. Its intermediates are in `product`.
+    fn mulPortable(self: *const Modulus, product: *bignum.Product, out: []u64, a: []const u64, b: []const u64) void {
         @setRuntimeSafety(true);
         const len = self.len;
-        var owner: Secret([max_limbs + 2]u64) = .init(undefined);
-        defer owner.deinit();
-        const t = owner.exposeMut();
+        const t = product.words[0 .. max_limbs + 2];
         @memset(t[0 .. len + 2], 0);
         for (0..len) |i| {
             var carry: u64 = 0;
@@ -226,12 +247,15 @@ pub const Modulus = struct {
         defer owner.deinit();
         const acc = owner.exposeMut();
         const len = self.len;
+        var products: Products = undefined;
+        const t = products.init();
+        defer products.deinit();
         @memcpy(acc[0..len], base);
         var bit: u6 = @intCast(63 - @as(u32, @clz(e))); // e is nonzero, so its top bit index is below 64
         while (bit > 0) {
             bit -= 1;
-            self.sqr(acc[0..len], acc[0..len]);
-            if ((e >> bit) & 1 == 1) self.mul(acc[0..len], acc[0..len], base);
+            self.sqrIn(t, acc[0..len], acc[0..len]);
+            if ((e >> bit) & 1 == 1) self.mulIn(t, acc[0..len], acc[0..len], base);
         }
         @memcpy(out, acc[0..len]);
     }
@@ -252,20 +276,24 @@ pub const Modulus = struct {
         const chosen = &walk.chosen;
         const window = &walk.window;
         aegis.assert.invariant(len <= max_half, "a CRT half fits its buffers");
+        // Every product of the walk is worked out in one place, erased when the walk ends.
+        var products: Products = undefined;
+        const t = products.init();
+        defer products.deinit();
         // table[i] = base^i: table[0] is R mod m, the form of one.
         var one: Limbs = @splat(0);
         one[0] = 1;
-        self.mul(table[0][0..len], self.rr[0..len], one[0..len]);
+        self.mulIn(t, table[0][0..len], self.rr[0..len], one[0..len]);
         @memcpy(table[1][0..len], base);
-        for (2..16) |i| self.mul(table[i][0..len], table[i - 1][0..len], base);
+        for (2..16) |i| self.mulIn(t, table[i][0..len], table[i - 1][0..len], base);
         @memcpy(acc[0..len], table[0][0..len]);
         var bit = 64 * len;
         while (bit > 0) {
             bit -= 4;
-            for (0..4) |_| self.sqr(acc[0..len], acc[0..len]);
+            for (0..4) |_| self.sqrIn(t, acc[0..len], acc[0..len]);
             window.* = (exponent[bit / 64] >> @as(u6, @intCast(bit % 64))) & 15; // a public bit offset below 64
             select(chosen[0..len], table, window.*);
-            self.mul(acc[0..len], acc[0..len], chosen[0..len]);
+            self.mulIn(t, acc[0..len], acc[0..len], chosen[0..len]);
         }
         @memcpy(out, acc[0..len]);
     }
@@ -534,6 +562,9 @@ test "F05 catalogue_kernel_carries_lengths_and_dispatch (RSA: s2n-bignum's Montg
     if (!bignum.assembly) return error.SkipZigTest;
     var random = std.Random.DefaultPrng.init(0x125a);
     var modulus: Modulus = undefined;
+    var products: Products = undefined;
+    const t = products.init();
+    defer products.deinit();
     for (1..max_limbs + 1) |len| {
         for (0..if (len % 8 == 0) 24 else 3) |round| {
             var bytes: [max_bytes]u8 = undefined;
@@ -549,7 +580,7 @@ test "F05 catalogue_kernel_carries_lengths_and_dispatch (RSA: s2n-bignum's Montg
                 // Reduced to below m: a random value times R^2 / R.
                 var raw: Limbs = @splat(0);
                 for (raw[0 .. len - 1]) |*limb| limb.* = random.next();
-                modulus.mulPortable(x[0..len], raw[0..len], modulus.rr[0..len]);
+                modulus.mulPortable(t, x[0..len], raw[0..len], modulus.rr[0..len]);
             }
             operands[4] = @splat(0);
             operands[4][0] = 1;
@@ -559,18 +590,18 @@ test "F05 catalogue_kernel_carries_lengths_and_dispatch (RSA: s2n-bignum's Montg
                 var ours: Limbs = undefined;
                 var theirs: Limbs = undefined;
                 modulus.mul(ours[0..len], x[0..len], y[0..len]);
-                modulus.mulPortable(theirs[0..len], x[0..len], y[0..len]);
+                modulus.mulPortable(t, theirs[0..len], x[0..len], y[0..len]);
                 try expect.equalSlices(u64, theirs[0..len], ours[0..len]);
             };
             for (&operands) |*x| {
                 var ours: Limbs = undefined;
                 var theirs: Limbs = undefined;
-                modulus.sqr(ours[0..len], x[0..len]);
-                modulus.mulPortable(theirs[0..len], x[0..len], x[0..len]);
+                modulus.sqrIn(t, ours[0..len], x[0..len]);
+                modulus.mulPortable(t, theirs[0..len], x[0..len], x[0..len]);
                 try expect.equalSlices(u64, theirs[0..len], ours[0..len]);
                 // In place, as the walk squares.
                 ours = x.*;
-                modulus.sqr(ours[0..len], ours[0..len]);
+                modulus.sqrIn(t, ours[0..len], ours[0..len]);
                 try expect.equalSlices(u64, theirs[0..len], ours[0..len]);
             }
         }

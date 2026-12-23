@@ -8,6 +8,8 @@ const builtin = @import("builtin");
 pub const Counts = struct {
     /// RSA's exponentiations by a secret exponent, at a factor's width.
     secret_walks: usize = 0,
+    /// Owners made and erased for the intermediates of modular products.
+    product_owners: usize = 0,
 };
 
 threadlocal var observer: ?*Counts = null;

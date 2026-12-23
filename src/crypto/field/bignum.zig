@@ -9,11 +9,11 @@
 //! - Generic, everywhere else the assembly is: `bignum_montmul`/`bignum_montsqr`, base
 //!   instruction set, any width.
 //!
-//! Operands are below m; results are below 2m with the carry (fast) or below m (generic). The
-//! temporaries are their own owners, wiped on return; the assembly's stack is the caller's to scrub.
+//! Operands are below m; results are below 2m with the carry (fast) or below m (generic). Every
+//! intermediate is in the caller's `Product`, which its owner wipes once after the last product;
+//! the assembly's stack is the caller's to scrub.
 const builtin = @import("builtin");
 const s2n = @import("s2n.zig");
-const Secret = @import("aegis").Secret;
 
 pub const assembly = s2n.assembly;
 pub const max_limbs = 64;
@@ -35,17 +35,20 @@ pub fn path(k: usize) Path {
 /// The words Karatsuba's largest form needs beside its product.
 const temporary_words = 96;
 
-/// The unreduced result of the fast path: `wide[k..2k]` plus `carry * R`, below 2m.
-pub const Wide = struct {
+/// Where one product is worked out. It holds what the operands give away: whoever multiplies
+/// keeps it in an owner that erases it, one for as many products as follow each other. Each
+/// product writes over the one before it.
+pub const Product = struct {
+    /// The product, and after the fast path its reduction: `words[k..2k]` plus `carry * R`,
+    /// below 2m.
     words: [2 * max_limbs]u64,
     carry: u64,
+    temporary: [temporary_words]u64,
 };
 
 /// `x * y / R` by the fast path into `out`; k a multiple of 8, `w` = -m^-1 mod 2^64.
-pub fn mulFast(out: *Wide, k: usize, x: []const u64, y: []const u64, m: []const u64, w: u64) void {
-    var owner: Secret([temporary_words]u64) = .init(undefined);
-    defer owner.deinit();
-    const t = owner.exposeMut();
+pub fn mulFast(out: *Product, k: usize, x: []const u64, y: []const u64, m: []const u64, w: u64) void {
+    const t = &out.temporary;
     const z = &out.words;
     switch (k) {
         16 => routine(fn (*[32]u64, *const [16]u64, *const [16]u64, *[32]u64) callconv(.c) void, "bignum_kmul_16_32")(z[0..32], x[0..16], y[0..16], t[0..32]),
@@ -56,10 +59,8 @@ pub fn mulFast(out: *Wide, k: usize, x: []const u64, y: []const u64, m: []const 
 }
 
 /// `x^2 / R` by the fast path into `out`, as `mulFast`.
-pub fn sqrFast(out: *Wide, k: usize, x: []const u64, m: []const u64, w: u64) void {
-    var owner: Secret([temporary_words]u64) = .init(undefined);
-    defer owner.deinit();
-    const t = owner.exposeMut();
+pub fn sqrFast(out: *Product, k: usize, x: []const u64, m: []const u64, w: u64) void {
+    const t = &out.temporary;
     const z = &out.words;
     switch (k) {
         16 => routine(fn (*[32]u64, *const [16]u64, *[24]u64) callconv(.c) void, "bignum_ksqr_16_32")(z[0..32], x[0..16], t[0..24]),
@@ -74,20 +75,16 @@ fn reduce(k: usize, z: *[2 * max_limbs]u64, m: []const u64, w: u64) u64 {
     return routine(fn (u64, [*]u64, [*]const u64, u64) callconv(.c) u64, "bignum_emontredc_8n")(k, z, m.ptr, w);
 }
 
-/// `out = x * y / R mod m` by the generic path; `out` may alias `x` or `y`.
-pub fn mulGeneric(out: []u64, x: []const u64, y: []const u64, m: []const u64) void {
-    var owner: Secret([max_limbs]u64) = .init(undefined);
-    defer owner.deinit();
-    const z = owner.exposeMut();
+/// `out = x * y / R mod m` by the generic path, through `p`; `out` may alias `x` or `y`.
+pub fn mulGeneric(p: *Product, out: []u64, x: []const u64, y: []const u64, m: []const u64) void {
+    const z = p.words[0..max_limbs];
     routine(fn (u64, [*]u64, [*]const u64, [*]const u64, [*]const u64) callconv(.c) void, "bignum_montmul")(out.len, z, x.ptr, y.ptr, m.ptr);
     @memcpy(out, z[0..out.len]);
 }
 
-/// `out = x^2 / R mod m` by the generic path; `out` may alias `x`.
-pub fn sqrGeneric(out: []u64, x: []const u64, m: []const u64) void {
-    var owner: Secret([max_limbs]u64) = .init(undefined);
-    defer owner.deinit();
-    const z = owner.exposeMut();
+/// `out = x^2 / R mod m` by the generic path, through `p`; `out` may alias `x`.
+pub fn sqrGeneric(p: *Product, out: []u64, x: []const u64, m: []const u64) void {
+    const z = p.words[0..max_limbs];
     routine(fn (u64, [*]u64, [*]const u64, [*]const u64) callconv(.c) void, "bignum_montsqr")(out.len, z, x.ptr, m.ptr);
     @memcpy(out, z[0..out.len]);
 }

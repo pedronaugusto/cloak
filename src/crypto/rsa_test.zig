@@ -118,6 +118,9 @@ test "RSA takes one secret exponentiation for each factor, blinding and unblindi
         defer work.observe(null);
         try key.private(m[0..k.n.len], &@as([32]u8, @splat(5)), out[0..k.n.len]);
         try expect.equal(@as(usize, 2), counts.secret_walks);
+        // An owner for each exponentiation, two secret and two public, and one for each product
+        // by itself: not one for each of the thousands of products the walks take.
+        try std.testing.expect(counts.product_owners <= 16);
     }
 }
 
