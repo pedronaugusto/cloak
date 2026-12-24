@@ -269,6 +269,32 @@ test "C8 close_notify ends both ends and erases their keys" {
     }
 }
 
+test "a closed DTLS association names no time and sends nothing, whatever it still had to send" {
+    // The server's tickets leave the client an ACK due a quarter second later; its close comes first.
+    var t = try ticketsAndKeys();
+    defer t.cache.deinit();
+    defer t.keys.deinit();
+    const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .cache = &t.cache, .tickets = &t.keys });
+    defer pair.deinit();
+    try pair.run();
+    try std.testing.expect(pair.client.dtls.timeout() != null);
+    var out: [2048]u8 = undefined;
+    try pair.client.dtls.receive(try writeEpoch(&pair.server.dtls, 3).seal13(.alert, "\x01\x00", "", &out), pair.now);
+    try expect.equal(Datagram.Phase.closed, pair.client.dtls.phase());
+    try expect.equal(null, pair.client.dtls.timeout());
+    try expect.equal(null, try pair.client.dtls.send(&out, pair.now.addDuration(.fromSeconds(60))));
+    // A client closed before the server's hello does not send its own again.
+    const early = try Pair.init(gpa, .{});
+    defer early.deinit();
+    try early.serveClient();
+    try std.testing.expect(try early.client.dtls.send(&out, early.now) != null);
+    try std.testing.expect(early.client.dtls.timeout() != null);
+    var closing = "\x15\xfe\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x01\x00".*;
+    try early.client.dtls.receive(&closing, early.now);
+    try expect.equal(null, early.client.dtls.timeout());
+    try expect.equal(null, try early.client.dtls.send(&out, early.now.addDuration(.fromSeconds(60))));
+}
+
 const Datagram = @import("Datagram.zig");
 const both_versions = [_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} };
 

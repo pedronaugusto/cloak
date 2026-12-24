@@ -731,7 +731,7 @@ fn dtls13(self: *const Datagram) bool {
 // ---------------------------------------------------------------- services
 
 pub fn request(self: *Datagram) ?Request {
-    if (self.phase_now == .failed) return null;
+    if (self.phase_now == .failed or self.phase_now == .closed) return null;
     return self.services.request(self.hs);
 }
 
@@ -739,7 +739,7 @@ pub fn provide(self: *Datagram, token: types.Token, answer: Answer) ProvideError
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
-    if (self.phase_now == .failed) return error.Closed;
+    if (self.phase_now == .failed or self.phase_now == .closed) return error.Closed;
     self.services.answer(self.hs, token, answer) catch |err| switch (err) {
         error.InvalidEntropy, error.StaleToken, error.NoRequest => |open| return open,
         else => |fatal| return self.fail(fatal),
@@ -774,6 +774,22 @@ fn fail(self: *Datagram, err: Error) Error {
     self.dropPartials();
     for (&self.flights) |*slot| if (slot.*) |*flight| if (!parting or flight.category != .handshake) self.dropFlight(flight);
     return err;
+}
+
+/// The association closed: nothing is read or written after it, so the keys go, and with them
+/// whatever was still to be sent and the timers it had.
+fn end(self: *Datagram) void {
+    self.phase_now = .closed;
+    eraseAll(&self.readers);
+    eraseAll(&self.writers);
+    self.dropPartials();
+    self.dropFlights();
+    self.acks.clearRetainingCapacity();
+    self.ack_at = null;
+    self.ack_due = false;
+    self.empty_ack_due = false;
+    self.waiting_since = null;
+    self.close_due = false;
 }
 
 // ---------------------------------------------------------------- the engine
@@ -1296,13 +1312,7 @@ fn onOpened(self: *Datagram, opened: Record.Opened, epoch: u64, now: std.Io.Time
 fn onAlert(self: *Datagram, body: []const u8) Error!void {
     const alert: Alert = @fromBackingInt(@intCast(body[1]));
     self.alert_received = alert;
-    if (alert == .close_notify) {
-        self.phase_now = .closed;
-        // Nothing is read or written after it: the keys go.
-        eraseAll(&self.readers);
-        eraseAll(&self.writers);
-        return;
-    }
+    if (alert == .close_notify) return self.end();
     // Passed over as on a stream: a warning where the version has them, which it may before the
     // ServerHello, and user_canceled in either, whose close_notify follows (RFC 8446 section 6.1).
     if (body[0] == 1 and (alert == .user_canceled or self.hs.warningsAllowed())) return;
@@ -1836,12 +1846,9 @@ pub fn send(self: *Datagram, out: []u8, now: std.Io.Timestamp) Error!?[]u8 {
     for (later[0..count]) |i| try self.transmit(&self.flights[i].?, datagram, &used, &filling, now);
     used = try self.closeRecord(&filling, datagram, used);
     if (self.close_due and !self.transmitting() and used == 0) {
-        self.close_due = false;
-        const alert = try self.alertDatagram(1, .close_notify, self.write_current, out);
-        self.phase_now = .closed;
-        eraseAll(&self.writers);
-        eraseAll(&self.readers);
-        return alert;
+        // It ends here whether the alert could be sealed or not.
+        defer self.end();
+        return self.alertDatagram(1, .close_notify, self.write_current, out);
     }
     if (used == 0) return null;
     self.sent_bytes +|= used;

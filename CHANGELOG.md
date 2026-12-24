@@ -108,6 +108,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - A DTLS 1.3 handshake whose peer goes silent after part of its flight came, or after it acknowledged this end's, ends
   with `error.HandshakeTimeout`: `tls.dtls.Datagram.timeout` named no time and the association stayed `handshaking` for
   good. It waits as long as a flight and all its retransmissions take (`tls.dtls.Datagram.Timing`).
+- A closed `tls.dtls.Datagram` names no `timeout` and sends nothing more: one closed with an acknowledgement or a
+  message still due named a time already past, for as long as it was asked.
 
 ## [0.25.3] - 2026-12-22
 
