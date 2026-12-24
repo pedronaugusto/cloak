@@ -62,6 +62,8 @@ pub const Purpose = union(enum) {
     client_auth,
     code_signing,
     email_protection,
+    /// Alone on a certificate that is no CA it is written critical, as a timestamp's verifier
+    /// asks; beside another purpose the key makes no timestamp a verifier takes.
     time_stamping,
     ocsp_signing,
     /// Another purpose: its OID's content bytes.
@@ -274,7 +276,9 @@ fn extensions(b: *Builder, subject: Subject, key_usage: ?KeyUsage, purposes: []c
         try end(b, e);
     }
     if (purposes.len != 0) {
-        const e = try begin(b, oid_ext_key_usage, false);
+        // A timestamping authority's own certificate says so critically (RFC 3161 2.3), which Go
+        // leaves to its caller.
+        const e = try begin(b, oid_ext_key_usage, ca == null and purposes.len == 1 and purposes[0] == .time_stamping);
         const list = try b.open(0x30);
         for (purposes) |purpose| switch (purpose) {
             .any => try b.element(0x06, "\x55\x1d\x25\x00"),

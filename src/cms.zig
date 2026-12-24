@@ -23,7 +23,6 @@ const Allocator = std.mem.Allocator;
 pub const Options = struct {
     /// The DER certificates a signer must chain to: any number of them, found by name.
     roots: []const []const u8,
-
     /// What the signer's certificate must allow.
     purpose: T.Purpose = .code_signing,
     /// What a timestamp's signer must chain to; null: `roots`.

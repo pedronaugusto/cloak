@@ -64,6 +64,10 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   signature: an Ed25519 leaf saves a point multiplication.
 - The ROCA check reads an RSA modulus in 32-bit words, once for its first nine primes together, where it read it byte
   by byte for each prime.
+- A chain verified for `types.Purpose.time_stamping`, a `cms.verify` timestamp's among them, must end in a leaf whose
+  extendedKeyUsage is critical and lists timeStamping alone (RFC 3161 2.3), else `error.InvalidPurpose`:
+  anyExtendedKeyUsage, or code signing beside it, passed. `certificates.issue` and `certificates.request` write the
+  extension critical when timestamping is a certificate's one purpose.
 
 ### Fixed
 

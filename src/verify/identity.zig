@@ -40,6 +40,7 @@ pub fn pins(cert: *const C.Certificate, set: []const [32]u8) Error!void {
     for (set[1..]) |*pin| matches = matches.@"or"(aegis.secret.equal(32, &hash, pin));
     if (!matches.declassify("a pin mismatch is refused")) return error.PinMismatch;
 }
+const time_stamping_oid = "\x2b\x06\x01\x05\x05\x07\x03\x08";
 pub fn purpose(cert: *const C.Certificate, desired: T.Purpose, ca: bool) Error!void {
     @setRuntimeSafety(true);
     if (cert.x509(15)) |ku| {
@@ -57,12 +58,19 @@ pub fn purpose(cert: *const C.Certificate, desired: T.Purpose, ca: bool) Error!v
     }
     if (cert.x509(37)) |eku| {
         var r = try C.Extensions.sequence(eku.value);
+        if (!ca and desired == .time_stamping) {
+            // RFC 3161 2.3: a timestamp's key is for timestamps alone, and its certificate says so
+            // critically. One that also signs code could date its own signatures.
+            const only = (try r.expect(6)).value;
+            if (!eku.critical or !r.empty() or !std.mem.eql(u8, only, time_stamping_oid)) return error.InvalidPurpose;
+            return;
+        }
         var allowed = false;
         const wanted: []const u8 = switch (desired) {
             .server => "\x2b\x06\x01\x05\x05\x07\x03\x01",
             .client => "\x2b\x06\x01\x05\x05\x07\x03\x02",
             .code_signing => "\x2b\x06\x01\x05\x05\x07\x03\x03",
-            .time_stamping => "\x2b\x06\x01\x05\x05\x07\x03\x08",
+            .time_stamping => time_stamping_oid,
         };
         while (!r.empty()) {
             const id = (try r.expect(6)).value;

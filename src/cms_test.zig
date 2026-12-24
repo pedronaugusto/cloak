@@ -12,6 +12,7 @@ const PrivateKey = @import("PrivateKey.zig");
 const Template = @import("certificate/Template.zig");
 const certificate = @import("certificate.zig");
 const Builder = @import("wire/Builder.zig");
+const identity = @import("verify/identity.zig");
 const gpa = std.testing.allocator;
 const io = std.testing.io;
 
@@ -226,7 +227,6 @@ fn signedDataCarrying(others: []const Party, party: *const Party, content_type: 
     const certificates = try b.open(0xa0);
     for (others) |*other| try b.raw(other.der);
     try b.raw(party.der);
-
     try b.close(certificates);
     const signers = try b.open(0x31);
     const signer = try b.open(0x30);
@@ -382,4 +382,28 @@ test "a signature may carry 32 certificates, its signer's anywhere among them" {
     const past = try signedDataCarrying(others, &signer, data_oid, "content", null, "");
     defer gpa.free(past);
     try expect.failure(error.DerLimit, cms.verify(gpa, past, .{ .roots = &.{authority.der}, .time = now }));
+}
+
+test "a timestamp is an authority's whose certificate is for timestamps alone" {
+    const authority = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer authority.deinit();
+    const signer = try Party.init("cloak test signer", "\x02", &.{.code_signing}, &authority);
+    defer signer.deinit();
+    for ([_][]const Template.Purpose{ &.{.any}, &.{ .code_signing, .time_stamping }, &.{ .time_stamping, .any }, &.{.code_signing}, &.{} }) |purposes| {
+        const other = try Party.init("cloak test timestamps", "\x03", purposes, &authority);
+        defer other.deinit();
+        const der = try signedData(&signer, data_oid, "content", &other, "20260101000000Z");
+        defer gpa.free(der);
+        try expect.failure(error.InvalidPurpose, cms.verify(gpa, der, .{ .roots = &.{authority.der} }));
+    }
+    // Its certificate says so critically: issued so, and refused otherwise.
+    const tsa = try Party.init("cloak test timestamps", "\x03", &.{.time_stamping}, &authority);
+    defer tsa.deinit();
+    var cert = try certificate.parse(tsa.der, .{});
+    try identity.purpose(&cert, .time_stamping, false);
+    for (cert.extensions[0..cert.extension_count]) |*extension| if (std.mem.eql(u8, extension.oid, "\x55\x1d\x25")) {
+        try std.testing.expect(extension.critical);
+        extension.critical = false;
+    };
+    try expect.failure(error.InvalidPurpose, identity.purpose(&cert, .time_stamping, false));
 }

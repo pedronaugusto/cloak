@@ -34,7 +34,7 @@ pub const Purpose = enum {
     client,
     /// A signature on code or a package (id-kp-codeSigning): a leaf must say so.
     code_signing,
-    /// A timestamp (id-kp-timeStamping, RFC 3161 2.3): a leaf must say so.
+    /// A timestamp (id-kp-timeStamping, RFC 3161 2.3): a leaf must list it alone, critically.
     time_stamping,
 };
 pub const Mode = enum { full, none };

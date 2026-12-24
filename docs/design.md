@@ -259,7 +259,9 @@ It fails closed, with no fallback:
   2.4.2). A timestamp that is there and cannot be proved fails; with none, the caller's `time`
   is used, or `TimestampRequired`.
 - `code_signing` and `time_stamping` leaves must list their EKU: unlike a web certificate,
-  no such key is one by listing nothing.
+  no such key is one by listing nothing. A `time_stamping` leaf lists it alone and critical (RFC
+  3161 2.3): a key that also signs content could date its own signatures inside its certificate's
+  validity.
 
 Unsigned attributes are anyone's to strip or add, so only the timestamp is read among them, and
 it proves itself; a repository's countersignature (NuGet's) changes nothing. Revocation is not
