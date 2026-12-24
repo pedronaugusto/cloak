@@ -31,7 +31,7 @@ fn refused(options: Duo.Options, end: enum { client, server }) !Connection.Diagn
     return conn.diagnostics();
 }
 
-test "C10 ML-DSA server certificates of every parameter set, under an ML-DSA root" {
+test "ML-DSA server certificates of every parameter set, under an ML-DSA root" {
     for ([_]Duo.Cert{ .mldsa44, .mldsa65, .mldsa87 }) |cert| {
         try connect(.{ .cert = cert });
         // Also when the client offers TLS 1.2 too: it lists ML-DSA for TLS 1.3.
@@ -42,13 +42,13 @@ test "C10 ML-DSA server certificates of every parameter set, under an ML-DSA roo
     try connect(.{ .cert = .p256_pqca });
 }
 
-test "C10 ML-DSA authenticates TLS 1.3 only: a TLS 1.2 handshake has no suite for it" {
+test "ML-DSA authenticates TLS 1.3 only: a TLS 1.2 handshake has no suite for it" {
     const diagnostics = try refused(.{ .cert = .mldsa65, .client_max = .tls12 }, .server);
     try expect.equal(error.NoSharedSuite, diagnostics.reason.?);
     try expect.equal(Alert.handshake_failure, diagnostics.alert_sent.?);
 }
 
-test "C10 ML-DSA client certificates" {
+test "ML-DSA client certificates" {
     try connect(.{ .cert = .mldsa65, .client_auth = .required, .client_cert = true, .client_mldsa = true });
     try connect(.{ .cert = .p256, .client_auth = .required, .client_cert = true, .client_mldsa = true });
 }
@@ -89,14 +89,14 @@ test "F108 catalogue_credential_by_client_capability (a server with an ML-DSA an
     try connect(.{ .cert = .p256, .server_also = &.{.mldsa65} });
 }
 
-test "C10 an ML-DSA-87 handshake's client memory is measured and bounded" {
+test "an ML-DSA-87 handshake's client memory is measured and bounded" {
     var count = @import("shakedown").alloc.Counting.init(gpa);
     const duo = try Duo.init(gpa, .{ .cert = .mldsa87, .client_gpa = count.allocator() });
     defer duo.deinit();
     try duo.handshake();
     duo.client.trim();
     duo.client.trimOutput();
-    std.debug.print("\nC10 memory ML-DSA-87 chain: client handshake peak={d} bytes idle heap={d} bytes\n", .{ count.peak_bytes, count.live_bytes });
+    std.debug.print("\nmemory ML-DSA-87 chain: client handshake peak={d} bytes idle heap={d} bytes\n", .{ count.peak_bytes, count.live_bytes });
     // Two certificates of 7.4 and 5.4 KiB, past the 8 KiB chain the 64 KiB target names
     // (docs/design.md, Rivals and targets), within the 512 KiB cap; the matrix is never held.
     try std.testing.expect(count.peak_bytes <= 96 * 1024);

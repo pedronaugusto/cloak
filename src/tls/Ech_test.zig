@@ -33,7 +33,7 @@ fn roundTrip(duo: *Duo) !void {
     try expect.equalSlices(u8, "back", try duo.echo(&duo.server, &duo.client, "back", &out));
 }
 
-test "C6 ECH accepted for every TLS 1.3 suite: the inner name is served, both ends agree" {
+test "ECH accepted for every TLS 1.3 suite: the inner name is served, both ends agree" {
     var keys: Keys = undefined;
     try keys.init(1, 7, public_name);
     defer keys.deinit();
@@ -50,7 +50,7 @@ test "C6 ECH accepted for every TLS 1.3 suite: the inner name is served, both en
     }
 }
 
-test "C6 ECH accepted across a retry request, and with one-byte delivery" {
+test "ECH accepted across a retry request, and with one-byte delivery" {
     var keys: Keys = undefined;
     try keys.init(2, 9, public_name);
     defer keys.deinit();
@@ -63,7 +63,7 @@ test "C6 ECH accepted across a retry request, and with one-byte delivery" {
     }
 }
 
-test "C6 ECH with ALPN and a client certificate: the inner hello's choices hold" {
+test "ECH with ALPN and a client certificate: the inner hello's choices hold" {
     var keys: Keys = undefined;
     try keys.init(3, 1, public_name);
     defer keys.deinit();
@@ -74,7 +74,7 @@ test "C6 ECH with ALPN and a client certificate: the inner hello's choices hold"
     try std.testing.expectEqualStrings("h2", duo.client.info().?.alpn);
 }
 
-test "C6 ECH with certificate compression offered, used or not: the inner hello the server rebuilds is the client's" {
+test "ECH with certificate compression offered, used or not: the inner hello the server rebuilds is the client's" {
     var keys: Keys = undefined;
     try keys.init(4, 2, public_name);
     defer keys.deinit();
@@ -105,7 +105,7 @@ test "F157 catalogue_ech_inner_hello_order" {
     }
 }
 
-test "C6 ECH required: a client offers only TLS 1.3, and a config list with nothing usable is refused" {
+test "ECH required: a client offers only TLS 1.3, and a config list with nothing usable is refused" {
     var keys: Keys = undefined;
     try keys.init(4, 1, public_name);
     defer keys.deinit();
@@ -223,7 +223,7 @@ test "F75 catalogue_ech_rejection_no_target_authority" {
     }
 }
 
-test "C6 ECH GREASE looks like ECH and changes nothing, with or without a retry request" {
+test "ECH GREASE looks like ECH and changes nothing, with or without a retry request" {
     var keys: Keys = undefined;
     try keys.init(8, 3, public_name);
     defer keys.deinit();
@@ -371,7 +371,7 @@ test "F75 a retry request that accepted ECH binds the ServerHello to accept it t
 
 fn unchanged(_: []u8) void {}
 
-test "C6 ECH server: a tampered outer hello is not decrypted, a tampered second one is fatal" {
+test "ECH server: a tampered outer hello is not decrypted, a tampered second one is fatal" {
     var keys: Keys = undefined;
     try keys.init(10, 5, public_name);
     defer keys.deinit();
@@ -431,7 +431,7 @@ test "F154 catalogue_ech_rejection_answers_a_certificate_request" {
     try expect.equal(Alert.ech_required, duo.client.diagnostics().alert_sent.?);
 }
 
-test "C6 ECH session: a rejection fails open and hands the caller the retry configs" {
+test "ECH session: a rejection fails open and hands the caller the retry configs" {
     var keys: Keys = undefined;
     try keys.init(11, 6, public_name);
     defer keys.deinit();
@@ -465,7 +465,7 @@ test "C6 ECH session: a rejection fails open and hands the caller the retry conf
     try expect.equal(Alert.ech_required, report.alert_sent.?);
 }
 
-test "C6 ECH keys are checked when they are made, and no connection checks them again" {
+test "ECH keys are checked when they are made, and no connection checks them again" {
     const work = @import("../crypto/work.zig");
     var counts: work.Counts = .{};
     work.observe(&counts);

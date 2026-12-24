@@ -24,7 +24,7 @@ fn keysOf(version: Keys.Version, cipher: Keys.Cipher, sequence: u64) Keys {
     return .{ .version = version, .cipher = cipher, .key = .init(key), .iv = .init(iv), .sequence = sequence };
 }
 
-test "C9.1 a tls_enable carries the cipher's key, the IV its version takes and the next record's number" {
+test "a tls_enable carries the cipher's key, the IV its version takes and the next record's number" {
     const cases = [_]struct { version: Keys.Version, cipher: Keys.Cipher, algorithm: c_int, key_len: c_int, iv_len: c_int, minor: u8 }{
         .{ .version = .tls13, .cipher = .aes_128_gcm, .algorithm = 25, .key_len = 16, .iv_len = 12, .minor = 4 },
         .{ .version = .tls13, .cipher = .aes_256_gcm, .algorithm = 25, .key_len = 32, .iv_len = 12, .minor = 4 },
@@ -56,7 +56,7 @@ test "C9.1 a tls_enable carries the cipher's key, the IV its version takes and t
     try std.testing.expect(ktls.TlsEnable.of(&ccm) == null);
 }
 
-test "C9.1 the write direction's count from bytes: ceil(2n / 1025) full-size records" {
+test "the write direction's count from bytes: ceil(2n / 1025) full-size records" {
     try expect.equal(@as(u64, 0), Keys.equivalentRecords(0));
     // A one-byte record costs 2 of σ + q, under one full record's 1025.
     try expect.equal(@as(u64, 1), Keys.equivalentRecords(1));
@@ -69,7 +69,7 @@ test "C9.1 the write direction's count from bytes: ceil(2n / 1025) full-size rec
     try expect.equal(@as(u64, (2 * @as(u128, std.math.maxInt(u64)) + 1024) / 1025), Keys.equivalentRecords(std.math.maxInt(u64)));
 }
 
-test "C9.1 the kernel probe: what this FreeBSD kernel's record layer takes, keys once a direction" {
+test "the kernel probe: what this FreeBSD kernel's record layer takes, keys once a direction" {
     if (comptime builtin.target.os.tag != .freebsd) return error.SkipZigTest;
     const caps = ktls.probe();
     var any = false;
@@ -86,7 +86,7 @@ test "C9.1 the kernel probe: what this FreeBSD kernel's record layer takes, keys
     try std.testing.expect(!caps.rekeys(.write));
 }
 
-test "C9.1 a record size limit keeps FreeBSD's write direction in software" {
+test "a record size limit keeps FreeBSD's write direction in software" {
     if (comptime builtin.target.os.tag != .freebsd) return error.SkipZigTest;
     var keys = keysOf(.tls13, .aes_128_gcm, 0);
     defer keys.deinit();
@@ -404,7 +404,7 @@ fn run(suite: Suite) !void {
     try std.testing.expect(duo.client.diagnostics().alert_received.? == .close_notify);
 }
 
-test "C9.1 TLS 1.3 through FreeBSD's kernel record layer, every cipher it has: records of 1, 1200, 2^14 and 2^14 + 1 bytes each way, a file by sendfile, the record counts, then close_notify" {
+test "TLS 1.3 through FreeBSD's kernel record layer, every cipher it has: records of 1, 1200, 2^14 and 2^14 + 1 bytes each way, a file by sendfile, the record counts, then close_notify" {
     if (comptime builtin.target.os.tag != .freebsd) return error.SkipZigTest;
     var ran: usize = 0;
     for ([_]Suite{ .aes_128_gcm_sha256, .aes_256_gcm_sha384, .chacha20_poly1305_sha256 }) |suite| {
@@ -417,7 +417,7 @@ test "C9.1 TLS 1.3 through FreeBSD's kernel record layer, every cipher it has: r
     if (ran == 0) return error.SkipZigTest;
 }
 
-test "C9.1 TLS 1.2 through FreeBSD's kernel record layer, every cipher it has: records of 1, 1200, 2^14 and 2^14 + 1 bytes each way, a file by sendfile, the record counts, then close_notify" {
+test "TLS 1.2 through FreeBSD's kernel record layer, every cipher it has: records of 1, 1200, 2^14 and 2^14 + 1 bytes each way, a file by sendfile, the record counts, then close_notify" {
     if (comptime builtin.target.os.tag != .freebsd) return error.SkipZigTest;
     var ran: usize = 0;
     for ([_]Suite{ .ecdhe_ecdsa_aes_128_gcm_sha256, .ecdhe_ecdsa_aes_256_gcm_sha384, .ecdhe_ecdsa_chacha20_poly1305_sha256 }) |suite| {
@@ -430,7 +430,7 @@ test "C9.1 TLS 1.2 through FreeBSD's kernel record layer, every cipher it has: r
     if (ran == 0) return error.SkipZigTest;
 }
 
-test "C9.1 a KeyUpdate under FreeBSD's kernel, which takes keys once: the peer's ends the connection with an alert the kernel seals; its own is refused and the close goes out" {
+test "a KeyUpdate under FreeBSD's kernel, which takes keys once: the peer's ends the connection with an alert the kernel seals; its own is refused and the close goes out" {
     if (comptime builtin.target.os.tag != .freebsd) return error.SkipZigTest;
     if (!ktls.probe().supports(.tls13, .aes_128_gcm, .read)) return error.SkipZigTest;
     var out: [1 << 16]u8 = undefined;

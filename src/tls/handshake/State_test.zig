@@ -40,7 +40,7 @@ test "F30 catalogue_key_change_record_alignment" {
         try expect.failure(error.WrongEpoch, extensions.advance(.encrypted_extensions, .initial, .parsed, true));
     }
 }
-test "C2 retry once optional client absence and QUIC controls" {
+test "retry once optional client absence and QUIC controls" {
     var state: S.State = S.State.init(.client, .stream);
     try state.advance(.client_hello, .initial, .parsed, true);
     try state.advance(.hello_retry, .initial, .parsed, true);
@@ -54,7 +54,7 @@ test "C2 retry once optional client absence and QUIC controls" {
     try expect.failure(error.UnexpectedMessage, quic.advance(.key_update, .application, .parsed, true));
 }
 
-test "C2 requested client authentication cannot skip its response" {
+test "requested client authentication cannot skip its response" {
     var requested: S.State = at(.client, .stream, .local_flight, .{ .requested_certificate = true });
     try expect.failure(error.MissingProof, requested.advance(.local_finished, .handshake, .finished, true));
     try expect.equal(.failed, requested.phase());
@@ -111,7 +111,7 @@ fn alternative(state: S.State, action: S.Action) bool {
         else => false,
     };
 }
-test "C2 independent full client traces absent empty and supplied credentials" {
+test "independent full client traces absent empty and supplied credentials" {
     for ([_]S.Mode{ .stream, .quic }) |mode| for (0..3) |response| {
         var state: S.State = S.State.init(.client, mode);
         try trace(&state, &hello_flight);
@@ -132,7 +132,7 @@ test "C2 independent full client traces absent empty and supplied credentials" {
         if (mode == .stream) try state.advance(.key_update, .application, .parsed, true) else try expect.failure(error.UnexpectedMessage, state.advance(.key_update, .application, .parsed, true));
     };
 }
-test "C2 independent full server traces optional required and no client auth" {
+test "independent full server traces optional required and no client auth" {
     for ([_]S.Auth{ .none, .optional, .required }) |auth| for ([_]bool{ false, true }) |supplied| {
         if (auth == .required and !supplied) continue;
         var state: S.State = at(.server, .stream, .start, .{ .auth = auth });
@@ -155,7 +155,7 @@ test "C2 independent full server traces optional required and no client auth" {
         try expect.failure(error.UnexpectedMessage, state.advance(.ticket, .application, .parsed, true));
     };
 }
-test "C5 resumed handshakes: no certificate flight either way, and resumption marked only at the hello" {
+test "resumed handshakes: no certificate flight either way, and resumption marked only at the hello" {
     // Client: after the ServerHello accepted a PSK, EncryptedExtensions leads straight to Finished.
     var client: S.State = S.State.init(.client, .stream);
     try client.advance(.client_hello, .initial, .parsed, true);
@@ -190,7 +190,7 @@ test "C5 resumed handshakes: no certificate flight either way, and resumption ma
     try expect.failure(error.UnexpectedMessage, tls12.markResumed());
 }
 
-test "C5 TLS 1.2 abbreviated handshakes and tickets: a NewSessionTicket exactly where promised" {
+test "TLS 1.2 abbreviated handshakes and tickets: a NewSessionTicket exactly where promised" {
     // Client, resumed: the server's ticket, ChangeCipherSpec and Finished, then the client's.
     var client: S.State = at(.client, .stream, .hello, .{ .version = .tls12, .ticket12 = true });
     try client.markResumed();
@@ -231,7 +231,7 @@ test "C5 TLS 1.2 abbreviated handshakes and tickets: a NewSessionTicket exactly 
     try expect.equal(.connected, server.phase());
 }
 
-test "C4 a TLS 1.2 handshake takes no retry request, and the table holds no rewritten step" {
+test "a TLS 1.2 handshake takes no retry request, and the table holds no rewritten step" {
     // Once TLS 1.2 is chosen at the hello, a retry request is TLS 1.3's alone.
     for ([_]S.Role{ .client, .server }) |role| {
         var state = at(role, .stream, .hello, .{});
@@ -252,7 +252,7 @@ test "C4 a TLS 1.2 handshake takes no retry request, and the table holds no rewr
     try expect.failure(error.UnexpectedMessage, empty.advance(.local_certificate_verify, .initial, .possession, true));
 }
 
-test "C10 TLS 1.2 PSK path: no certificate or request either way, an unsigned hint at most" {
+test "TLS 1.2 PSK path: no certificate or request either way, an unsigned hint at most" {
     // The client: after a ServerHello choosing a PSK suite, a Certificate or CertificateRequest
     // has no edge; a hint may come once, before ServerHelloDone.
     for ([_]S.Action{ .certificate, .certificate_request }) |action| {

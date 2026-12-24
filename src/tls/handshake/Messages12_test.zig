@@ -2,7 +2,7 @@ const std = @import("std");
 const expect = @import("shakedown").expect;
 const Messages12 = @import("Messages12.zig");
 
-test "C4 TLS 1.2 messages round-trip and refuse lengths past their parent" {
+test "TLS 1.2 messages round-trip and refuse lengths past their parent" {
     var buffer: [512]u8 = undefined;
     // Certificate: no context and no entry extensions.
     const built = try Messages12.buildCertificate(&buffer, &.{ "leaf", "intermediate" });
@@ -43,7 +43,7 @@ test "C4 TLS 1.2 messages round-trip and refuse lengths past their parent" {
     try expect.failure(error.IllegalParameter, Messages12.clientKeyExchange(cke, .p256));
 }
 
-test "C10 TLS 1.2 PSK messages: the identity and hint vectors, and RFC 4279's premaster" {
+test "TLS 1.2 PSK messages: the identity and hint vectors, and RFC 4279's premaster" {
     var buffer: [128]u8 = undefined;
     const cke = try Messages12.buildPskClientKeyExchange(&buffer, "device-1");
     try expect.equalSlices(u8, "\x10\x00\x00\x0a\x00\x08device-1", cke);

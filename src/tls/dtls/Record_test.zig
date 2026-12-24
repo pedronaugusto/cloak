@@ -12,7 +12,7 @@ fn pair13(ends: *[2]Record.Epoch, suite: suites.Suite13) void {
     for (ends) |*e| e.init13(suite, 3, secret[0..len]);
 }
 
-test "C8 DTLS 1.3 records seal and open under every suite, with and without a connection ID" {
+test "DTLS 1.3 records seal and open under every suite, with and without a connection ID" {
     for (all13) |suite| for ([_][]const u8{ "", "cid-7" }) |cid| {
         var ends: [2]Record.Epoch = undefined;
         pair13(&ends, suite);
@@ -33,7 +33,7 @@ test "C8 DTLS 1.3 records seal and open under every suite, with and without a co
     };
 }
 
-test "C8 a DTLS 1.3 record number is masked: the wire never shows the sequence after the first" {
+test "a DTLS 1.3 record number is masked: the wire never shows the sequence after the first" {
     var ends: [2]Record.Epoch = undefined;
     pair13(&ends, .aes_128_gcm_sha256);
     defer for (&ends) |*e| e.deinit();
@@ -86,7 +86,7 @@ test "F81 catalogue_dtls_short_aead_ccm_tag_and_survival: a bad DTLS 1.3 record 
     }
 }
 
-test "C8 a DTLS 1.3 key update moves both ends to the same next epoch" {
+test "a DTLS 1.3 key update moves both ends to the same next epoch" {
     var ends: [2]Record.Epoch = undefined;
     pair13(&ends, .chacha20_poly1305_sha256);
     defer for (&ends) |*e| e.deinit();
@@ -110,7 +110,7 @@ fn pair12(ends: *[2]Record.Epoch, cipher: suites.Cipher) void {
     for (ends) |*e| e.init12(cipher, key[0..key_len], iv[0..iv_len]);
 }
 
-test "C8 DTLS 1.2 records seal and open under every cipher, with and without a connection ID" {
+test "DTLS 1.2 records seal and open under every cipher, with and without a connection ID" {
     for (all12) |cipher| for ([_][]const u8{ "", "abc" }) |cid| {
         var ends: [2]Record.Epoch = undefined;
         pair12(&ends, cipher);
@@ -129,7 +129,7 @@ test "C8 DTLS 1.2 records seal and open under every cipher, with and without a c
     };
 }
 
-test "C8 an epoch seals its last sequence and none after: the cipher's record limit, and the counter never wraps" {
+test "an epoch seals its last sequence and none after: the cipher's record limit, and the counter never wraps" {
     var ends: [2]Record.Epoch = undefined;
     pair13(&ends, .aes_128_gcm_sha256);
     defer for (&ends) |*e| e.deinit();
@@ -154,7 +154,7 @@ test "C8 an epoch seals its last sequence and none after: the cipher's record li
     try expect.failure(error.RecordLimit, classic[0].seal12(.application, "x", "", &out));
 }
 
-test "C8 a DTLS 1.2 CCM_8 record carries an 8-byte tag, and its key tolerates 2^7 failed openings" {
+test "a DTLS 1.2 CCM_8 record carries an 8-byte tag, and its key tolerates 2^7 failed openings" {
     var ends: [2]Record.Epoch = undefined;
     pair12(&ends, .aes_128_ccm_8);
     defer for (&ends) |*e| e.deinit();
@@ -176,7 +176,7 @@ test "C8 a DTLS 1.2 CCM_8 record carries an 8-byte tag, and its key tolerates 2^
     try std.testing.expect(ends[1].exhausted());
 }
 
-test "C8 a DTLS 1.2 record is dropped when replayed or tampered" {
+test "a DTLS 1.2 record is dropped when replayed or tampered" {
     for (all12) |cipher| {
         var ends: [2]Record.Epoch = undefined;
         pair12(&ends, cipher);
@@ -204,7 +204,7 @@ test "C8 a DTLS 1.2 record is dropped when replayed or tampered" {
     }
 }
 
-test "C8 a datagram splits into its records, and junk after them is dropped with the rest" {
+test "a datagram splits into its records, and junk after them is dropped with the rest" {
     var out: [512]u8 = undefined;
     const first = try Record.plaintext(.handshake, 7, "abc", out[0..]);
     const second = try Record.plaintext(.alert, 8, "\x01\x00", out[first.len..]);

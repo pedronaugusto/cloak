@@ -62,7 +62,7 @@ fn exportsMatch(duo: *Duo) !void {
     try expect.equalSlices(u8, &a, &b);
 }
 
-test "C5 a second connection resumes from the first's ticket, for every TLS 1.3 suite" {
+test "a second connection resumes from the first's ticket, for every TLS 1.3 suite" {
     for (Suite.tls13_only) |suite| {
         var fixture: Fixture = undefined;
         try fixture.init();
@@ -95,7 +95,7 @@ test "C5 a second connection resumes from the first's ticket, for every TLS 1.3 
     }
 }
 
-test "C5 a handshake digests the client policy once, however many tickets it opens and issues" {
+test "a handshake digests the client policy once, however many tickets it opens and issues" {
     const work = @import("../crypto/work.zig");
     for ([_]bool{ false, true }) |tls12| {
         var fixture: Fixture = undefined;
@@ -117,7 +117,7 @@ test "C5 a handshake digests the client policy once, however many tickets it ope
     }
 }
 
-test "C5 resumption across a retry request, and a chain of resumptions" {
+test "resumption across a retry request, and a chain of resumptions" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -139,7 +139,7 @@ test "C5 resumption across a retry request, and a chain of resumptions" {
     }
 }
 
-test "C5 a server without tickets or a client without a cache does a full handshake and sends none" {
+test "a server without tickets or a client without a cache does a full handshake and sends none" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -154,7 +154,7 @@ test "C5 a server without tickets or a client without a cache does a full handsh
     try expect.equal(@as(usize, 0), fixture.cache.count());
 }
 
-test "C5 a TLS 1.2 connection neither issues nor takes TLS 1.3 tickets" {
+test "a TLS 1.2 connection neither issues nor takes TLS 1.3 tickets" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -588,7 +588,7 @@ test "F74 catalogue_resumed_mtls_evidence_expiry_and_refresh" {
     try std.testing.expect(duo.client.certificateRequested());
 }
 
-test "C5 QUIC resumes too: tickets at the application level, no certificate the second time" {
+test "QUIC resumes too: tickets at the application level, no certificate the second time" {
     const QuicLoop = @import("../testing/QuicLoop.zig").QuicLoop(.aes_128_gcm_sha256);
     var fixture: Fixture = undefined;
     try fixture.init();
@@ -624,7 +624,7 @@ fn options12(fixture: *Fixture, seed: u64) Duo.Options {
     return options;
 }
 
-test "C5 TLS 1.2 tickets: an abbreviated handshake from the session's master secret, every suite" {
+test "TLS 1.2 tickets: an abbreviated handshake from the session's master secret, every suite" {
     const suites12 = [_]Suite{ .ecdhe_ecdsa_aes_128_gcm_sha256, .ecdhe_ecdsa_aes_256_gcm_sha384, .ecdhe_ecdsa_chacha20_poly1305_sha256 };
     for (suites12) |suite| {
         var fixture: Fixture = undefined;
@@ -655,7 +655,7 @@ test "C5 TLS 1.2 tickets: an abbreviated handshake from the session's master sec
     }
 }
 
-test "C5 TLS 1.2 tickets stay off unless both ends ask, and a client certificate session resumes authenticated" {
+test "TLS 1.2 tickets stay off unless both ends ask, and a client certificate session resumes authenticated" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -751,7 +751,7 @@ test "F69 TLS 1.2 tickets bind the same authority as TLS 1.3's" {
     }));
 }
 
-test "C5 a session resumes only under the signature schemes and, for TLS 1.2, the groups it was made with" {
+test "a session resumes only under the signature schemes and, for TLS 1.2, the groups it was made with" {
     for ([_]bool{ false, true }) |tls12| {
         var fixture: Fixture = undefined;
         try fixture.init();
@@ -778,7 +778,7 @@ test "C5 a session resumes only under the signature schemes and, for TLS 1.2, th
     }
 }
 
-test "C5 a server's ticket resumes only under the client policy and, for TLS 1.2, the groups it was issued with" {
+test "a server's ticket resumes only under the client policy and, for TLS 1.2, the groups it was issued with" {
     for ([_]bool{ false, true }) |tls12| {
         var fixture: Fixture = undefined;
         try fixture.init();

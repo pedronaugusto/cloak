@@ -30,7 +30,7 @@ fn connect(options: Duo.Options) !*Duo {
     return duo;
 }
 
-test "C10 Certificate Transparency: SCTs embedded in the certificate, or delivered in either version's handshake" {
+test "Certificate Transparency: SCTs embedded in the certificate, or delivered in either version's handshake" {
     inline for (.{ .tls13, .tls12 }) |version| {
         // Embedded: nothing to deliver.
         {
@@ -60,7 +60,7 @@ test "C10 Certificate Transparency: SCTs embedded in the certificate, or deliver
     }
 }
 
-test "C10 Certificate Transparency: options that cannot hold are refused" {
+test "Certificate Transparency: options that cannot hold are refused" {
     // A policy that cannot decide.
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_transparency = &.{} }));
     // SCTs for a credential with no certificate, malformed, or too long.

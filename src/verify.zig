@@ -29,5 +29,5 @@ test {
     _ = @import("verify/fuzz_parser_test.zig");
     _ = @import("verify/policy_test.zig");
     _ = @import("verify/wycheproof_test.zig");
-    _ = @import("verify/credential_review_test.zig");
+    _ = @import("verify/credential_test.zig");
 }

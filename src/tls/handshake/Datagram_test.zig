@@ -23,7 +23,7 @@ fn exportersAgree(pair: *Pair) !void {
     try expect.equalSlices(u8, &a, &b);
 }
 
-test "C8 a DTLS 1.3 handshake of two machines completes" {
+test "a DTLS 1.3 handshake of two machines completes" {
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only });
     defer pair.deinit();
     try pair.run();
@@ -42,7 +42,7 @@ test "C8 a DTLS 1.3 handshake of two machines completes" {
     try std.testing.expect(std.mem.find(u8, server_hello, &.{ 0, 43, 0, 2, 0xfe, 0xfc }) != null);
 }
 
-test "C8 a DTLS 1.3 handshake derives under dtls13, not under TLS's labels" {
+test "a DTLS 1.3 handshake derives under dtls13, not under TLS's labels" {
     // The same seed gives both pairs the same draws, so only the transport differs.
     const datagram = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only });
     defer datagram.deinit();
@@ -57,7 +57,7 @@ test "C8 a DTLS 1.3 handshake derives under dtls13, not under TLS's labels" {
     try std.testing.expect(!std.mem.eql(u8, &a, &b));
 }
 
-test "C8 a DTLS 1.2 handshake of two machines completes over the DTLS transcript form" {
+test "a DTLS 1.2 handshake of two machines completes over the DTLS transcript form" {
     const only12: []const suites.Suite = &.{ .ecdhe_ecdsa_aes_128_gcm_sha256, .ecdhe_ecdsa_chacha20_poly1305_sha256 };
     const pair = try Pair.init(gpa, .{ .client_suites = only12, .server_suites = only12 });
     defer pair.deinit();
@@ -69,7 +69,7 @@ test "C8 a DTLS 1.2 handshake of two machines completes over the DTLS transcript
     try expect.equalSlices(u8, &.{ 0xfe, 0xfd }, pair.server.sent.items[0][4..6]);
 }
 
-test "C8 a client offering both DTLS versions settles on DTLS 1.2 with a DTLS 1.2 server" {
+test "a client offering both DTLS versions settles on DTLS 1.2 with a DTLS 1.2 server" {
     const only12: []const suites.Suite = &.{.ecdhe_ecdsa_aes_256_gcm_sha384};
     const pair = try Pair.init(gpa, .{ .server_suites = only12 });
     defer pair.deinit();
@@ -97,7 +97,7 @@ fn verifiedHello(pair: *Pair, cookie: []const u8) ![]const u8 {
     return pair.client.sent.items[1];
 }
 
-test "C8 a HelloVerifyRequest is answered by the same hello with its cookie, and the handshake goes on" {
+test "a HelloVerifyRequest is answered by the same hello with its cookie, and the handshake goes on" {
     // An empty cookie too (F147).
     for ([_][]const u8{ "cookie-0123456789", "" }) |cookie| {
         const pair = try Pair.init(gpa, .{ .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
@@ -118,7 +118,7 @@ test "C8 a HelloVerifyRequest is answered by the same hello with its cookie, and
     }
 }
 
-test "C8 a DTLS 1.3 answer after a HelloVerifyRequest is refused" {
+test "a DTLS 1.3 answer after a HelloVerifyRequest is refused" {
     const pair = try Pair.init(gpa, .{ .server_suites = suites.Suite.tls13_only });
     defer pair.deinit();
     _ = try verifiedHello(pair, "c");
@@ -129,7 +129,7 @@ test "C8 a DTLS 1.3 answer after a HelloVerifyRequest is refused" {
     try expect.failure(error.IllegalParameter, pair.run());
 }
 
-test "C8 a ServerHello of DTLS 1.3 after a HelloVerifyRequest is refused by the client" {
+test "a ServerHello of DTLS 1.3 after a HelloVerifyRequest is refused by the client" {
     const pair = try Pair.init(gpa, .{});
     defer pair.deinit();
     _ = try verifiedHello(pair, "c");
@@ -141,7 +141,7 @@ test "C8 a ServerHello of DTLS 1.3 after a HelloVerifyRequest is refused by the 
     try expect.failure(error.IllegalParameter, pair.run());
 }
 
-test "C8 HelloVerifyRequest edges: datagram only, never after a retry request, at most three" {
+test "HelloVerifyRequest edges: datagram only, never after a retry request, at most three" {
     var stream: State.State = at(.client, .stream, .hello, .{});
     try expect.failure(error.UnexpectedMessage, stream.advance(.hello_verify, .initial, .parsed, true));
     var quic: State.State = at(.client, .quic, .hello, .{});
@@ -177,7 +177,7 @@ test "F147 catalogue_empty_hello_verify_cookie (the HelloVerifyRequest parser ta
     try expect.failure(error.InvalidLength, Hello.helloVerify(&.{ 3, 0, 0, 5, 0xfe, 0xfd, 1, 'a', 'b' }));
 }
 
-test "C8 the dtls13 prefix is HKDF-Expand-Label's, six bytes in place of tls13's" {
+test "the dtls13 prefix is HKDF-Expand-Label's, six bytes in place of tls13's" {
     const H = std.crypto.hash.sha2.Sha256;
     const secret: [32]u8 = @splat(0x42);
     var got: [16]u8 = undefined;
@@ -192,7 +192,7 @@ test "C8 the dtls13 prefix is HKDF-Expand-Label's, six bytes in place of tls13's
     try std.testing.expect(!std.mem.eql(u8, &tls, &got));
 }
 
-test "C8 the DTLS 1.2 transcript hashes the twelve-byte header, as if unfragmented" {
+test "the DTLS 1.2 transcript hashes the twelve-byte header, as if unfragmented" {
     const H = std.crypto.hash.sha2.Sha256;
     const message = [_]u8{ 14, 0, 0, 2, 0xaa, 0xbb };
     var transcript: Transcript.Transcript(H) = .{};
@@ -217,7 +217,7 @@ test "C8 the DTLS 1.2 transcript hashes the twelve-byte header, as if unfragment
     try expect.equalSlices(u8, &whole.finalResult(), both.digestOf(&out, 32));
 }
 
-test "C8 a datagram hello's cookie field is refused on a stream, and a long one anywhere" {
+test "a datagram hello's cookie field is refused on a stream, and a long one anywhere" {
     var buffer: [2048]u8 = undefined;
     const share: [32]u8 = @splat(5);
     const shares = [_]Hello.Share{.{ .group = .x25519, .bytes = &share }};
@@ -240,7 +240,7 @@ fn appended(out: []u8, hello: []const u8, session: usize, extension: []const u8)
     return out[0 .. hello.len + extension.len];
 }
 
-test "C8 connection_id and use_srtp answers: only what was offered, one profile, no MKI" {
+test "connection_id and use_srtp answers: only what was offered, one profile, no MKI" {
     const only12: []const suites.Suite = &.{.ecdhe_ecdsa_aes_128_gcm_sha256};
     const bare: Hello.Options = .{ .transport = .datagram, .suites = only12, .groups = &.{.x25519} };
     var offering = bare;
@@ -286,7 +286,7 @@ test "C8 connection_id and use_srtp answers: only what was offered, one profile,
     try expect.failure(error.InvalidHello, Hello.server(appended(&spliced, retry, 0, &.{ 0, 54, 0, 2, 1, 9 }), "", &shares, thirteen, .{}));
 }
 
-test "C8 connection IDs and SRTP profiles are datagram options, bounded and distinct" {
+test "connection IDs and SRTP profiles are datagram options, bounded and distinct" {
     try expect.failure(error.InvalidOptions, Hello.validate(.{ .connection_id = "x" }));
     try expect.failure(error.InvalidOptions, Hello.validate(.{ .srtp = &.{.aead_aes_128_gcm} }));
     try expect.failure(error.InvalidOptions, Hello.validate(.{ .transport = .datagram, .connection_id = &@as([256]u8, @splat(1)) }));

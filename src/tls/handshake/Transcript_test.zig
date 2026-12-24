@@ -9,7 +9,7 @@ fn hex(comptime value: []const u8) [value.len / 2]u8 {
     _ = std.fmt.hexToBytes(&out, value) catch unreachable;
     return out;
 }
-test "C2 RFC8448 transcript protected server flight and Finished" {
+test "RFC8448 transcript protected server flight and Finished" {
     const H = std.crypto.hash.sha2.Sha256;
     var transcript: T.Transcript(H) = .{};
     try transcript.commit(testdata.file("tls/handshake/testdata/client-hello.bin"));

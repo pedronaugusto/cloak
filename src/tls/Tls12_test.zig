@@ -14,7 +14,7 @@ fn connect(options: Duo.Options) !*Duo {
     return duo;
 }
 
-test "C4 TLS 1.2 completes for every ECDSA suite, group and certificate key, both ways" {
+test "TLS 1.2 completes for every ECDSA suite, group and certificate key, both ways" {
     for (ecdsa_suites) |suite| {
         for ([_]Duo.Cert{ .p256, .p384, .ed25519 }) |cert| {
             for ([_]@import("crypto/Group.zig").Group{ .x25519, .p256, .p384 }) |group| {
@@ -45,7 +45,7 @@ test "C4 TLS 1.2 completes for every ECDSA suite, group and certificate key, bot
 
 const rsa_suites = [_]Suite{ .ecdhe_rsa_aes_128_gcm_sha256, .ecdhe_rsa_aes_256_gcm_sha384, .ecdhe_rsa_chacha20_poly1305_sha256 };
 
-test "C4 TLS 1.2 RSA suites sign the key exchange with an RSA certificate" {
+test "TLS 1.2 RSA suites sign the key exchange with an RSA certificate" {
     for (rsa_suites) |suite| {
         const duo = try connect(.{ .cert = .rsa, .client_suites = &.{suite}, .client_max = .tls12, .client_groups = &.{.x25519} });
         defer duo.deinit();
@@ -57,7 +57,7 @@ test "C4 TLS 1.2 RSA suites sign the key exchange with an RSA certificate" {
     try expect.failure(error.NoSharedSuite, connect(.{ .cert = .rsa, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_max = .tls12 }));
 }
 
-test "C4 TLS 1.2 client certificates: required, optional and missing" {
+test "TLS 1.2 client certificates: required, optional and missing" {
     for ([_]@import("handshake/State.zig").Auth{ .optional, .required }) |auth| {
         const duo = try connect(.{ .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_auth = auth, .client_cert = true });
         defer duo.deinit();
@@ -76,7 +76,7 @@ test "C4 TLS 1.2 client certificates: required, optional and missing" {
     }
 }
 
-test "C4 a TLS 1.2 client certificate with an Ed25519 key signs the handshake messages themselves" {
+test "a TLS 1.2 client certificate with an Ed25519 key signs the handshake messages themselves" {
     // RFC 8422 section 5.10: Ed25519 signs the messages, not a digest. Found at relic's re-pin:
     // the client answered with an empty Certificate and a server requiring one refused it.
     for ([_]@import("handshake/State.zig").Auth{ .optional, .required }) |auth| {
@@ -100,7 +100,7 @@ test "C4 a TLS 1.2 client certificate with an Ed25519 key signs the handshake me
     try expect.equal(Version.tls13, duo.client.info().?.version);
 }
 
-test "C4 a client of both versions takes TLS 1.2 from a TLS 1.2 server, and TLS 1.3 otherwise" {
+test "a client of both versions takes TLS 1.2 from a TLS 1.2 server, and TLS 1.3 otherwise" {
     const old = try connect(.{ .server_max = .tls12 });
     defer old.deinit();
     try expect.equal(.tls12, old.client.info().?.version);
@@ -113,7 +113,7 @@ test "C4 a client of both versions takes TLS 1.2 from a TLS 1.2 server, and TLS 
     try expect.failure(error.UnsupportedVersion, connect(.{ .client_max = .tls12, .server_min = .tls13, .server_suites = Suite.tls13_only }));
 }
 
-test "C4 TLS 1.2 records survive one-byte delivery" {
+test "TLS 1.2 records survive one-byte delivery" {
     const duo = try connect(.{ .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_chacha20_poly1305_sha256}, .chunk = 1 });
     defer duo.deinit();
     var out: [64]u8 = undefined;
@@ -163,7 +163,7 @@ test "F46 catalogue_ccs_injection_all_reachable_states" {
     try expect.equal(.unexpected_message, duo.server.diagnostics().alert_sent.?);
 }
 
-test "C4 an ECDSA certificate on a curve the client does not list is not served (RFC 8422)" {
+test "an ECDSA certificate on a curve the client does not list is not served (RFC 8422)" {
     try expect.failure(error.NoSharedSuite, connect(.{ .cert = .p256, .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_groups = &.{ .x25519, .p384 } }));
     // A server of only TLS 1.2 suites needs no max_version: the version follows from the suites.
     const duo = try connect(.{ .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
@@ -207,7 +207,7 @@ test "F108 catalogue_credential_by_client_capability (TLS 1.2: the first credent
     try expect.failure(error.NoSharedSuite, connect(.{ .cert = .p384, .server_also = &.{.rsa}, .client_max = .tls12, .client_suites = &ecdsa_suites, .client_groups = &.{ .x25519, .p256 } }));
 }
 
-test "C4 a refusal in a TLS 1.0 record reaches the client as the peer's alert" {
+test "a refusal in a TLS 1.0 record reaches the client as the peer's alert" {
     const duo = try Duo.init(std.testing.allocator, .{ .client_min = .tls13, .client_suites = Suite.tls13_only });
     defer duo.deinit();
     try duo.serveClient();
@@ -218,7 +218,7 @@ test "C4 a refusal in a TLS 1.0 record reaches the client as the peer's alert" {
 
 const one12: Duo.Options = .{ .client_max = .tls12, .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} };
 
-test "C4 keying material after a failed connection is WrongPhase, not a crash, in both versions" {
+test "keying material after a failed connection is WrongPhase, not a crash, in both versions" {
     for ([_]Duo.Options{ one12, .{} }) |options| {
         const duo = try connect(options);
         defer duo.deinit();
@@ -233,7 +233,7 @@ test "C4 keying material after a failed connection is WrongPhase, not a crash, i
     }
 }
 
-test "C4 a TLS 1.2 server that asked for no certificate ends connected in its state table" {
+test "a TLS 1.2 server that asked for no certificate ends connected in its state table" {
     for ([_]@import("handshake/State.zig").Auth{ .none, .optional }) |auth| {
         var options = one12;
         options.client_auth = auth;
@@ -278,7 +278,7 @@ fn serverHelloExtensions(flight: []const u8, out: []u16) []u16 {
     return out[0..count];
 }
 
-test "C4 a TLS 1.2 ServerHello answers ec_point_formats only when the client sent it" {
+test "a TLS 1.2 ServerHello answers ec_point_formats only when the client sent it" {
     for ([_]bool{ false, true }) |sent| {
         const duo = try Duo.init(std.testing.allocator, .{});
         defer duo.deinit();
@@ -291,7 +291,7 @@ test "C4 a TLS 1.2 ServerHello answers ec_point_formats only when the client sen
     }
 }
 
-test "C4 TLS 1.2 hellos RFC 8446 says to accept: other compression methods beside null, and a legacy version above TLS 1.2" {
+test "TLS 1.2 hellos RFC 8446 says to accept: other compression methods beside null, and a legacy version above TLS 1.2" {
     for ([_]struct { u16, []const u8 }{ .{ 0x0303, &.{ 1, 0 } }, .{ 0x0304, &.{0} }, .{ 0x0305, &.{0} } }) |case| {
         const duo = try Duo.init(std.testing.allocator, .{});
         defer duo.deinit();
@@ -311,7 +311,7 @@ test "C4 TLS 1.2 hellos RFC 8446 says to accept: other compression methods besid
     try expect.failure(error.IllegalParameter, duo.server.receive(helloRecord(&record, 0x0303, &.{1}, plain12)));
 }
 
-test "C4 TLS 1.2 renegotiation is refused with a warning, and the connection goes on" {
+test "TLS 1.2 renegotiation is refused with a warning, and the connection goes on" {
     const duo = try connect(one12);
     defer duo.deinit();
     var buffer: [128]u8 = undefined;
@@ -344,7 +344,7 @@ fn deliver(duo: *Duo, bytes: []const u8) !void {
     }
 }
 
-test "C4 a HelloRequest while negotiating TLS 1.2 is ignored, a ClientHello is out of order" {
+test "a HelloRequest while negotiating TLS 1.2 is ignored, a ClientHello is out of order" {
     {
         const duo = try Duo.init(std.testing.allocator, one12);
         defer duo.deinit();
@@ -366,7 +366,7 @@ test "C4 a HelloRequest while negotiating TLS 1.2 is ignored, a ClientHello is o
     try expect.failure(error.UnexpectedMessage, duo.server.receive("\x16\x03\x03\x00\x04\x01\x00\x00\x00"));
 }
 
-test "C4 TLS 1.2 warnings pass, a few times; TLS 1.3 takes every alert as fatal" {
+test "TLS 1.2 warnings pass, a few times; TLS 1.3 takes every alert as fatal" {
     {
         const duo = try Duo.init(std.testing.allocator, one12);
         defer duo.deinit();
@@ -387,7 +387,7 @@ test "C4 TLS 1.2 warnings pass, a few times; TLS 1.3 takes every alert as fatal"
     try expect.failure(error.PeerAlert, duo.client.receive(try duo.server.tx.?.seal(.alert, "\x01\x70", 0, &buffer)));
 }
 
-test "C4 TLS 1.2 alerts name the failure as TLS 1.2 does" {
+test "TLS 1.2 alerts name the failure as TLS 1.2 does" {
     // No signature_algorithms or supported_groups: handshake_failure, not TLS 1.3's missing_extension.
     for ([_][]const u8{ plain12[8..], plain12[0..8] ++ plain12[16..] }) |extensions| {
         const duo = try Duo.init(std.testing.allocator, .{});
@@ -408,12 +408,12 @@ test "C4 TLS 1.2 alerts name the failure as TLS 1.2 does" {
     try expect.equal(.record_overflow, duo.client.diagnostics().alert_sent.?);
 }
 
-test "C4 a TLS 1.2 client offers at least one TLS 1.2 suite" {
+test "a TLS 1.2 client offers at least one TLS 1.2 suite" {
     const Hello = @import("handshake/Hello.zig");
     try expect.failure(error.InvalidOptions, Hello.validate(.{ .max_version = .tls12, .suites = Suite.tls13_only }));
 }
 
-test "C4 an output popped from the queue leaves no key bytes behind" {
+test "an output popped from the queue leaves no key bytes behind" {
     const Flight = @import("handshake/Flight.zig");
     var flight: Flight = .{};
     // Searched for as whole sequences: a single byte can turn up by chance, and Debug fills an

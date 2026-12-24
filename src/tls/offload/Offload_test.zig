@@ -133,7 +133,7 @@ const Setup = struct {
 const tls13_suites = [_]Suite{ .aes_128_gcm_sha256, .aes_256_gcm_sha384, .chacha20_poly1305_sha256, .aes_128_ccm_sha256 };
 const tls12_suites = [_]Suite{ .ecdhe_ecdsa_aes_128_gcm_sha256, .ecdhe_ecdsa_aes_256_gcm_sha384, .ecdhe_ecdsa_chacha20_poly1305_sha256, .ecdhe_ecdsa_aes_128_ccm, .psk_aes_128_ccm };
 
-test "C9 both directions move to a kernel mid-stream, every suite a kernel runs, and data and close cross" {
+test "both directions move to a kernel mid-stream, every suite a kernel runs, and data and close cross" {
     for (tls13_suites ++ tls12_suites) |suite| {
         var setup = try Setup.init(suite, .{});
         defer setup.deinit();
@@ -206,7 +206,7 @@ test "F83 catalogue_ktls_partial_handoff_sequence_owner: a direction moves only 
     try setup.clientToKernel("kernel too");
 }
 
-test "C9 a direction moves only once the handshake completes, and AES-256-CCM and CCM_8 stay in software" {
+test "a direction moves only once the handshake completes, and AES-256-CCM and CCM_8 stay in software" {
     for ([_]Suite{ .ecdhe_ecdsa_aes_256_ccm, .ecdhe_ecdsa_aes_128_ccm_8, .psk_aes_128_ccm_8 }) |suite| try staysInSoftware(suite);
 }
 
@@ -224,7 +224,7 @@ fn staysInSoftware(suite: Suite) !void {
     try expect.equalSlices(u8, "ccm256", try duo.echo(&duo.client, &duo.server, "ccm256", &buf));
 }
 
-test "C9 TLS 1.2 GCM keys carry the next record's number as the explicit nonce" {
+test "TLS 1.2 GCM keys carry the next record's number as the explicit nonce" {
     var setup = try Setup.init(.ecdhe_ecdsa_aes_128_gcm_sha256, .{});
     defer setup.deinit();
     var buf: [8]u8 = undefined;
@@ -236,7 +236,7 @@ test "C9 TLS 1.2 GCM keys carry the next record's number as the explicit nonce" 
     try expect.equal(@as(u64, 4), std.mem.readInt(u64, last.iv[4..12], .big));
 }
 
-test "C9 key updates both ways through a kernel that takes them" {
+test "key updates both ways through a kernel that takes them" {
     for (tls13_suites) |suite| {
         var setup = try Setup.init(suite, .{});
         defer setup.deinit();
@@ -378,7 +378,7 @@ test "F84 catalogue_ktls_rekey_failure_and_sendfile_immutability: a kernel witho
     }
 }
 
-test "C9 the record budget follows the kernel's counts" {
+test "the record budget follows the kernel's counts" {
     // TLS 1.3: a quarter of the limit left, the write keys update and the peer is asked to
     // update its own.
     {
@@ -428,7 +428,7 @@ test "C9 the record budget follows the kernel's counts" {
     }
 }
 
-test "C9 a TLS 1.2 client under a kernel refuses a HelloRequest with no_renegotiation through it" {
+test "a TLS 1.2 client under a kernel refuses a HelloRequest with no_renegotiation through it" {
     var setup = try Setup.init(.ecdhe_ecdsa_aes_128_gcm_sha256, .{});
     defer setup.deinit();
     try setup.client().offload(.read, &setup.kernel.installer);
@@ -448,7 +448,7 @@ test "C9 a TLS 1.2 client under a kernel refuses a HelloRequest with no_renegoti
     try expect.equal(Connection.Phase.connected, setup.client().phase());
 }
 
-test "C9 TLS 1.2 control records through a kernel: a warning passes, application data is no control record" {
+test "TLS 1.2 control records through a kernel: a warning passes, application data is no control record" {
     var setup = try Setup.init(.ecdhe_ecdsa_chacha20_poly1305_sha256, .{});
     defer setup.deinit();
     try setup.server().offload(.read, &setup.kernel.installer);
@@ -459,7 +459,7 @@ test "C9 TLS 1.2 control records through a kernel: a warning passes, application
     try expect.equal(Connection.Phase.failed, setup.server().phase());
 }
 
-test "C7 record_size_limit under a kernel: the write direction takes the peer's limit, a read direction under a lower own limit stays in software" {
+test "record_size_limit under a kernel: the write direction takes the peer's limit, a read direction under a lower own limit stays in software" {
     for ([_]Suite{ .aes_128_gcm_sha256, .ecdhe_ecdsa_aes_128_gcm_sha256 }) |suite| {
         const listed: [1]Suite = .{suite};
         var options = duoOptions(&listed);
@@ -487,7 +487,7 @@ test "C7 record_size_limit under a kernel: the write direction takes the peer's 
     try plain.server().offload(.read, &plain.kernel.installer);
 }
 
-test "C7 max_fragment under a kernel: the write direction takes the lower of it and the peer's limit" {
+test "max_fragment under a kernel: the write direction takes the lower of it and the peer's limit" {
     const Case = struct { own: u16, peer: ?u16, payload: u16 };
     for ([_]Case{ .{ .own = 300, .peer = null, .payload = 300 }, .{ .own = 300, .peer = 201, .payload = 200 }, .{ .own = 1000, .peer = 501, .payload = 500 } }) |case| {
         const listed: [1]Suite = .{.aes_128_gcm_sha256};
@@ -504,7 +504,7 @@ test "C7 max_fragment under a kernel: the write direction takes the lower of it 
     }
 }
 
-test "C9.1 a kernel that cannot count its records: the write budget from bytes, ceil(2n / 1025), closes before the limit" {
+test "a kernel that cannot count its records: the write budget from bytes, ceil(2n / 1025), closes before the limit" {
     // FreeBSD's shape: keys once a direction, no count read back. 64 records a key, so the
     // connection acts at 48: ceil(2n / 1025) reaches 48 at n = 24600.
     for ([_]Suite{ .aes_128_gcm_sha256, .chacha20_poly1305_sha256 }) |suite| {

@@ -22,7 +22,7 @@ const examples = [_][]const u8{
     "\x1a\xfe\xfd\x00\x00\x00\x00\x00\x00\x00\x01\x00\x02\x00\x00",
 };
 
-test "C8 fuzz datagrams to a DTLS server never connect it" {
+test "fuzz datagrams to a DTLS server never connect it" {
     try shakedown.check(gpa, {}, fuzzServer, .{ .cases = 64 });
 }
 
@@ -43,7 +43,7 @@ fn fuzzServer(_: void, case: *shakedown.Case) !void {
     try std.testing.expect(pair.server.dtls.partial_bytes <= pair.server.dtls.limits.reassembly);
 }
 
-test "C8 fuzz datagrams to an established DTLS association are dropped" {
+test "fuzz datagrams to an established DTLS association are dropped" {
     try shakedown.check(gpa, {}, fuzzEstablished, .{ .cases = 32 });
 }
 
@@ -75,7 +75,7 @@ fn fuzzEstablished(_: void, case: *shakedown.Case) !void {
     try expect.equal(Datagram.Phase.connected, pair.server.dtls.phase());
 }
 
-test "C8 fuzz the cookie check: bounded answers, no admission without a cookie" {
+test "fuzz the cookie check: bounded answers, no admission without a cookie" {
     try shakedown.check(gpa, {}, fuzzCookies, .{ .cases = 64 });
 }
 

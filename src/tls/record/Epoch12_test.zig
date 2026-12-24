@@ -3,7 +3,7 @@ const expect = @import("shakedown").expect;
 const suites = @import("../crypto/Suite.zig");
 const Epoch12 = @import("Epoch12.zig").Epoch12;
 
-test "C4 TLS 1.2 records round-trip under every cipher and fail closed on damage" {
+test "TLS 1.2 records round-trip under every cipher and fail closed on damage" {
     inline for (std.enums.values(suites.Cipher)) |cipher| {
         const E = Epoch12(cipher);
         const key: [E.key_length]u8 = @splat(3);
@@ -55,7 +55,7 @@ test "C4 TLS 1.2 records round-trip under every cipher and fail closed on damage
     }
 }
 
-test "C4 TLS 1.2 GCM nonce is the salt and the explicit sequence; ChaCha XORs the sequence" {
+test "TLS 1.2 GCM nonce is the salt and the explicit sequence; ChaCha XORs the sequence" {
     const Gcm = std.crypto.aead.aes_gcm.Aes128Gcm;
     const E = Epoch12(.aes_128_gcm);
     const key: [16]u8 = @splat(1);

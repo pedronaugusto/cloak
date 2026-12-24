@@ -11,7 +11,7 @@ fn message(kind: u8, body: []const u8, out: []u8) []u8 {
     return out[0 .. 4 + body.len];
 }
 
-test "C2 messages certificate list parses entries and bounds count bytes and extensions" {
+test "messages certificate list parses entries and bounds count bytes and extensions" {
     var chain: [M.max_certificates][]const u8 = undefined;
     var buf: [256]u8 = undefined;
     const body = [_]u8{0} ++ [_]u8{ 0, 0, 14 } ++ [_]u8{ 0, 0, 3, 'a', 'b', 'c', 0, 0 } ++ [_]u8{ 0, 0, 1, 'z', 0, 0 };
@@ -37,7 +37,7 @@ test "C2 messages certificate list parses entries and bounds count bytes and ext
     try expect.equal(@as(usize, 0), none.count);
 }
 
-test "C2 messages certificate request needs signature_algorithms and an even scheme list" {
+test "messages certificate request needs signature_algorithms and an even scheme list" {
     var buf: [64]u8 = undefined;
     const ok = message(13, &.{ 0, 0, 8, 0, 13, 0, 4, 0, 2, 4, 3 }, &buf);
     const parsed = try M.certificateRequest(ok);
@@ -78,7 +78,7 @@ test "F138 catalogue_certificate_authorities_decoded (a CertificateRequest's cer
     }
 }
 
-test "C2 messages certificate verify and finished are exact" {
+test "messages certificate verify and finished are exact" {
     var buf: [64]u8 = undefined;
     const cv = try M.certificateVerify(message(15, &.{ 8, 7, 0, 3, 'a', 'b', 'c' }, &buf));
     try expect.equal(@as(u16, 0x0807), cv.scheme);
@@ -90,7 +90,7 @@ test "C2 messages certificate verify and finished are exact" {
     try expect.failure(error.InvalidMessage, M.finished(message(15, "0123456789abcdef0123456789abcdef", &buf), 32));
 }
 
-test "C2 messages ticket lifetime nonce and early data bounds" {
+test "messages ticket lifetime nonce and early data bounds" {
     var buf: [64]u8 = undefined;
     const body = [_]u8{ 0, 0, 0x1c, 0x20, 1, 2, 3, 4, 1, 9, 0, 2, 'o', 'k', 0, 0 };
     const ticket = try M.newSessionTicket(message(4, &body, &buf));
@@ -110,7 +110,7 @@ test "C2 messages ticket lifetime nonce and early data bounds" {
     }
 }
 
-test "C2 messages key update accepts exactly zero and one" {
+test "messages key update accepts exactly zero and one" {
     var buf: [8]u8 = undefined;
     try expect.equal(false, try M.keyUpdate(message(24, &.{0}, &buf)));
     try expect.equal(true, try M.keyUpdate(message(24, &.{1}, &buf)));
@@ -119,7 +119,7 @@ test "C2 messages key update accepts exactly zero and one" {
     try expect.failure(error.InvalidMessage, M.keyUpdate(message(20, &.{0}, &buf)));
 }
 
-test "C2 messages builders produce the wire form the parsers read" {
+test "messages builders produce the wire form the parsers read" {
     var out: [128]u8 = undefined;
     try expect.equalSlices(u8, &.{ 24, 0, 0, 1, 1 }, try M.buildKeyUpdate(&out, true));
     try expect.equalSlices(u8, &.{ 20, 0, 0, 4, 1, 2, 3, 4 }, try M.buildFinished(&out, &.{ 1, 2, 3, 4 }));
@@ -135,7 +135,7 @@ test "C2 messages builders produce the wire form the parsers read" {
     try expect.failure(error.BufferTooSmall, M.buildFinished(out[0..5], &.{ 1, 2, 3, 4 }));
 }
 
-test "C2 messages signed content follows RFC 8446 section 4.4.3" {
+test "messages signed content follows RFC 8446 section 4.4.3" {
     var out: [M.max_signed]u8 = undefined;
     const digest: [32]u8 = @splat(0xab);
     const server = M.signedContent(&out, true, &digest);
@@ -149,13 +149,13 @@ test "C2 messages signed content follows RFC 8446 section 4.4.3" {
     try expect.equal(@as(usize, 64 + 33 + 1 + 48), client.len);
 }
 
-test "C2 fuzz message parsers reject or bound every input" {
+test "fuzz message parsers reject or bound every input" {
     try shakedown.check(std.testing.allocator, {}, fuzz, .{});
 }
 
 const examples = [_][]const u8{ "\x0b\x00\x00\x04\x00\x00\x00\x00", "\x0d\x00\x00\x0b\x00\x00\x08\x00\x0d\x00\x04\x00\x02\x04\x03", "\x04\x00\x00\x10\x00\x00\x1c\x20\x01\x02\x03\x04\x01\x09\x00\x02ok\x00\x00", "\x18\x00\x00\x01\x01" };
 
-test "C2 message parsers reject or bound the odd examples" {
+test "message parsers reject or bound the odd examples" {
     for (examples) |input| try parseAll(input);
 }
 

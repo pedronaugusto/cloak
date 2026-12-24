@@ -50,7 +50,7 @@ fn retrying(group: Group) ?Group {
     return if (group == .p256 or group == .p384) group else null;
 }
 
-test "C2 connection completes a full handshake for every suite and group" {
+test "connection completes a full handshake for every suite and group" {
     inline for (std.enums.values(Suite13)) |suite| {
         inline for (.{ Group.x25519, Group.x25519_mlkem768, Group.p256, Group.p384 }) |group| {
             try run(suite, .{ .group = group, .retry = retrying(group) }, .{});
@@ -58,13 +58,13 @@ test "C2 connection completes a full handshake for every suite and group" {
     }
 }
 
-test "C2 connection authenticates every certificate type" {
+test "connection authenticates every certificate type" {
     inline for (.{ peer_module.Cert.p256, .p384, .ed25519 }) |cert| {
         try run(.aes_128_gcm_sha256, .{ .cert = cert }, .{});
     }
 }
 
-test "C2 connection survives every record layout and one-byte delivery" {
+test "connection survives every record layout and one-byte delivery" {
     const layouts = [_]peer_module.Layout{ .coalesced, .separate, .{ .fragments = 1 }, .{ .fragments = 7 }, .{ .fragments = 100 } };
     for (layouts) |layout| {
         for ([_]usize{ 1, 3, 1 << 20 }) |chunk| {
@@ -136,14 +136,14 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .wrong_session_id }, .{}, error.InvalidHello, .illegal_parameter);
 }
 
-test "C2 a server choosing a suite the client did not offer is refused" {
+test "a server choosing a suite the client did not offer is refused" {
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{ .offer = &.{.chacha20_poly1305_sha256} });
     defer pair.deinit();
     try expect.failure(error.UnofferedSelection, pair.handshake());
     try expect.equal(@as(?Alert, .illegal_parameter), pair.conn.diagnostics().alert_sent);
 }
 
-test "C2 a server answering with an older version is refused, and a downgrade sentinel is named" {
+test "a server answering with an older version is refused, and a downgrade sentinel is named" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .legacy_server_hello }, .{}, error.UnsupportedVersion, .protocol_version);
     try fails(.aes_128_gcm_sha256, .{ .tamper = .downgrade_sentinel }, .{}, error.Downgrade, .illegal_parameter);
 }
@@ -175,7 +175,7 @@ test "F122 catalogue_second_retry_unexpected_first (a second retry request is un
     try fails(.aes_128_gcm_sha256, .{ .retry = .p256, .group = .p256, .tamper = .second_retry_same }, .{}, error.UnexpectedMessage, .unexpected_message);
 }
 
-test "C2 hello retry request carries a cookie and the second hello repeats the first" {
+test "hello retry request carries a cookie and the second hello repeats the first" {
     const P = Pair(.aes_128_gcm_sha256);
     // A cookie with a group change: fresh share for the requested group only.
     {
@@ -199,7 +199,7 @@ test "C2 hello retry request carries a cookie and the second hello repeats the f
     }
 }
 
-test "C2 client hello offers TLS 1.3 only with hybrid and X25519 shares and no resumption or early data" {
+test "client hello offers TLS 1.3 only with hybrid and X25519 shares and no resumption or early data" {
     const P = Pair(.aes_128_gcm_sha256);
     const pair = try P.init(std.testing.allocator, .{ .alpn = "h2" }, .{ .alpn = &.{ "h2", "http/1.1" } });
     defer pair.deinit();
@@ -221,7 +221,7 @@ test "C2 client hello offers TLS 1.3 only with hybrid and X25519 shares and no r
     try expect.equal(@as(usize, 1), seen.ccs);
 }
 
-test "C2 client hello without compatibility mode sends no session id and no change_cipher_spec" {
+test "client hello without compatibility mode sends no session id and no change_cipher_spec" {
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{ .compat = false });
     defer pair.deinit();
     try pair.handshake();
@@ -288,7 +288,7 @@ test "F18 catalogue_reference_identity_required_and_separate (the reference iden
     try fails(.aes_128_gcm_sha256, .{}, .{ .identity = .{ .dns = "other.test" } }, error.VerificationRejected, .bad_certificate);
 }
 
-test "C2 verification failures map to alerts and never authenticate" {
+test "verification failures map to alerts and never authenticate" {
     // Expired and not-yet-valid certificates.
     try fails(.aes_128_gcm_sha256, .{}, .{ .time = pki.time + 100 * 365 * 24 * 3600 }, error.VerificationRejected, .certificate_expired);
     try fails(.aes_128_gcm_sha256, .{}, .{ .time = 1_000_000_000 }, error.VerificationRejected, .certificate_expired);
@@ -303,7 +303,7 @@ fn spkiPin(der: []const u8) ![32]u8 {
     return pin;
 }
 
-test "C2 pins are additional to full verification" {
+test "pins are additional to full verification" {
     const P = Pair(.aes_128_gcm_sha256);
     const good = try spkiPin(pki.p256);
     {
@@ -316,7 +316,7 @@ test "C2 pins are additional to full verification" {
     try fails(.aes_128_gcm_sha256, .{}, .{ .pins = &.{other} }, error.VerificationRejected, .bad_certificate);
 }
 
-test "C2 explicit no-verification yields an unauthenticated connection" {
+test "explicit no-verification yields an unauthenticated connection" {
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{ .verify_none = true, .identity = .none });
     defer pair.deinit();
     try pair.handshake();
@@ -353,7 +353,7 @@ test "F43 catalogue_hybrid_share_order_and_implicit_rejection (require_hybrid re
     try pair.handshake();
 }
 
-test "C2 client certificate response: signed, empty, or refused by an unsuitable key" {
+test "client certificate response: signed, empty, or refused by an unsuitable key" {
     const gpa = std.testing.allocator;
     const P = Pair(.aes_128_gcm_sha256);
     {
@@ -404,7 +404,7 @@ test "C2 client certificate response: signed, empty, or refused by an unsuitable
     }
 }
 
-test "C2 the client draws signature noise up front for a key it holds, and asks to sign for a key held elsewhere" {
+test "the client draws signature noise up front for a key it holds, and asks to sign for a key held elsewhere" {
     const gpa = std.testing.allocator;
     const key = try certificates.PrivateKey.parse(gpa, pki.client_pem, .{});
     defer key.deinit();
@@ -424,7 +424,7 @@ test "C2 the client draws signature noise up front for a key it holds, and asks 
     try expect.equal(lengths[0] + 32, lengths[1]);
 }
 
-test "C2 a bad client signature from the signer never reaches the wire" {
+test "a bad client signature from the signer never reaches the wire" {
     const gpa = std.testing.allocator;
     const auth = try certificates.ClientAuth.initExternal(gpa, &.{pki.client}, .{});
     defer auth.deinit();
@@ -466,7 +466,7 @@ test "F126 catalogue_update_requests_one_answer (requests received while silent 
     try expect.equalSlices(u8, "reply", pair.peer.received.items);
 }
 
-test "C2 key updates in both directions keep data flowing under fresh keys" {
+test "key updates in both directions keep data flowing under fresh keys" {
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tickets = 0 }, .{});
     defer pair.deinit();
     try pair.handshake();
@@ -520,7 +520,7 @@ test "F34 catalogue_nonce_uniqueness_partial_retry_and_wrap" {
     try std.testing.expect(pair.conn.phase() == .connected);
 }
 
-test "C2 the peer exhausting its record budget is asked to update" {
+test "the peer exhausting its record budget is asked to update" {
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tickets = 0 }, .{ .limits = .{ .records = 4096 } });
     defer pair.deinit();
     try pair.handshake();
@@ -542,7 +542,7 @@ test "F37 catalogue_keyupdate_flood_and_step_budget" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .key_update_flood }, .{}, error.ControlFlood, .unexpected_message);
 }
 
-test "C2 compatibility change_cipher_spec is tolerated once and nowhere else" {
+test "compatibility change_cipher_spec is tolerated once and nowhere else" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .ccs_after_finished }, .{}, error.UnexpectedRecord, .unexpected_message);
 }
 
@@ -578,7 +578,7 @@ test "F38 catalogue_eof_at_every_record_and_application_boundary" {
     }
 }
 
-test "C2 transport end after the handshake is truncation unless close_notify arrived" {
+test "transport end after the handshake is truncation unless close_notify arrived" {
     {
         const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
         defer pair.deinit();
@@ -640,7 +640,7 @@ test "F129 catalogue_alert_any_level_error_alert (an alert whose level is not wa
     try expect.equal(@as(?Alert, null), pair.conn.diagnostics().alert_sent);
 }
 
-test "C2 a handshake message to a connected client is unexpected_message, whatever its type" {
+test "a handshake message to a connected client is unexpected_message, whatever its type" {
     // ServerHello, EncryptedExtensions, Certificate, CertificateVerify, Finished and
     // CompressedCertificate: only tickets, requests and key updates follow the handshake.
     for ([_]u8{ 2, 8, 11, 15, 20, 25 }) |kind| {
@@ -714,7 +714,7 @@ test "F45 catalogue_finished_entropy_failure_is_never_success" {
     }
 }
 
-test "C2 late and repeated service answers are refused" {
+test "late and repeated service answers are refused" {
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
     defer pair.deinit();
     const first = pair.conn.request().?;
@@ -725,7 +725,7 @@ test "C2 late and repeated service answers are refused" {
     try expect.failure(error.NoRequest, pair.conn.provide(first.token, .{ .entropy = bytes[0..first.service.entropy] }));
 }
 
-test "C2 key log lines carry each traffic secret" {
+test "key log lines carry each traffic secret" {
     const Sink = struct {
         const Self = @This();
         lines: std.ArrayList(u8) = .empty,
@@ -753,7 +753,7 @@ test "C2 key log lines carry each traffic secret" {
     try std.testing.expect(std.mem.find(u8, log, server_app) != null);
 }
 
-test "C2 handshake allocation failures leave nothing behind" {
+test "handshake allocation failures leave nothing behind" {
     var no_resize = shakedown.alloc.NoResize.init(std.testing.allocator);
     try std.testing.checkAllAllocationFailures(no_resize.allocator(), allocationLifetime, .{});
 }
@@ -766,7 +766,7 @@ fn allocationLifetime(gpa: std.mem.Allocator) !void {
     try pair.flush();
 }
 
-test "C2 a server that completes a handshake names what its client asked for, whichever allocation fails" {
+test "a server that completes a handshake names what its client asked for, whichever allocation fails" {
     const Duo = @import("../testing/Duo.zig");
     const gpa = std.testing.allocator;
     for ([_]@import("crypto/Suite.zig").Version{ .tls13, .tls12 }) |version| {
@@ -792,7 +792,7 @@ test "C2 a server that completes a handshake names what its client asked for, wh
     }
 }
 
-test "C2 the handshake limits hold a server's flight, raised past their defaults or not" {
+test "the handshake limits hold a server's flight, raised past their defaults or not" {
     const filler = 150 * 1024;
     const raised: Connection.Limits = .{ .handshake = .{ .message = 256 * 1024, .handshake = 512 * 1024, .chain_bytes = 200 * 1024 } };
     const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .chain_filler = filler }, .{ .verify_none = true, .limits = raised });
@@ -807,11 +807,11 @@ test "C2 the handshake limits hold a server's flight, raised past their defaults
 
 const receive_examples = [_][]const u8{ "\x16\x03\x03\x00\x01\x00", "\x15\x03\x03\x00\x02\x02\x28", "\x17\x03\x03\x00\x20xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "\x14\x03\x03\x00\x01\x01\x16\x03\x03\xff\xff" };
 
-test "C2 connection takes odd records after a hello without connecting or surfacing plaintext" {
+test "connection takes odd records after a hello without connecting or surfacing plaintext" {
     for (receive_examples) |input| try receiveGarbage(input);
 }
 
-test "C2 fuzz connection random bytes after a hello never connect or surface plaintext" {
+test "fuzz connection random bytes after a hello never connect or surface plaintext" {
     try shakedown.check(std.testing.allocator, {}, fuzzReceive, .{ .cases = 64 });
 }
 
@@ -838,7 +838,7 @@ fn receiveGarbage(input: []const u8) !void {
     try std.testing.expect(pair.conn.info() == null);
 }
 
-test "C2 property: any chunking of a valid server flight yields the same connection" {
+test "property: any chunking of a valid server flight yields the same connection" {
     try shakedown.check(std.testing.allocator, {}, chunking, .{ .cases = 32, .seed = 0xc2c0 });
 }
 
@@ -858,7 +858,7 @@ fn chunking(_: void, case: *shakedown.Case) !void {
 
 const Counting = shakedown.alloc.Counting;
 
-test "C2 connection memory: handshake peak and idle residue are measured and bounded" {
+test "connection memory: handshake peak and idle residue are measured and bounded" {
     inline for (.{ Group.x25519, Group.x25519_mlkem768 }) |group| {
         var count = Counting.init(std.testing.allocator);
         const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .group = group }, .{ .client_gpa = count.allocator() });
@@ -871,7 +871,7 @@ test "C2 connection memory: handshake peak and idle residue are measured and bou
         pair.conn.trim();
         pair.conn.trimOutput();
         const idle = count.live_bytes;
-        std.debug.print("\nC2 memory group={s} handshake peak={d} bytes idle heap={d} bytes connection struct={d} bytes\n", .{ @tagName(group), peak, idle, @sizeOf(Connection) });
+        std.debug.print("\nmemory group={s} handshake peak={d} bytes idle heap={d} bytes connection struct={d} bytes\n", .{ @tagName(group), peak, idle, @sizeOf(Connection) });
         // The design's ceiling is 64 KiB (docs/design.md, Rivals and targets); this guards the measured ~52 KiB
         // (53,259 bytes with the hello options' extension permutation key), two key shares of
         // the largest group (SecP384r1MLKEM1024, 1,665 bytes) among it.
@@ -893,11 +893,11 @@ const flight_examples = [_][]const u8{
     "\x08\x00\x00\x02\x00\x00\x0b\x00\x00\x0c\x00\x00\x00\x08\x00\x00\x01a\x00\x00\x0f\x00\x00\x04\x04\x03\x00\x00",
 };
 
-test "C2 connection takes odd encrypted server flights without authenticating" {
+test "connection takes odd encrypted server flights without authenticating" {
     for (flight_examples) |flight| try runFlight(flight);
 }
 
-test "C2 fuzz connection arbitrary encrypted server flights never authenticate" {
+test "fuzz connection arbitrary encrypted server flights never authenticate" {
     try shakedown.check(std.testing.allocator, {}, fuzzFlight, .{ .cases = 64 });
 }
 
@@ -935,7 +935,7 @@ fn clientSignature(content: []const u8, out: *[std.crypto.sign.ecdsa.EcdsaP256Sh
     return (try kp.sign(content, null)).toDer(out);
 }
 
-test "C3 a client that fails while its signature is made elsewhere holds no traffic secret afterwards" {
+test "a client that fails while its signature is made elsewhere holds no traffic secret afterwards" {
     const gpa = std.testing.allocator;
     const auth = try certificates.ClientAuth.initExternal(gpa, &.{pki.client}, .{});
     defer auth.deinit();

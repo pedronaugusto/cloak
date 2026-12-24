@@ -23,7 +23,7 @@ test "F27 catalogue_heartbeat_and_nested_length_overread" {
     try expect.equalSlices(u8, "x", (try exact.vector(u16)).bytes);
     try expect.failure(error.InvalidLength, exact.finish());
 }
-test "C2 extension parser property bounded hostile bytes" {
+test "extension parser property bounded hostile bytes" {
     try shakedown.check(std.testing.allocator, {}, property, .{ .cases = 4096, .seed = 0xc2ee });
 }
 fn property(_: void, case: *shakedown.Case) !void {
@@ -41,11 +41,11 @@ fn check(bytes: []const u8) !void {
         try std.testing.expect(item.bytes.len <= bytes.len);
     }
 }
-test "C2 fuzz TLS extension lengths and duplicates" {
+test "fuzz TLS extension lengths and duplicates" {
     try shakedown.check(std.testing.allocator, {}, fuzz, .{});
 }
 const examples = [_][]const u8{ "", "\x00\x33\x00\x02xy", "\x0a\x0a\x00\x00\x0a\x0a\x00\x00", "\x00\x33\xff\xffx" };
-test "C2 TLS extension blocks take the odd examples" {
+test "TLS extension blocks take the odd examples" {
     for (examples) |input| try check(input);
 }
 fn fuzz(_: void, case: *shakedown.Case) !void {

@@ -18,7 +18,7 @@ fn versions(tls12: bool, base: Duo.Options) Duo.Options {
     return options;
 }
 
-test "C2 a server credential signs under its own schemes, in its order, both versions" {
+test "a server credential signs under its own schemes, in its order, both versions" {
     const Case = struct { tls12: bool, own: []const Hello.SignatureScheme, signed: Hello.SignatureScheme };
     for ([_]Case{
         .{ .tls12 = false, .own = &.{}, .signed = .rsa_pss_rsae_sha256 },
@@ -35,7 +35,7 @@ test "C2 a server credential signs under its own schemes, in its order, both ver
     }
 }
 
-test "C2 a client credential signs under its own schemes, both versions" {
+test "a client credential signs under its own schemes, both versions" {
     const Case = struct { tls12: bool, own: []const Hello.SignatureScheme, signed: Hello.SignatureScheme };
     for ([_]Case{
         .{ .tls12 = false, .own = &.{}, .signed = .ecdsa_p256_sha256 },
@@ -51,7 +51,7 @@ test "C2 a client credential signs under its own schemes, both versions" {
     }
 }
 
-test "C2 a credential none of whose own schemes fits is passed over" {
+test "a credential none of whose own schemes fits is passed over" {
     // The P-256 credential names a scheme TLS 1.3 binds to P-384: the server answers with the
     // next credential, the RSA one.
     const duo = try Duo.init(gpa, .{ .server_schemes = &.{.ecdsa_p384_sha384}, .server_also = &.{.rsa} });
@@ -67,13 +67,13 @@ test "C2 a credential none of whose own schemes fits is passed over" {
     try expect.equal(null, client.server.info().?.peer_scheme);
 }
 
-test "C2 a credential names at most max_schemes schemes" {
+test "a credential names at most max_schemes schemes" {
     const many: [Possession.max_schemes + 1]Hello.SignatureScheme = @splat(.ecdsa_p256_sha256);
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_schemes = &many }));
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_cert = true, .client_schemes = &many }));
 }
 
-test "C2 the schemes a client takes from the server restrict what it offers and what it accepts" {
+test "the schemes a client takes from the server restrict what it offers and what it accepts" {
     for ([_]bool{ false, true }) |tls12| {
         // The client takes SHA-384 PSS alone: the server, whose own first choice is SHA-256, signs
         // under it.
@@ -95,7 +95,7 @@ test "a client that takes TLS 1.2 schemes alone sends its hello with a GREASE en
     try expect.equal(Hello.SignatureScheme.rsa_pkcs1_sha256, duo.client.info().?.peer_scheme.?);
 }
 
-test "C2 the schemes a server takes from the client restrict its CertificateRequest" {
+test "the schemes a server takes from the client restrict its CertificateRequest" {
     {
         // TLS 1.2 names a hash, not a curve: the P-256 client signs under SHA-384, the one listed.
         const duo = try Duo.init(gpa, versions(true, .{ .client_cert = true, .client_auth = .required, .server_peer_schemes = &.{.ecdsa_p384_sha384} }));
@@ -113,7 +113,7 @@ test "C2 the schemes a server takes from the client restrict its CertificateRequ
     }
 }
 
-test "C2 the schemes taken from the peer must leave some to list" {
+test "the schemes taken from the peer must leave some to list" {
     // PKCS#1 v1.5 alone leaves a TLS 1.3 hello nothing; past `max_peer_schemes`, too many.
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_min = .tls13, .client_peer_schemes = &.{.rsa_pkcs1_sha256} }));
     const many: [Hello.max_peer_schemes + 1]Hello.SignatureScheme = @splat(.ecdsa_p256_sha256);

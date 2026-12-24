@@ -22,14 +22,14 @@ const evidence_examples = [_][]const u8{
     testdata.file("verify/fixtures/vectors/good.ocsp"),      testdata.file("verify/fixtures/vectors/revoked.ocsp"),
     testdata.file("verify/fixtures/offline/delegated.ocsp"), testdata.file("verify/fixtures/offline/invalid-remove.crl"),
 };
-test "C1 fuzz DER certificate and bounded authentication" {
+test "fuzz DER certificate and bounded authentication" {
     try shakedown.check(std.testing.allocator, {}, certificate, .{ .cases = 64 });
 }
 fn certificate(_: void, case: *shakedown.Case) !void {
     var buffer: [65536]u8 = undefined;
     try certificateInput(inputs.draw(case, &buffer, &certificate_examples, 48));
 }
-test "C1 DER certificate parsing and authentication take every vector and the odd examples" {
+test "DER certificate parsing and authentication take every vector and the odd examples" {
     for (certificate_examples) |input| try certificateInput(input);
 }
 fn certificateInput(input: []const u8) !void {
@@ -56,14 +56,14 @@ fn certificateInput(input: []const u8) !void {
         try receipt.check(request);
     } else |_| {}
 }
-test "C1 fuzz offline CRL and OCSP evidence" {
+test "fuzz offline CRL and OCSP evidence" {
     try shakedown.check(std.testing.allocator, {}, evidence, .{ .cases = 64 });
 }
 fn evidence(_: void, case: *shakedown.Case) !void {
     var buffer: [65536]u8 = undefined;
     try evidenceInput(inputs.draw(case, &buffer, &evidence_examples, 48));
 }
-test "C1 offline CRL and OCSP evidence take every vector" {
+test "offline CRL and OCSP evidence take every vector" {
     for (evidence_examples) |input| try evidenceInput(input);
 }
 fn evidenceInput(input: []const u8) !void {

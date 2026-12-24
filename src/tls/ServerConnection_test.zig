@@ -47,7 +47,7 @@ fn run(comptime suite: Suite13, config: Config, options: Options, expect_group: 
     try expect.equal(Connection.Phase.closed, pair.conn.phase());
 }
 
-test "C3 server completes a handshake for every suite and group a client can share" {
+test "server completes a handshake for every suite and group a client can share" {
     inline for (std.enums.values(Suite13)) |suite| {
         try run(suite, .{}, .{}, .x25519_mlkem768);
         try run(suite, .{ .shares = &.{.x25519} }, .{}, .x25519);
@@ -56,7 +56,7 @@ test "C3 server completes a handshake for every suite and group a client can sha
     }
 }
 
-test "C3 server asks for a retry when no offered share is acceptable" {
+test "server asks for a retry when no offered share is acceptable" {
     // The client sends only X25519; the server accepts only P-256 and P-384.
     inline for (.{ Group.p256, Group.p384 }) |wanted| {
         const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .shares = &.{.x25519} }, .{ .groups = &.{wanted} });
@@ -87,7 +87,7 @@ test "a server that requires a hybrid asks for it when the client lists one and 
     try fails(.aes_128_gcm_sha256, .{ .groups = &.{.x25519}, .shares = &.{.x25519} }, .{ .require_hybrid = true }, error.HybridRequired, .insufficient_security);
 }
 
-test "C3 server presents every certificate type, signed by cloak or by the caller" {
+test "server presents every certificate type, signed by cloak or by the caller" {
     inline for (.{ server_module.Cert.p256, .p384, .ed25519 }) |cert| {
         inline for (.{ false, true }) |external| {
             const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .schemes = &.{ 0x0403, 0x0503, 0x0807 } }, .{ .cert = cert, .external = external });
@@ -100,7 +100,7 @@ test "C3 server presents every certificate type, signed by cloak or by the calle
     }
 }
 
-test "C3 server draws the signature noise with the key exchange entropy, and only for a key it holds" {
+test "server draws the signature noise with the key exchange entropy, and only for a key it holds" {
     const exchange = Exchange.respondEntropyLength(.x25519);
     inline for (.{
         .{ server_module.Cert.p256, false, 32 },
@@ -118,7 +118,7 @@ test "C3 server draws the signature noise with the key exchange entropy, and onl
     }
 }
 
-test "C3 server survives fragmented hellos and one-byte delivery" {
+test "server survives fragmented hellos and one-byte delivery" {
     for ([_]usize{ 1, 5, 37 }) |piece| {
         for ([_]usize{ 1, 7, 1 << 20 }) |chunk| {
             const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tamper = .fragmented_hello, .fragment = piece }, .{ .chunk = chunk });
@@ -305,7 +305,7 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .cookie_in_first }, .{}, error.UnexpectedCookie, .illegal_parameter);
 }
 
-test "C3 server names what a hello is missing" {
+test "server names what a hello is missing" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .no_versions }, .{}, error.UnsupportedVersion, .protocol_version);
     try fails(.aes_128_gcm_sha256, .{ .tamper = .no_groups }, .{}, error.MissingExtension, .missing_extension);
     try fails(.aes_128_gcm_sha256, .{ .tamper = .no_signature_algorithms }, .{}, error.MissingExtension, .missing_extension);
@@ -322,7 +322,7 @@ test "F99 catalogue_groups_without_key_share (supported_groups with no key_share
     try std.testing.expect(pair.client.got_retry);
 }
 
-test "C3 server refuses what it cannot serve" {
+test "server refuses what it cannot serve" {
     // No shared group, no scheme the certificate can sign, no shared protocol.
     try fails(.aes_128_gcm_sha256, .{ .groups = &.{.x25519}, .shares = &.{.x25519} }, .{ .groups = &.{ .p256, .p384 } }, error.NoSharedGroup, .handshake_failure);
     try fails(.aes_128_gcm_sha256, .{ .schemes = &.{ 0x0503, 0x0807 } }, .{}, error.NoSignatureScheme, .handshake_failure);
@@ -331,7 +331,7 @@ test "C3 server refuses what it cannot serve" {
     try fails(.aes_128_gcm_sha256, .{ .shares = &.{.x25519}, .groups = &.{ .x25519, .p256 } }, .{ .require_hybrid = true, .groups = &.{.x25519_mlkem768} }, error.NoSharedGroup, .handshake_failure);
 }
 
-test "C3 server follows its own preference among shared choices" {
+test "server follows its own preference among shared choices" {
     // The client prefers P-384 then X25519; the server prefers X25519.
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .groups = &.{ .p384, .x25519 }, .shares = &.{ .p384, .x25519 } }, .{ .groups = &.{ .x25519, .p384 } });
     defer pair.deinit();
@@ -345,7 +345,7 @@ test "C3 server follows its own preference among shared choices" {
     try expect.equalSlices(u8, "h2", alpn.client.alpn[0..alpn.client.alpn_len]);
 }
 
-test "C3 server picks the credential for the server name" {
+test "server picks the credential for the server name" {
     // The first credential answers example.com and its subdomains; the second other.example.com.
     const names: []const []const u8 = &.{ "example.com", "*.example.com" };
     {
@@ -421,7 +421,7 @@ test "F108 catalogue_credential_by_client_capability (TLS 1.3: among the credent
     try fails(.aes_128_gcm_sha256, .{ .schemes = &.{0x0804} }, .{ .cert = .p256, .also = &.{.p384} }, error.NoSignatureScheme, .handshake_failure);
 }
 
-test "C3 client certificates: required, optional and rejected" {
+test "client certificates: required, optional and rejected" {
     // Required and presented: verified through the request, possession proven.
     {
         const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .client_cert = true }, .{ .client_auth = .required });
@@ -464,7 +464,7 @@ test "C3 client certificates: required, optional and rejected" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .application_early }, .{ .client_auth = .none }, error.UnexpectedRecord, .unexpected_message);
 }
 
-test "C3 client chains from an untrusted root fail with unknown_ca" {
+test "client chains from an untrusted root fail with unknown_ca" {
     // The server trusts only the client certificate itself as a root, so the real chain fails.
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .client_cert = true }, .{ .client_auth = .required, .distrust = true });
     defer pair.deinit();
@@ -495,11 +495,11 @@ test "F31 catalogue_hrr_illegal_group_ch2_and_reallocation" {
     try fails(.aes_128_gcm_sha256, .{ .shares = &.{.x25519}, .tamper = .second_without_share }, .{ .groups = &.{.p256} }, error.MissingExtension, .missing_extension);
 }
 
-test "C3 oversized records are refused before they are buffered" {
+test "oversized records are refused before they are buffered" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .oversize_record }, .{}, error.RecordOverflow, .record_overflow);
 }
 
-test "C3 server key updates, tickets and application data under fresh keys" {
+test "server key updates, tickets and application data under fresh keys" {
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
     defer pair.deinit();
     try pair.run();
@@ -525,7 +525,7 @@ test "C3 server key updates, tickets and application data under fresh keys" {
     try expect.equalSlices(u8, "reply after request", buf[0..try pair.read(&buf)]);
 }
 
-test "C3 server write budget forces key updates before any wrap" {
+test "server write budget forces key updates before any wrap" {
     const pair = try ServerPair(.chacha20_poly1305_sha256).init(std.testing.allocator, .{}, .{ .limits = .{ .records = 16 } });
     defer pair.deinit();
     try pair.run();
@@ -537,21 +537,21 @@ test "C3 server write budget forces key updates before any wrap" {
     try std.testing.expect(pair.client.key_updates_seen >= 3);
 }
 
-test "C3 transport end is truncation unless close_notify arrived" {
+test "transport end is truncation unless close_notify arrived" {
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{});
     defer pair.deinit();
     try pair.run();
     try expect.failure(error.Truncated, pair.conn.receiveEof());
 }
 
-test "C3 early data the server never accepts is ignored when none is sent" {
+test "early data the server never accepts is ignored when none is sent" {
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .early_data = true }, .{});
     defer pair.deinit();
     try pair.run();
     try std.testing.expect(pair.client.certificate_verify_ok);
 }
 
-test "C3 service failures end the handshake" {
+test "service failures end the handshake" {
     const P = ServerPair(.aes_128_gcm_sha256);
     // Entropy failing, a stale token, the wrong answer kind.
     {
@@ -577,7 +577,7 @@ test "C3 service failures end the handshake" {
     }
 }
 
-test "C3 server key log carries each secret under the client random" {
+test "server key log carries each secret under the client random" {
     const Sink = struct {
         const Self = @This();
         lines: std.ArrayList(u8) = .empty,
@@ -602,7 +602,7 @@ test "C3 server key log carries each secret under the client random" {
     }
 }
 
-test "C3 server memory: handshake peak and idle residue are bounded" {
+test "server memory: handshake peak and idle residue are bounded" {
     const Counting = shakedown.alloc.Counting;
     var count = Counting.init(std.testing.allocator);
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{ .conn_gpa = count.allocator() });
@@ -613,18 +613,18 @@ test "C3 server memory: handshake peak and idle residue are bounded" {
     pair.conn.trim();
     pair.conn.trimOutput();
     const idle = count.live_bytes;
-    std.debug.print("\nC3 memory server handshake peak={d} bytes idle heap={d} bytes connection struct={d} bytes\n", .{ peak, idle, @sizeOf(Connection) });
+    std.debug.print("\nmemory server handshake peak={d} bytes idle heap={d} bytes connection struct={d} bytes\n", .{ peak, idle, @sizeOf(Connection) });
     try std.testing.expect(peak <= 48 * 1024);
     try std.testing.expect(idle + @sizeOf(Connection) <= 2560);
 }
 
-test "C3 server memory: a connection holds no handshake scratch until a peer sends a hello" {
+test "server memory: a connection holds no handshake scratch until a peer sends a hello" {
     const Counting = shakedown.alloc.Counting;
     var count = Counting.init(std.testing.allocator);
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{}, .{ .conn_gpa = count.allocator() });
     defer pair.deinit();
     const created = count.live_bytes;
-    std.debug.print("\nC3 memory server created={d} bytes\n", .{created});
+    std.debug.print("\nmemory server created={d} bytes\n", .{created});
     // The server state and the credential table only: the scratch is the large allocation.
     // 1176 measured since delegated credentials (a reference per credential, two flags, an option);
     // 1208 since Certificate Transparency (a credential's SCTs, the policy's reference, evidence);
@@ -649,17 +649,17 @@ test "C3 server memory: a connection holds no handshake scratch until a peer sen
     // The whole hello builds it.
     _ = try pair.conn.receive(hello[1..]);
     try std.testing.expect(pair.conn.hs.state.server.scratch != null);
-    std.debug.print("C3 memory server first byte={d} bytes, after the hello={d} bytes\n", .{ first_byte, count.live_bytes });
+    std.debug.print("memory server first byte={d} bytes, after the hello={d} bytes\n", .{ first_byte, count.live_bytes });
     try std.testing.expect(count.live_bytes > first_byte + 4096);
 }
 
 const receive_examples = [_][]const u8{ "\x16\x03\x01\x00\x01\x01", "\x15\x03\x03\x00\x02\x02\x28", "\x14\x03\x03\x00\x01\x01\x16\x03\x03\xff\xff" };
 
-test "C3 server takes odd records without reaching a connected state" {
+test "server takes odd records without reaching a connected state" {
     for (receive_examples) |input| try receiveGarbage(input);
 }
 
-test "C3 fuzz server random bytes never reach a connected state" {
+test "fuzz server random bytes never reach a connected state" {
     try shakedown.check(std.testing.allocator, {}, fuzzReceive, .{ .cases = 64 });
 }
 
@@ -684,7 +684,7 @@ fn receiveGarbage(input: []const u8) !void {
     try std.testing.expect(pair.conn.info() == null);
 }
 
-test "C3 fuzz server mutated client hellos never connect" {
+test "fuzz server mutated client hellos never connect" {
     try shakedown.check(std.testing.allocator, {}, fuzzHello, .{ .cases = 64 });
 }
 

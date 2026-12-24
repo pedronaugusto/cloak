@@ -329,7 +329,7 @@ fn freeKept() void {
     kept_ders = .empty;
 }
 
-test "C10 private keys from their components: the same key as parsed, and every check a parse makes" {
+test "private keys from their components: the same key as parsed, and every check a parse makes" {
     @setRuntimeSafety(true);
     const gpa = std.testing.allocator;
     defer freeKept();
@@ -447,7 +447,7 @@ test "P-521 private keys: SEC 1 and PKCS#8 read to one key, its SubjectPublicKey
     try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ec = .{ .curve = .p384, .d = d } }));
 }
 
-test "C10 a private key writes its public half as the SubjectPublicKeyInfo its certificate carries" {
+test "a private key writes its public half as the SubjectPublicKeyInfo its certificate carries" {
     const certificate = @import("../certificate.zig");
     const pki = @import("../testing/Peer.zig").pki;
     const gpa = std.testing.allocator;

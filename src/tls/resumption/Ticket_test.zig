@@ -16,7 +16,7 @@ fn sample() Ticket.State {
     return state;
 }
 
-test "C5 ticket seals and opens the session state under its ring key alone" {
+test "ticket seals and opens the session state under its ring key alone" {
     var keys = try TicketKeys.init(std.testing.allocator, .{});
     defer keys.deinit();
     try keys.rotate(&@as([32]u8, @splat(3)), types.RealSeconds.fromRaw(1000).toTimestamp());
@@ -69,7 +69,7 @@ test "C5 ticket seals and opens the session state under its ring key alone" {
     try std.testing.expect(!std.mem.eql(u8, sealed[25..], other[25..]));
 }
 
-test "C5 ticket property: a sealed state opens whole under its key, and any change, cut or other key is the one refusal" {
+test "ticket property: a sealed state opens whole under its key, and any change, cut or other key is the one refusal" {
     // Ticket.open's promise: opened only by the ring key that sealed it, and every failure is the
     // same refusal (an unknown, retired, forged or malformed ticket), never a state.
     try shakedown.check(std.testing.allocator, {}, sealedState, .{ .cases = 256, .seed = 0x7c5e });

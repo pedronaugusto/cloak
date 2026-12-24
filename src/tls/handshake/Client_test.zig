@@ -8,7 +8,7 @@ fn options(hello: Hello.Options) Client.Options {
     return .{ .hello = hello, .identity = .{ .dns = "example.com" }, .verify = .{ .full = .{ .trust_generation = .fromRaw(1) } } };
 }
 
-test "C2 client options are validated before any state exists" {
+test "client options are validated before any state exists" {
     const gpa = std.testing.allocator;
     try expect.failure(error.InvalidOptions, Client.init(gpa, .{ .verify = .{ .full = .{ .trust_generation = .fromRaw(1) } } }));
     try expect.failure(error.InvalidOptions, Client.init(gpa, .{ .hello = .{ .transport = .quic, .alpn = &.{"h3"} }, .verify = .none, .compat = true }));
@@ -19,7 +19,7 @@ test "C2 client options are validated before any state exists" {
     ok.deinit();
 }
 
-test "C2 client asks for exactly the entropy its first flight needs" {
+test "client asks for exactly the entropy its first flight needs" {
     const gpa = std.testing.allocator;
     const cases = [_]struct { hello: Hello.Options, compat: bool, expected: usize }{
         // random + session id + (ML-KEM seed + X25519) + X25519
@@ -43,7 +43,7 @@ test "C2 client asks for exactly the entropy its first flight needs" {
     }
 }
 
-test "C2 a rejected scalar draw leaves the entropy request open for a fresh one" {
+test "a rejected scalar draw leaves the entropy request open for a fresh one" {
     const gpa = std.testing.allocator;
     const client = try Client.init(gpa, options(.{ .groups = &.{.p256} }));
     defer client.deinit();
@@ -62,7 +62,7 @@ test "C2 a rejected scalar draw leaves the entropy request open for a fresh one"
     try std.testing.expect(!client.pop(&emit));
 }
 
-test "C2 a message while a service answer is owed is refused" {
+test "a message while a service answer is owed is refused" {
     const gpa = std.testing.allocator;
     const client = try Client.init(gpa, options(.{}));
     defer client.deinit();
@@ -73,7 +73,7 @@ test "C2 a message while a service answer is owed is refused" {
     try expect.failure(error.UnexpectedService, client.provideParameters(true));
 }
 
-test "C2 a message after a failure is refused as closed" {
+test "a message after a failure is refused as closed" {
     const gpa = std.testing.allocator;
     const client = try Client.init(gpa, .{ .verify = .none });
     defer client.deinit();
@@ -81,7 +81,7 @@ test "C2 a message after a failure is refused as closed" {
     try expect.failure(error.Closed, client.receive("\x02\x00\x00\x00", .initial, true));
 }
 
-test "C2 alert mapping names the right description for each failure class" {
+test "alert mapping names the right description for each failure class" {
     const cases = [_]struct { err: anyerror, alert: Alert }{
         .{ .err = error.UnexpectedMessage, .alert = .unexpected_message },
         .{ .err = error.RecordAlignment, .alert = .unexpected_message },
@@ -102,7 +102,7 @@ test "C2 alert mapping names the right description for each failure class" {
     for (cases) |case| try expect.equal(case.alert, Client.alertFor(case.err));
 }
 
-test "C2 settle releases scratch only after the connection is established" {
+test "settle releases scratch only after the connection is established" {
     const gpa = std.testing.allocator;
     const client = try Client.init(gpa, .{ .verify = .none });
     defer client.deinit();

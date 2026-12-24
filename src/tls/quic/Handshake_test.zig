@@ -13,7 +13,7 @@ fn retrying(group: Group) ?Group {
     return if (group == .p256 or group == .p384) group else null;
 }
 
-test "C2 quic handshake completes for every suite and group and hands off matching secrets" {
+test "quic handshake completes for every suite and group and hands off matching secrets" {
     inline for (std.enums.values(Suite13)) |suite| {
         inline for (.{ Group.x25519, Group.x25519_mlkem768, Group.p256 }) |group| {
             const P = QuicPair(suite);
@@ -50,7 +50,7 @@ test "C2 quic handshake completes for every suite and group and hands off matchi
     }
 }
 
-test "C2 quic event order installs a level before data is sent at it" {
+test "quic event order installs a level before data is sent at it" {
     const pair = try QuicPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .alpn = "h3" }, .{});
     defer pair.deinit();
     try pair.run();
@@ -91,7 +91,7 @@ test "F44 catalogue_quic_levels_hrr_parameters_and_secret_authority" {
     }
 }
 
-test "C2 quic data at the wrong level is refused" {
+test "quic data at the wrong level is refused" {
     const P = QuicPair(.aes_128_gcm_sha256);
     // The server's encrypted flight arriving at the Initial level.
     {
@@ -117,7 +117,7 @@ test "C2 quic data at the wrong level is refused" {
     }
 }
 
-test "C2 quic key-changing messages end their level" {
+test "quic key-changing messages end their level" {
     const P = QuicPair(.aes_128_gcm_sha256);
     // Trailing bytes after the ServerHello in the same call.
     {
@@ -143,7 +143,7 @@ test "C2 quic key-changing messages end their level" {
     }
 }
 
-test "C2 quic handshake survives one-byte delivery and one-byte acknowledgement" {
+test "quic handshake survives one-byte delivery and one-byte acknowledgement" {
     inline for (.{ Group.x25519, Group.p256 }) |group| {
         const pair = try QuicPair(.chacha20_poly1305_sha256).init(std.testing.allocator, .{ .group = group, .retry = retrying(group), .alpn = "h3" }, .{ .chunk = 1 });
         defer pair.deinit();
@@ -153,7 +153,7 @@ test "C2 quic handshake survives one-byte delivery and one-byte acknowledgement"
     }
 }
 
-test "C2 quic post-handshake messages: tickets accepted, key updates and requests refused" {
+test "quic post-handshake messages: tickets accepted, key updates and requests refused" {
     const P = QuicPair(.aes_128_gcm_sha256);
     {
         const pair = try P.init(std.testing.allocator, .{ .alpn = "h3", .tickets = 2 }, .{});
@@ -173,7 +173,7 @@ test "C2 quic post-handshake messages: tickets accepted, key updates and request
     }
 }
 
-test "C2 quic client certificate response goes out at the handshake level" {
+test "quic client certificate response goes out at the handshake level" {
     const gpa = std.testing.allocator;
     const certificates = @import("../../certificates.zig");
     const key = try certificates.PrivateKey.parse(gpa, peer_module.pki.client_pem, .{});
@@ -188,17 +188,17 @@ test "C2 quic client certificate response goes out at the handshake level" {
     try std.testing.expect(pair.peer.client_finished_ok);
 }
 
-test "C2 quic options require application protocols" {
+test "quic options require application protocols" {
     try expect.failure(error.InvalidOptions, Handshake.client(std.testing.allocator, .{ .identity = .{ .dns = "example.com" }, .verify = .none, .parameters = "", .alpn = &.{} }));
 }
 
-test "C2 fuzz quic handshake input at every level never authenticates" {
+test "fuzz quic handshake input at every level never authenticates" {
     try shakedown.check(std.testing.allocator, {}, fuzz, .{ .cases = 64 });
 }
 
 const level_examples = [_][]const u8{ "\x02\x00\x00\x00", "\x08\x00\x00\x02\x00\x00", "\x0b\x00\x00\x04\x00\x00\x00\x00" };
 
-test "C2 quic handshake takes odd messages at every level without authenticating" {
+test "quic handshake takes odd messages at every level without authenticating" {
     for (level_examples) |input| try feedLevels(input);
 }
 
@@ -228,7 +228,7 @@ fn feedLevels(input: []const u8) !void {
     try std.testing.expect(pair.hs.info() == null);
 }
 
-test "C2 fuzz quic arbitrary handshake-level flights never authenticate" {
+test "fuzz quic arbitrary handshake-level flights never authenticate" {
     try shakedown.check(std.testing.allocator, {}, fuzzFlight, .{ .cases = 64 });
 }
 
@@ -238,7 +238,7 @@ const flight_examples = [_][]const u8{
     "\x08\x00\x00\x02\x00\x00\x0b\x00\x00\x04\x00\x00\x00\x00",
 };
 
-test "C2 quic handshake takes odd handshake-level flights without authenticating" {
+test "quic handshake takes odd handshake-level flights without authenticating" {
     for (flight_examples) |flight| try runFlight(flight);
 }
 

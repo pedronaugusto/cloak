@@ -63,19 +63,19 @@ fn differential(comptime level: mldsa.Level) !void {
     }
 }
 
-test "C10 ML-DSA-44 matches std: keys, deterministic and hedged signatures, verification" {
+test "ML-DSA-44 matches std: keys, deterministic and hedged signatures, verification" {
     try differential(.mldsa44);
 }
 
-test "C10 ML-DSA-65 matches std: keys, deterministic and hedged signatures, verification" {
+test "ML-DSA-65 matches std: keys, deterministic and hedged signatures, verification" {
     try differential(.mldsa65);
 }
 
-test "C10 ML-DSA-87 matches std: keys, deterministic and hedged signatures, verification" {
+test "ML-DSA-87 matches std: keys, deterministic and hedged signatures, verification" {
     try differential(.mldsa87);
 }
 
-test "C10 ML-DSA expanded private keys are checked against themselves" {
+test "ML-DSA expanded private keys are checked against themselves" {
     const M = mldsa.Scheme(.mldsa65);
     var seed: [32]u8 = @splat(9);
     var pk: [M.public_key_length]u8 = undefined;
@@ -189,30 +189,30 @@ fn signCampaign(comptime level: mldsa.Level, comptime file: []const u8, comptime
     try expect.equal(@as(usize, 0), mismatch);
 }
 
-test "C10 Wycheproof ML-DSA-44 verification" {
+test "Wycheproof ML-DSA-44 verification" {
     try verifyCampaign(.mldsa44, "mldsa_44_verify_test.json");
 }
 
-test "C10 Wycheproof ML-DSA-65 verification" {
+test "Wycheproof ML-DSA-65 verification" {
     try verifyCampaign(.mldsa65, "mldsa_65_verify_test.json");
 }
 
-test "C10 Wycheproof ML-DSA-87 verification" {
+test "Wycheproof ML-DSA-87 verification" {
     try verifyCampaign(.mldsa87, "mldsa_87_verify_test.json");
 }
 
-test "C10 Wycheproof ML-DSA-44 signing from seeds" {
+test "Wycheproof ML-DSA-44 signing from seeds" {
     try signCampaign(.mldsa44, "mldsa_44_sign_seed_test.json", true);
 }
 
-test "C10 Wycheproof ML-DSA-65 signing from seeds" {
+test "Wycheproof ML-DSA-65 signing from seeds" {
     try signCampaign(.mldsa65, "mldsa_65_sign_seed_test.json", true);
 }
 
-test "C10 Wycheproof ML-DSA-87 signing from seeds" {
+test "Wycheproof ML-DSA-87 signing from seeds" {
     try signCampaign(.mldsa87, "mldsa_87_sign_seed_test.json", true);
 }
 
-test "C10 Wycheproof ML-DSA-44 signing from expanded keys, malformed ones refused" {
+test "Wycheproof ML-DSA-44 signing from expanded keys, malformed ones refused" {
     try signCampaign(.mldsa44, "mldsa_44_sign_noseed_test.json", false);
 }

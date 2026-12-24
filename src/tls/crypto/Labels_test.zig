@@ -7,7 +7,7 @@ fn hex(comptime value: []const u8) [value.len / 2]u8 {
     _ = std.fmt.hexToBytes(&out, value) catch unreachable;
     return out;
 }
-test "C2 RFC8448 handshake secrets keys and IV" {
+test "RFC8448 handshake secrets keys and IV" {
     const early = hex("33ad0a1c607ec03b09e6cd9893680ce210adf300aa1f2660e1b22e10f170f92a");
     var secret: [32]u8 = undefined;
     L.extract(H, &secret, &@as([32]u8, @splat(0)), &@as([32]u8, @splat(0)));

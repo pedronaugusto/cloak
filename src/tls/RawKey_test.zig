@@ -43,7 +43,7 @@ fn exportsMatch(duo: *Duo) !void {
     try expect.equalSlices(u8, &a, &b);
 }
 
-test "C10 raw public keys: a client trusts the server's pinned key, every key type, no certificate" {
+test "raw public keys: a client trusts the server's pinned key, every key type, no certificate" {
     for ([_]Duo.Cert{ .p256, .p384, .ed25519, .rsa, .mldsa65 }) |cert| {
         const pins = [_][32]u8{ other, Duo.pinOf(leafOf(cert)) };
         // Nothing to verify against: no identity, and the trust store is never asked.
@@ -60,7 +60,7 @@ test "C10 raw public keys: a client trusts the server's pinned key, every key ty
     }
 }
 
-test "C10 raw public keys: a server holding both forms presents what each client takes" {
+test "raw public keys: a server holding both forms presents what each client takes" {
     const pins = [_][32]u8{Duo.pinOf(pki.p256)};
     {
         const duo = try connect(.{ .server_raw = .both, .client_raw_pins = &pins });
@@ -81,7 +81,7 @@ test "C10 raw public keys: a server holding both forms presents what each client
     }
 }
 
-test "C10 raw public keys: client authentication by a pinned key, required and optional" {
+test "raw public keys: client authentication by a pinned key, required and optional" {
     const pins = [_][32]u8{ other, other, Duo.pinOf(pki.client) };
     for ([_]@import("handshake/Server.zig").Auth{ .required, .optional }) |auth| {
         const duo = try connect(.{ .client_auth = auth, .client_cert = true, .client_raw = true, .server_raw_pins = &pins });
@@ -99,7 +99,7 @@ test "C10 raw public keys: client authentication by a pinned key, required and o
     try expect.equal(@as(?u16, 2), duo.server.info().?.pin);
 }
 
-test "C10 raw public keys: options a pinned key cannot keep are refused" {
+test "raw public keys: options a pinned key cannot keep are refused" {
     const pins = [_][32]u8{Duo.pinOf(pki.p256)};
     // No pins, or too many.
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_raw_pins = &.{} }));
@@ -115,7 +115,7 @@ test "C10 raw public keys: options a pinned key cannot keep are refused" {
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_raw_pins = &pins, .client_ech = .{ .config_list = list } }));
 }
 
-test "C10 raw public keys: post-quantum authentication by a pinned ML-DSA key" {
+test "raw public keys: post-quantum authentication by a pinned ML-DSA key" {
     const mldsa = [_][32]u8{Duo.pinOf(pki.mldsa65)};
     {
         const duo = try connect(.{ .cert = .mldsa65, .server_raw = .only, .client_raw_pins = &mldsa, .client_require_pq_auth = true });
@@ -129,7 +129,7 @@ test "C10 raw public keys: post-quantum authentication by a pinned ML-DSA key" {
     try expect.failure(error.NoSignatureScheme, duo.handshake());
 }
 
-test "C10 raw public keys: resumption keeps the key's pin and its own namespace" {
+test "raw public keys: resumption keeps the key's pin and its own namespace" {
     var cache = try SessionCache.init(gpa, .{});
     defer cache.deinit();
     var ring = try TicketKeys.init(gpa, .{});
@@ -232,7 +232,7 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (raw keys: a c
     try expect.failure(error.PinMismatch, Possession.pinnedKey(&.{spki}, &.{other}));
 }
 
-test "C10 raw public keys: EncryptedExtensions answers only what was offered, with one type" {
+test "raw public keys: EncryptedExtensions answers only what was offered, with one type" {
     const raw: Hello.Options = .{ .raw_server_key = true };
     const answer = [_]u8{ 8, 0, 0, 7, 0, 5, 0, 20, 0, 1, 2 };
     try std.testing.expect((try Hello.encrypted(&answer, raw, false)).raw_server_key);
@@ -255,7 +255,7 @@ test "C10 raw public keys: EncryptedExtensions answers only what was offered, wi
     try expect.equalSlices(u8, &.{ 0, 2 }, Hello.ClientTypes.x509_then_raw.list());
 }
 
-test "C10 raw public keys over TLS 1.2: a client trusts the server's pinned key, every key type TLS 1.2 signs with" {
+test "raw public keys over TLS 1.2: a client trusts the server's pinned key, every key type TLS 1.2 signs with" {
     for ([_]Duo.Cert{ .p256, .p384, .ed25519, .rsa }) |cert| {
         const pins = [_][32]u8{ other, Duo.pinOf(leafOf(cert)) };
         const duo = try connect(.{ .cert = cert, .server_raw = .only, .client_raw_pins = &pins, .client_max = .tls12, .identity = "unrelated.example" });
@@ -281,7 +281,7 @@ test "C10 raw public keys over TLS 1.2: a client trusts the server's pinned key,
     try expect.failure(error.NoSharedSuite, refused.handshake());
 }
 
-test "C10 raw public keys over TLS 1.2: client authentication by a pinned key, and both ways" {
+test "raw public keys over TLS 1.2: client authentication by a pinned key, and both ways" {
     const pins = [_][32]u8{ other, other, Duo.pinOf(pki.client) };
     for ([_]@import("handshake/Server.zig").Auth{ .required, .optional }) |auth| {
         const duo = try connect(.{ .client_auth = auth, .client_cert = true, .client_raw = true, .server_raw_pins = &pins, .client_max = .tls12 });
@@ -299,7 +299,7 @@ test "C10 raw public keys over TLS 1.2: client authentication by a pinned key, a
     try exportsMatch(duo);
 }
 
-test "C10 raw public keys over TLS 1.2: a session ticket keeps both pins" {
+test "raw public keys over TLS 1.2: a session ticket keeps both pins" {
     var cache = try SessionCache.init(gpa, .{});
     defer cache.deinit();
     var ring = try TicketKeys.init(gpa, .{});
@@ -419,7 +419,7 @@ fn deliver(duo: *Duo, bytes: []const u8) !void {
     try duo.serveClient();
 }
 
-test "C10 raw public keys over TLS 1.2: a ServerHello answers only what was offered, with one type" {
+test "raw public keys over TLS 1.2: a ServerHello answers only what was offered, with one type" {
     var buf: [256]u8 = undefined;
     const random: [32]u8 = @splat(3);
     const raw: Hello.Options = .{ .raw_server_key = true, .max_version = .tls12, .suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} };

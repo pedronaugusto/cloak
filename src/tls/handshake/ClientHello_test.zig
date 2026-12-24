@@ -11,7 +11,7 @@ fn encode(out: []u8, options: Hello.Options, session: []const u8, cookie: []cons
     return Hello.client(out, &@as([32]u8, @splat(9)), session, "", &shares, cookie, options, .{});
 }
 
-test "C3 client hello parser reads what the client encoder writes" {
+test "client hello parser reads what the client encoder writes" {
     var out: [4096]u8 = undefined;
     const wire = try encode(&out, .{ .sni = "example.com", .alpn = &.{ "h2", "http/1.1" }, .transport = .quic, .parameters = "tp" }, "", "");
     const hello = try ClientHello.parse(wire, .quic);
@@ -28,7 +28,7 @@ test "C3 client hello parser reads what the client encoder writes" {
     try std.testing.expect(!hello.early_data and !hello.has_psk);
 }
 
-test "C3 client hello parser rejects hostile structure" {
+test "client hello parser rejects hostile structure" {
     var out: [4096]u8 = undefined;
     const good = try encode(&out, .{ .sni = "example.com" }, "0123456789abcdef0123456789abcdef", "");
     var copy: [4096]u8 = undefined;
@@ -48,7 +48,7 @@ test "C3 client hello parser rejects hostile structure" {
     try expect.failure(error.InvalidLength, ClientHello.parse(copy[0 .. good.len + 1], .stream));
 }
 
-test "C3 client hello parser enforces extension rules" {
+test "client hello parser enforces extension rules" {
     // body: version, random, empty session, one suite, null compression, then extensions.
     const prefix = "\x03\x03rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\x00\x00\x02\x13\x01\x01\x00";
     const versions = "\x00\x2b\x00\x03\x02\x03\x04";
@@ -89,7 +89,7 @@ test "C3 client hello parser enforces extension rules" {
     }
 }
 
-test "C3 client hello fingerprint ignores the extensions a retry may change" {
+test "client hello fingerprint ignores the extensions a retry may change" {
     var first_buf: [4096]u8 = undefined;
     var second_buf: [4096]u8 = undefined;
     const x: [32]u8 = @splat(7);
@@ -106,7 +106,7 @@ test "C3 client hello fingerprint ignores the extensions a retry may change" {
     try std.testing.expect(!std.mem.eql(u8, &first.fingerprint(), &reseeded.fingerprint()));
 }
 
-test "C3 fuzz client hello parser" {
+test "fuzz client hello parser" {
     try shakedown.check(std.testing.allocator, {}, fuzz, .{});
 }
 
@@ -134,7 +134,7 @@ fn fuzz(_: void, case: *shakedown.Case) !void {
     } else |_| {}
 }
 
-test "C3 client hello without an extension block parses and offers no version" {
+test "client hello without an extension block parses and offers no version" {
     // A TLS 1.2 style hello: version, random, empty session, one suite, null compression, nothing more.
     const body = "\x03\x03rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\x00\x00\x02\xc0\x2b\x01\x00";
     var message: [64]u8 = undefined;

@@ -86,7 +86,7 @@ test "F140 catalogue_client_credential_by_named_authority (the client answers wi
     try expect.equal(@as(?u8, null), duo.client.info().?.credential);
 }
 
-test "C7 certificate_authorities is sent only when listed, bounded, and only where TLS 1.3 is offered" {
+test "certificate_authorities is sent only when listed, bounded, and only where TLS 1.3 is offered" {
     const names: []const []const u8 = &.{subject(pki.ca)};
     {
         const duo = try Duo.init(gpa, .{ .client_authorities = names });
@@ -114,7 +114,7 @@ test "C7 certificate_authorities is sent only when listed, bounded, and only whe
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_authorities = names }));
 }
 
-test "C7 a client's credentials are at most 32, of either form or both" {
+test "a client's credentials are at most 32, of either form or both" {
     const key = try certificates.PrivateKey.parse(gpa, pki.client_pem, .{});
     defer key.deinit();
     const chain = try certificates.ClientAuth.init(gpa, &.{ pki.client, pki.ca }, key, .{});
@@ -145,7 +145,7 @@ test "C7 a client's credentials are at most 32, of either form or both" {
     }
 }
 
-test "C7 a credential that must match an issuer is chosen only when the peer names one in its chain" {
+test "a credential that must match an issuer is chosen only when the peer names one in its chain" {
     const test_root = subject(pki.ca);
     const ct = subject(pki.ct_ca);
     const elsewhere = subject(pki.mldsa_ca);

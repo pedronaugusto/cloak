@@ -9,7 +9,7 @@ const Alert = @import("../wire/Alert.zig").Alert;
 const loop_module = @import("../../testing/QuicLoop.zig");
 const QuicLoop = loop_module.QuicLoop;
 
-test "C3 quic roles agree for every suite and group and hand off matching secrets" {
+test "quic roles agree for every suite and group and hand off matching secrets" {
     inline for (std.enums.values(Suite13)) |suite| {
         inline for (.{ Group.x25519, Group.x25519_mlkem768, Group.p256, Group.p384 }) |group| {
             // A single group on both sides; a P curve costs a retry because only X25519 or the
@@ -47,13 +47,13 @@ test "C3 quic roles agree for every suite and group and hand off matching secret
     }
 }
 
-test "C3 quic server events install a level before data is sent at it" {
+test "quic server events install a level before data is sent at it" {
     const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{});
     defer pair.deinit();
     try pair.run();
     // p: client parameters; w,r: handshake keys; d: ServerHello; d: server flight; w: app write;
     // r: app read once the client's Finished is expected; the client Finished completes it.
-    std.debug.print("\nC3 quic server events {s} client events {s}\n", .{ pair.server.events.items, pair.client.events.items });
+    std.debug.print("\nquic server events {s} client events {s}\n", .{ pair.server.events.items, pair.client.events.items });
     try expect.equalSlices(u8, "pdwrddddwra", pair.server.events.items);
 }
 
@@ -89,7 +89,7 @@ fn untilSign(pair: *QuicLoop(.aes_128_gcm_sha256)) !Handshake.Request {
     return pair.server.hs.request().?;
 }
 
-test "C3 quic handshake data lent to the caller stays until it is acknowledged, the signature provided meanwhile" {
+test "quic handshake data lent to the caller stays until it is acknowledged, the signature provided meanwhile" {
     const gpa = std.testing.allocator;
     const P = QuicLoop(.aes_128_gcm_sha256);
     // The room reserved for EncryptedExtensions is some 1 KiB past what they take: a long name
@@ -124,7 +124,7 @@ test "C3 quic handshake data lent to the caller stays until it is acknowledged, 
     try std.testing.expect(pair.client.hs.info().?.peer_authenticated);
 }
 
-test "C3 quic server accepts a client certificate and rejects what is missing or untrusted" {
+test "quic server accepts a client certificate and rejects what is missing or untrusted" {
     {
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .mutual = true });
         defer pair.deinit();
@@ -160,7 +160,7 @@ test "C3 quic server accepts a client certificate and rejects what is missing or
     }
 }
 
-test "C3 quic rejected parameters end the handshake on either side" {
+test "quic rejected parameters end the handshake on either side" {
     {
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .reject_client_parameters = true });
         defer pair.deinit();
@@ -179,7 +179,7 @@ test "C3 quic rejected parameters end the handshake on either side" {
     }
 }
 
-test "C3 quic server refuses what it cannot serve" {
+test "quic server refuses what it cannot serve" {
     const P = QuicLoop(.aes_128_gcm_sha256);
     const cases = [_]struct { options: loop_module.Options, err: anyerror }{
         .{ .options = .{ .client_alpn = &.{"h2"} }, .err = error.NoApplicationProtocol },
@@ -196,7 +196,7 @@ test "C3 quic server refuses what it cannot serve" {
     }
 }
 
-test "C3 quic server retries a group the client did not send a share for" {
+test "quic server retries a group the client did not send a share for" {
     const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .client_groups = &.{ .x25519, .p256 }, .server_groups = &.{.p256} });
     defer pair.deinit();
     try pair.run();
@@ -209,7 +209,7 @@ test "C3 quic server retries a group the client did not send a share for" {
     try std.testing.expect(data >= 3);
 }
 
-test "C3 quic server survives one-byte delivery" {
+test "quic server survives one-byte delivery" {
     inline for (.{ Group.x25519, Group.p256 }) |group| {
         const pair = try QuicLoop(.chacha20_poly1305_sha256).init(std.testing.allocator, .{ .client_groups = if (group == .x25519) &.{.x25519} else &.{ .x25519, group }, .server_groups = &.{group}, .chunk = 1, .mutual = true });
         defer pair.deinit();
@@ -218,7 +218,7 @@ test "C3 quic server survives one-byte delivery" {
     }
 }
 
-test "C3 quic server enforces levels and alignment" {
+test "quic server enforces levels and alignment" {
     const P = QuicLoop(.aes_128_gcm_sha256);
     // A ClientHello offered at the handshake level.
     {
@@ -253,20 +253,20 @@ test "C3 quic server enforces levels and alignment" {
     }
 }
 
-test "C3 quic server options require application protocols and credentials" {
+test "quic server options require application protocols and credentials" {
     try expect.failure(error.InvalidOptions, Handshake.server(std.testing.allocator, .{ .credentials = &.{}, .parameters = "", .alpn = &.{"h3"} }));
     const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{});
     defer pair.deinit();
     try expect.failure(error.InvalidOptions, Handshake.server(std.testing.allocator, .{ .credentials = &.{.{ .identity = pair.server_identity }}, .parameters = "", .alpn = &.{} }));
 }
 
-test "C3 fuzz quic server input at every level never authenticates" {
+test "fuzz quic server input at every level never authenticates" {
     try shakedown.check(std.testing.allocator, {}, fuzz, .{ .cases = 64 });
 }
 
 const examples = [_][]const u8{ "\x01\x00\x00\x00", "\x0b\x00\x00\x04\x00\x00\x00\x00", "\x14\x00\x00\x20" };
 
-test "C3 quic server takes odd messages at every level without authenticating" {
+test "quic server takes odd messages at every level without authenticating" {
     for (examples) |input| for ([_]bool{ false, true }) |mutual| try feedLevels(input, mutual);
 }
 
@@ -297,7 +297,7 @@ fn feedLevels(input: []const u8, mutual: bool) !void {
     try std.testing.expect(pair.server.hs.info() == null);
 }
 
-test "C3 quic an authenticated handshake keeps what its connection uses and releases the rest, both roles" {
+test "quic an authenticated handshake keeps what its connection uses and releases the rest, both roles" {
     const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .mutual = true });
     defer pair.deinit();
     try pair.run();

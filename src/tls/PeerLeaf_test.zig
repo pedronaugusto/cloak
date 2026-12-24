@@ -19,7 +19,7 @@ fn connect(options: Duo.Options) !*Duo {
     return duo;
 }
 
-test "C3 peerLeaf: a client certificate proved in a TLS 1.3 or 1.2 handshake is the server's peer leaf, the server's the client's" {
+test "peerLeaf: a client certificate proved in a TLS 1.3 or 1.2 handshake is the server's peer leaf, the server's the client's" {
     for ([_]Version{ .tls13, .tls12 }) |version| {
         for ([_]bool{ false, true }) |ed25519| {
             const duo = try connect(.{ .client_max = version, .client_suites = if (version == .tls12) &.{.ecdhe_ecdsa_aes_128_gcm_sha256} else @import("crypto/Suite.zig").Suite.default, .client_auth = .required, .client_cert = true, .client_ed25519 = ed25519, .keep_peer_leaf = true });
@@ -31,7 +31,7 @@ test "C3 peerLeaf: a client certificate proved in a TLS 1.3 or 1.2 handshake is 
     }
 }
 
-test "C3 peerLeaf: none for a client that presents no certificate, nor before the handshake completes" {
+test "peerLeaf: none for a client that presents no certificate, nor before the handshake completes" {
     for ([_]Version{ .tls13, .tls12 }) |version| {
         for ([_]@import("handshake/State.zig").Auth{ .none, .optional }) |auth| {
             const duo = try Duo.init(gpa, .{ .client_max = version, .client_suites = if (version == .tls12) &.{.ecdhe_ecdsa_aes_128_gcm_sha256} else @import("crypto/Suite.zig").Suite.default, .client_auth = auth, .keep_peer_leaf = true });
@@ -45,7 +45,7 @@ test "C3 peerLeaf: none for a client that presents no certificate, nor before th
     }
 }
 
-test "C5 peerLeaf: a resumed session has none, its ticket carrying no certificate" {
+test "peerLeaf: a resumed session has none, its ticket carrying no certificate" {
     var cache = try SessionCache.init(gpa, .{});
     defer cache.deinit();
     var keys = try TicketKeys.init(gpa, .{});
@@ -64,7 +64,7 @@ test "C5 peerLeaf: a resumed session has none, its ticket carrying no certificat
     try std.testing.expect(second.client.peerLeaf() == null);
 }
 
-test "C3 peerLeaf: none is kept unless asked for" {
+test "peerLeaf: none is kept unless asked for" {
     const duo = try connect(.{ .client_auth = .required, .client_cert = true });
     defer duo.deinit();
     try std.testing.expect(duo.server.info().?.peer_authenticated);
@@ -72,7 +72,7 @@ test "C3 peerLeaf: none is kept unless asked for" {
     try std.testing.expect(duo.client.peerLeaf() == null);
 }
 
-test "C10 peerLeaf: a post-handshake answer that proves a certificate sets it; an empty one keeps none" {
+test "peerLeaf: a post-handshake answer that proves a certificate sets it; an empty one keeps none" {
     {
         const duo = try connect(.{ .client_cert = true, .client_post_auth = true, .server_post_auth = true, .keep_peer_leaf = true });
         defer duo.deinit();

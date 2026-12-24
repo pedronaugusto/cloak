@@ -52,7 +52,7 @@ fn exportsMatch(duo: *Duo) !void {
     try expect.equalSlices(u8, &a, &b);
 }
 
-test "C10 a provisioned key authenticates both ends with no certificate, each hash and suite" {
+test "a provisioned key authenticates both ends with no certificate, each hash and suite" {
     const cases = [_]struct { psk: Psk.External, suite: Suite }{
         .{ .psk = .{ .identity = "device-7", .secret = &key256 }, .suite = .aes_128_gcm_sha256 },
         .{ .psk = .{ .identity = "device-7", .secret = &key256 }, .suite = .chacha20_poly1305_sha256 },
@@ -76,7 +76,7 @@ test "C10 a provisioned key authenticates both ends with no certificate, each ha
     }
 }
 
-test "C10 a provisioned key across a retry request, with an unverifying client, and over a fallback" {
+test "a provisioned key across a retry request, with an unverifying client, and over a fallback" {
     const psk: Psk.External = .{ .identity = "device-9", .secret = &key256 };
     var table: Table = .{ .entries = &.{.{ .psk = psk }} };
     {
@@ -109,7 +109,7 @@ test "C10 a provisioned key across a retry request, with an unverifying client, 
     }
 }
 
-test "C10 a wrong key is fatal (decrypt_error), and a session on a key gets no tickets" {
+test "a wrong key is fatal (decrypt_error), and a session on a key gets no tickets" {
     const other: [32]u8 = @splat(0x24);
     var table: Table = .{ .entries = &.{.{ .psk = .{ .identity = "device-7", .secret = &other } }} };
     {
@@ -191,7 +191,7 @@ test "F85 catalogue_selfie_psk_role_reflection_and_context" {
     // and a server's lookup is a separate table from any client's key.
 }
 
-test "C10 a PSK-only server needs no credential, and a key decides before any credential is chosen" {
+test "a PSK-only server needs no credential, and a key decides before any credential is chosen" {
     const psk: Psk.External = .{ .identity = "device-11", .secret = &key256 };
     var table: Table = .{ .entries = &.{.{ .psk = psk }} };
     {

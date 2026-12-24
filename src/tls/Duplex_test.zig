@@ -142,11 +142,11 @@ fn duplex(suites: []const Suite, update_every: usize, records: u64, taking: bool
     try served;
 }
 
-test "C4 concurrent reading and writing of a TLS 1.3 session, through key updates and a close mid-stream" {
+test "concurrent reading and writing of a TLS 1.3 session, through key updates and a close mid-stream" {
     try duplex(Suite.tls13_only, 64 * 1024, 1500, false);
 }
 
-test "C4 concurrent reading and writing of a TLS 1.2 session, with a close mid-stream" {
+test "concurrent reading and writing of a TLS 1.2 session, with a close mid-stream" {
     try duplex(&.{.ecdhe_ecdsa_aes_128_gcm_sha256}, 0, 1 << 24, false);
 }
 
@@ -178,7 +178,7 @@ fn serveOnce(end: *ResumeEnd, io: std.Io, input: *std.Io.Reader, output: *std.Io
     while (try end.session.reader().readSliceShort(&buffer) != 0) {}
 }
 
-test "C5 sessions over std.Io resume: the client keeps the server's tickets as it reads" {
+test "sessions over std.Io resume: the client keeps the server's tickets as it reads" {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
     var trust = certificates.Trust.init(gpa);
@@ -249,7 +249,7 @@ fn receiveDamaged(conn: *Connection, wire: []const u8) !void {
     try expect.failure(error.BadRecord, conn.receive(wire));
 }
 
-test "C4 a read failure is seen by the writing task together with the alert it owes" {
+test "a read failure is seen by the writing task together with the alert it owes" {
     const io = std.testing.io;
     const duo = try Duo.init(std.testing.allocator, .{});
     defer duo.deinit();
@@ -316,7 +316,7 @@ fn finishRounds(conn: *Connection, begun: *const aegis.Atomic(Round), finished: 
     }
 }
 
-test "C4 a connection whose halves close at the same moment is closed" {
+test "a connection whose halves close at the same moment is closed" {
     const io = std.testing.io;
     const duo = try Duo.init(std.testing.allocator, .{});
     defer duo.deinit();

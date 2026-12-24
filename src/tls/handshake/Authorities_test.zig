@@ -3,7 +3,7 @@ const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const Authorities = @import("Authorities.zig");
 
-test "C7 certificate_authorities: a walk takes the first preferred candidate, else the first" {
+test "certificate_authorities: a walk takes the first preferred candidate, else the first" {
     var pick: Authorities.Pick(u8) = .{};
     try std.testing.expect(!pick.offer(3, 'a', false));
     try std.testing.expect(pick.offer(5, 'b', true));

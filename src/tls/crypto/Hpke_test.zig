@@ -13,7 +13,7 @@ fn hex(comptime text: []const u8) [text.len / 2]u8 {
     return out;
 }
 
-test "C6 HPKE matches RFC 9180 A.1.1: key derivation, encapsulation, key schedule and sealing" {
+test "HPKE matches RFC 9180 A.1.1: key derivation, encapsulation, key schedule and sealing" {
     const info = hex("4f6465206f6e2061204772656369616e2055726e");
     var e = Hpke.deriveKeyPair(&hex("7268600d403fce431561aef583ee1613527cff655c1343f29812e66706df3234"));
     defer e.deinit();
@@ -76,7 +76,7 @@ fn draw(source: *std.crypto.hash.sha3.Shake128, buf: *[255]u8) []u8 {
     return buf[0..length[0]];
 }
 
-test "C6 HPKE matches the base-mode vectors of every supported AEAD over 1,000 messages" {
+test "HPKE matches the base-mode vectors of every supported AEAD over 1,000 messages" {
     for (vectors) |v| {
         var b: [6][64]u8 = undefined;
         const info = unhex(&b[0], v.info);
@@ -115,7 +115,7 @@ test "C6 HPKE matches the base-mode vectors of every supported AEAD over 1,000 m
     }
 }
 
-test "C6 HPKE seals and opens its last sequence number and none after (RFC 9180 section 5.2)" {
+test "HPKE seals and opens its last sequence number and none after (RFC 9180 section 5.2)" {
     var r = Hpke.deriveKeyPair(&(@as([32]u8, @splat(7))));
     defer r.deinit();
     const suite: Hpke.Suite = .{ .kdf = .hkdf_sha256, .aead = .aes_128_gcm };
@@ -137,7 +137,7 @@ test "C6 HPKE seals and opens its last sequence number and none after (RFC 9180 
     try expect.failure(error.MessageLimit, recipient.open(&out, "aad", &ct));
 }
 
-test "C6 HPKE refuses what it must: a forged ciphertext, a wrong AAD, an odd suite, the zero point" {
+test "HPKE refuses what it must: a forged ciphertext, a wrong AAD, an odd suite, the zero point" {
     var r = Hpke.deriveKeyPair(&(@as([32]u8, @splat(7))));
     defer r.deinit();
     const suite: Hpke.Suite = .{ .kdf = .hkdf_sha256, .aead = .chacha20_poly1305 };

@@ -14,7 +14,7 @@ fn options(snapshot: certificates.Trust.Snapshot) Session.Options {
     return .{ .identity = .{ .dns = "example.com" }, .trust = .{ .snapshot = snapshot }, .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) }, .alpn = &.{ "h2", "http/1.1" } };
 }
 
-test "C2 session streams plaintext both ways over std.Io and closes cleanly" {
+test "session streams plaintext both ways over std.Io and closes cleanly" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();
@@ -48,7 +48,7 @@ test "C2 session streams plaintext both ways over std.Io and closes cleanly" {
     try std.testing.expect(peer.close_notify);
 }
 
-test "C2 session seals the slices of one write together, and a repeated byte in whole buffers" {
+test "session seals the slices of one write together, and a repeated byte in whole buffers" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();
@@ -87,7 +87,7 @@ test "C2 session seals the slices of one write together, and a repeated byte in 
     }
 }
 
-test "C2 session reads the records already in the transport's buffer into one buffer of its own" {
+test "session reads the records already in the transport's buffer into one buffer of its own" {
     const shakedown = @import("shakedown");
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
@@ -125,7 +125,7 @@ test "C2 session reads the records already in the transport's buffer into one bu
     try expect.equal(allocations + 2, count.allocations);
 }
 
-test "C2 session seals small writes in whole buffers" {
+test "session seals small writes in whole buffers" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();
@@ -155,7 +155,7 @@ test "C2 session seals small writes in whole buffers" {
     for (peer.received.items, 0..) |byte, i| try expect.equal(@as(u8, @truncate(i / piece.len)), byte);
 }
 
-test "C2 session allocates its output once for a write of many records" {
+test "session allocates its output once for a write of many records" {
     const shakedown = @import("shakedown");
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
@@ -193,7 +193,7 @@ test "C2 session allocates its output once for a write of many records" {
     }
 }
 
-test "C2 session takes a fully qualified name's trailing dot as the same host" {
+test "session takes a fully qualified name's trailing dot as the same host" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();
@@ -215,7 +215,7 @@ test "C2 session takes a fully qualified name's trailing dot as the same host" {
     try std.testing.expect(session.info().?.peer_authenticated);
 }
 
-test "C2 session treats a bare transport end as truncation unless allowed" {
+test "session treats a bare transport end as truncation unless allowed" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();
@@ -263,7 +263,7 @@ fn signWithFixtures(_: *Session.Signer, _: std.Io, request: Session.SignRequest,
     return sig.len;
 }
 
-test "C3 session accepts over std.Io, serves a request and closes cleanly" {
+test "session accepts over std.Io, serves a request and closes cleanly" {
     const gpa = std.testing.allocator;
     const key = try certificates.PrivateKey.parse(gpa, pki.p256_pem, .{});
     defer key.deinit();
@@ -301,7 +301,7 @@ test "C3 session accepts over std.Io, serves a request and closes cleanly" {
     try std.testing.expect(peer.close_notify);
 }
 
-test "C3 session sends the alert for a failed handshake before it returns" {
+test "session sends the alert for a failed handshake before it returns" {
     const gpa = std.testing.allocator;
     const key = try certificates.PrivateKey.parse(gpa, pki.p256_pem, .{});
     defer key.deinit();
@@ -332,7 +332,7 @@ test "C3 session sends the alert for a failed handshake before it returns" {
     try std.testing.expect(!report.certificate_requested);
 }
 
-test "C3 session accept needs a signer for an identity without a key, and uses it" {
+test "session accept needs a signer for an identity without a key, and uses it" {
     const gpa = std.testing.allocator;
     const identity = try certificates.Identity.initExternal(gpa, &.{ pki.p256, pki.ca }, .{});
     defer identity.deinit();
@@ -375,7 +375,7 @@ const KeySigner = struct {
     }
 };
 
-test "C10 session accept takes any scheme's signature from a signer, and refuses a length past the longest" {
+test "session accept takes any scheme's signature from a signer, and refuses a length past the longest" {
     const gpa = std.testing.allocator;
     const cases = [_]struct { chain: []const []const u8, pem: []const u8, schemes: []const u16 }{
         .{ .chain = &.{ pki.p256, pki.ca }, .pem = pki.p256_pem, .schemes = &.{0x0403} },
@@ -411,7 +411,7 @@ test "C10 session accept takes any scheme's signature from a signer, and refuses
     };
 }
 
-test "C10 session accept needs no signer for a credential that signs only through its delegated credential" {
+test "session accept needs no signer for a credential that signs only through its delegated credential" {
     // RFC 9345's server that does not hold the certificate's key: its identity is the chain alone.
     const gpa = std.testing.allocator;
     const Delegation = @import("handshake/Delegation.zig");
@@ -455,7 +455,7 @@ test "C10 session accept needs no signer for a credential that signs only throug
     }));
 }
 
-test "C3 session accept reports a signer that fails as a failed handshake" {
+test "session accept reports a signer that fails as a failed handshake" {
     const gpa = std.testing.allocator;
     const identity = try certificates.Identity.initExternal(gpa, &.{ pki.p256, pki.ca }, .{});
     defer identity.deinit();
@@ -527,7 +527,7 @@ test "a custom verifier that is canceled cancels the open, and sends the peer no
     try expect.equal(@as(?Alert, null), report.alert_sent);
 }
 
-test "C2 session checks a snapshot of the system's policy with the system, and its own roots besides" {
+test "session checks a snapshot of the system's policy with the system, and its own roots besides" {
     if (@import("builtin").target.os.tag != .macos and @import("builtin").target.os.tag != .windows) return error.SkipZigTest;
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
@@ -563,7 +563,7 @@ test "C2 session checks a snapshot of the system's policy with the system, and i
     }
 }
 
-test "C2 session reports a rejected server chain as the alert it sent" {
+test "session reports a rejected server chain as the alert it sent" {
     const gpa = std.testing.allocator;
     // Trust a root that did not sign the server's chain.
     var trust = certificates.Trust.init(gpa);
@@ -602,7 +602,7 @@ const Custom = struct {
     }
 };
 
-test "C2 session takes a custom verifier's verdict, and reports a refusal by the alert of its reason" {
+test "session takes a custom verifier's verdict, and reports a refusal by the alert of its reason" {
     // RFC 8446 section 6.2: a verifier's own refusal names no defect of the certificate
     // (certificate_unknown); a revoked one is certificate_revoked, and unacceptable revocation
     // evidence bad_certificate_status_response (RFC 6066 section 8, F153).
@@ -672,7 +672,7 @@ test "a session hands its key log the session's own Io with every line" {
     try expect.equal(@as(usize, 0), lines.without_io);
 }
 
-test "C10 session keeps the verifier's reason for a refused chain: Certificate Transparency" {
+test "session keeps the verifier's reason for a refused chain: Certificate Transparency" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();
@@ -701,7 +701,7 @@ test "C10 session keeps the verifier's reason for a refused chain: Certificate T
     try expect.equal(@as(?Session.VerifyError, error.MissingTransparency), report.verification);
 }
 
-test "C10 session answers a post-handshake CertificateRequest from the reading task" {
+test "session answers a post-handshake CertificateRequest from the reading task" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();
@@ -755,7 +755,7 @@ const SecondCallSigner = struct {
     }
 };
 
-test "C10 session answers on its next read the CertificateRequest a canceled signer left, and a signer's failure is told to the peer" {
+test "session answers on its next read the CertificateRequest a canceled signer left, and a signer's failure is told to the peer" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();
@@ -851,7 +851,7 @@ test "a cancelled transport read ends open with Canceled, sends the peer nothing
     // The testing allocator reports anything open left behind.
 }
 
-test "C10 session accept asks for a client certificate after the handshake and gates on its answer" {
+test "session accept asks for a client certificate after the handshake and gates on its answer" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);
     defer trust.deinit();

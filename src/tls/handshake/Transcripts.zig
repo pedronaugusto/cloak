@@ -361,7 +361,7 @@ pub fn selected(self: *const Self) Selected {
     };
 }
 
-test "C2 transcripts select the suite hash and erase the other" {
+test "transcripts select the suite hash and erase the other" {
     var transcripts: Self = .{};
     try transcripts.commit("\x01\x00\x00\x02hi");
     transcripts.select(.aes_256_gcm_sha384);
@@ -377,7 +377,7 @@ test "C2 transcripts select the suite hash and erase the other" {
     try expect.equalSlices(u8, &short, other.digest(&out));
 }
 
-test "C2 a transcript holds one message and the whole handshake to its bounds, through every hash begun anew" {
+test "a transcript holds one message and the whole handshake to its bounds, through every hash begun anew" {
     const gpa = std.testing.allocator;
     const message = try gpa.alloc(u8, 150 * 1024);
     defer gpa.free(message);

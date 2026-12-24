@@ -14,7 +14,7 @@ fn key(der: []const u8) !certificates.certificate.PublicKey {
     return (try certificates.certificate.parse(der, .{})).public_key;
 }
 
-test "C2 possession binds each scheme to the key type and curve it may use" {
+test "possession binds each scheme to the key type and curve it may use" {
     const p256 = try key(pki.p256);
     const p384 = try key(pki.p384);
     const ed = try key(pki.ed25519);
@@ -38,7 +38,7 @@ test "C2 possession binds each scheme to the key type and curve it may use" {
     try std.testing.expect((try P.bind(.rsa_pss_pss_sha256, pss_only)).pss.salt_length == 32);
 }
 
-test "C2 possession verifies RSA-PSS and rejects PKCS#1 and unoffered schemes" {
+test "possession verifies RSA-PSS and rejects PKCS#1 and unoffered schemes" {
     const signature = testdata.file("testing/pki/rsa-pss-sha256.sig");
     try P.verify(0x0804, &Hello.schemes, pki.rsa, content, signature);
     var damaged: [256]u8 = undefined;
@@ -55,7 +55,7 @@ test "C2 possession verifies RSA-PSS and rejects PKCS#1 and unoffered schemes" {
     try expect.failure(error.UnofferedScheme, P.verify(0xdead, &Hello.schemes, pki.rsa, content, signature));
 }
 
-test "C2 possession verifies ECDSA and Ed25519 signatures made independently" {
+test "possession verifies ECDSA and Ed25519 signatures made independently" {
     const Ecdsa = std.crypto.sign.ecdsa.EcdsaP256Sha256;
     const kp = try Ecdsa.KeyPair.fromSecretKey(try Ecdsa.SecretKey.fromBytes(pki.p256_secret[0..32].*));
     var der: [Ecdsa.Signature.der_encoded_length_max]u8 = undefined;
@@ -72,7 +72,7 @@ test "C2 possession verifies ECDSA and Ed25519 signatures made independently" {
     try expect.failure(error.BadSignature, P.verify(0x0807, &Hello.schemes, pki.ed25519, content, ed_sig[0..63]));
 }
 
-test "C2 possession chooses the client scheme from the key and the server's list" {
+test "possession chooses the client scheme from the key and the server's list" {
     var buf: [64]u8 = undefined;
     const request = try Messages.certificateRequest(blk: {
         const body = [_]u8{ 0, 0, 12, 0, 13, 0, 8, 0, 6, 4, 3, 8, 4, 8, 7 };
@@ -87,7 +87,7 @@ test "C2 possession chooses the client scheme from the key and the server's list
     try expect.equal(Hello.SignatureScheme.rsa_pss_rsae_sha256, P.choose(try key(pki.rsa), &.{}, request).?);
 }
 
-test "C4 a key restricted to PSS parameters signs only under the schemes they name" {
+test "a key restricted to PSS parameters signs only under the schemes they name" {
     const rsa = try key(pki.rsa);
     // RSASSA-PSS with SHA-384, MGF1-SHA-384 and a 48-byte salt.
     const sha384: certificates.certificate.PublicKey = .{ .rsa = .{ .modulus = rsa.rsa.modulus, .exponent = rsa.rsa.exponent, .pss_only = true, .pss = .{ .hash = .sha384, .mgf_hash = .sha384, .salt_length = 48 } } };
@@ -158,7 +158,7 @@ test "F142 catalogue_tls12_ecdsa_scheme_names_hash_not_curve (every TLS 1.2 sche
     try std.testing.expect(P.choose(p256, &.{}, Only{ .id = 0x0503 }) == null);
 }
 
-test "C2 a credential's own schemes restrict and reorder cloak's, and never add one" {
+test "a credential's own schemes restrict and reorder cloak's, and never add one" {
     const rsa = try key(pki.rsa);
     const p256 = try key(pki.p256);
     const All = struct {

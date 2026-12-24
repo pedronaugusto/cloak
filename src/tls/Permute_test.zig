@@ -21,7 +21,7 @@ fn connect(options: Duo.Options) !*Duo {
     return duo;
 }
 
-test "C2 permute_extensions: a permuted hello completes in TLS 1.3, TLS 1.2 and over a retry request, with GREASE or without" {
+test "permute_extensions: a permuted hello completes in TLS 1.3, TLS 1.2 and over a retry request, with GREASE or without" {
     for (0..8) |seed| for ([_]bool{ false, true }) |grease| {
         for ([_]suites.Version{ .tls13, .tls12 }) |version| {
             const duo = try connect(.{ .seed = seed, .client_permute = true, .client_grease = grease, .server_max = version });
@@ -35,7 +35,7 @@ test "C2 permute_extensions: a permuted hello completes in TLS 1.3, TLS 1.2 and 
     };
 }
 
-test "C6 permute_extensions with ECH: the server rebuilds the permuted inner hello, over a retry request and naming authorities" {
+test "permute_extensions with ECH: the server rebuilds the permuted inner hello, over a retry request and naming authorities" {
     var pair = Hpke.deriveKeyPair(&(@as([32]u8, @splat(5))));
     defer pair.deinit();
     var config_buf: [128]u8 = undefined;
@@ -56,7 +56,7 @@ test "C6 permute_extensions with ECH: the server rebuilds the permuted inner hel
     try std.testing.expect(!duo.client.info().?.ech_accepted);
 }
 
-test "C2 permute_extensions: a resumption offer keeps pre_shared_key last" {
+test "permute_extensions: a resumption offer keeps pre_shared_key last" {
     var cache = try SessionCache.init(gpa, .{});
     defer cache.deinit();
     var keys = try TicketKeys.init(gpa, .{});
@@ -71,7 +71,7 @@ test "C2 permute_extensions: a resumption offer keeps pre_shared_key last" {
     }
 }
 
-test "C8 permute_extensions over DTLS: the cookie still leads the hello a stateless server reads, both versions" {
+test "permute_extensions over DTLS: the cookie still leads the hello a stateless server reads, both versions" {
     for (0..8) |seed| for ([_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }) |list| {
         const pair = try DatagramPair.init(gpa, .{ .seed = seed, .client_permute = true, .client_suites = list, .server_suites = list });
         defer pair.deinit();
@@ -80,7 +80,7 @@ test "C8 permute_extensions over DTLS: the cookie still leads the hello a statel
     };
 }
 
-test "C8 permute_extensions with ECH over DTLS 1.3: a stateless check opens the permuted hello, across a retry request too" {
+test "permute_extensions with ECH over DTLS 1.3: a stateless check opens the permuted hello, across a retry request too" {
     const EchKeys = @import("../testing/EchKeys.zig");
     var keys: EchKeys = undefined;
     try keys.init(2, 9, "public.example.org");

@@ -73,7 +73,7 @@ test "F34 catalogue_nonce_uniqueness_partial_retry_and_wrap" {
         try expect.failure(error.InvalidLimits, invalid.init(&@splat(0), &@splat(0), .{ .records = (1 << 24) + 1 }));
     }
 }
-test "C2 record padding empty application and authenticated inner rejection" {
+test "record padding empty application and authenticated inner rejection" {
     inline for (std.enums.values(S.Suite13)) |suite| {
         const E = R.Epoch(suite);
         var tx: E = undefined;
@@ -96,7 +96,7 @@ test "C2 record padding empty application and authenticated inner rejection" {
         try expect.failure(error.UnexpectedRecord, bad.open(&invalid, &out));
     }
 }
-test "C2 record property roundtrip all suite boundaries" {
+test "record property roundtrip all suite boundaries" {
     try shakedown.check(std.testing.allocator, {}, roundtrip, .{ .cases = 1024, .seed = 0xc2ae });
 }
 fn roundtrip(_: void, case: *shakedown.Case) !void {
@@ -121,7 +121,7 @@ fn roundtrip(_: void, case: *shakedown.Case) !void {
     }
 }
 
-test "C2 record property: a record changed in any byte is refused, releases nothing and erases the epoch" {
+test "record property: a record changed in any byte is refused, releases nothing and erases the epoch" {
     // Epoch.open's promise: tag verification precedes release, and any peer failure erases the
     // epoch. A sealed record with one byte changed anywhere (header, body or tag) is BadRecord,
     // `out` holds no copy of its plaintext, and the next record, sealed in order, finds the
@@ -154,7 +154,7 @@ fn tampered(_: void, case: *shakedown.Case) !void {
     }
 }
 
-test "C2 KeyUpdate old-key commitment then directional reset" {
+test "KeyUpdate old-key commitment then directional reset" {
     inline for (std.enums.values(S.Suite13)) |suite| {
         const Hash = S.Hash(suite);
         var write_secret = aegis.Secret([Hash.digest_length]u8).init(@splat(7));

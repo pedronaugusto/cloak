@@ -34,7 +34,7 @@ fn connect(options: Duo.Options) !*Duo {
     return duo;
 }
 
-test "C6 a compressed certificate authenticates the server, every TLS 1.3 suite and certificate" {
+test "a compressed certificate authenticates the server, every TLS 1.3 suite and certificate" {
     for ([_]Duo.Cert{ .p256, .p384, .ed25519, .rsa }) |cert| for (Suite.tls13_only) |suite| {
         var counter: Counter = .{};
         const codec = &counter.codec;
@@ -49,7 +49,7 @@ test "C6 a compressed certificate authenticates the server, every TLS 1.3 suite 
     };
 }
 
-test "C6 certificate compression is used only when both ends have the codec, and never in TLS 1.2" {
+test "certificate compression is used only when both ends have the codec, and never in TLS 1.2" {
     var counter: Counter = .{};
     const codec = &counter.codec;
     var other: Counter = .{ .codec = .{ .algorithm = .brotli, .compress = Counter.compress, .decompress = Counter.decompress } };

@@ -28,7 +28,7 @@ fn versions(tls12: bool, base: Duo.Options) Duo.Options {
     return options;
 }
 
-test "C3 OCSP stapling: the server's staple reaches the client's verifier, both versions" {
+test "OCSP stapling: the server's staple reaches the client's verifier, both versions" {
     for ([_]bool{ false, true }) |tls12| {
         const duo = try Duo.init(gpa, versions(tls12, .{ .accept_any = true, .server_ocsp = staple }));
         defer duo.deinit();
@@ -37,7 +37,7 @@ test "C3 OCSP stapling: the server's staple reaches the client's verifier, both 
     }
 }
 
-test "C3 OCSP stapling: a client checking no revocation asks for none, and a server without a staple sends none" {
+test "OCSP stapling: a client checking no revocation asks for none, and a server without a staple sends none" {
     for ([_]bool{ false, true }) |tls12| {
         {
             const duo = try Duo.init(gpa, versions(tls12, .{ .accept_any = true, .server_ocsp = staple, .client_revocation_off = true }));
@@ -54,7 +54,7 @@ test "C3 OCSP stapling: a client checking no revocation asks for none, and a ser
     }
 }
 
-test "C3 OCSP stapling: a TLS 1.2 client takes a ServerKeyExchange where the CertificateStatus might have come" {
+test "OCSP stapling: a TLS 1.2 client takes a ServerKeyExchange where the CertificateStatus might have come" {
     // RFC 6066 section 8: a server that answered the extension may still send no status. The
     // server's CertificateStatus is taken out before the client sees it; the client verifies the
     // chain without a staple, takes the ServerKeyExchange, and sends its flight. (The server's
@@ -80,6 +80,6 @@ test "C3 OCSP stapling: a TLS 1.2 client takes a ServerKeyExchange where the Cer
     try std.testing.expect(!pair.server.complete);
 }
 
-test "C3 OCSP stapling: a server's staple must read as an OCSPResponse" {
+test "OCSP stapling: a server's staple must read as an OCSPResponse" {
     try expect.failure(error.InvalidOptions, MachinePair.init(gpa, .{ .transport = .stream, .server_ocsp = "\x01\x02\x03\x04" }));
 }

@@ -24,7 +24,7 @@ fn firstHello(duo: *Duo) !ClientHello {
     return ClientHello.parse(record[5..], .stream);
 }
 
-test "C7 record_size_limit is offered: the version's maximum by default, the caller's when set" {
+test "record_size_limit is offered: the version's maximum by default, the caller's when set" {
     const Case = struct { max: suites.Version = .tls13, limit: ?u16 = null, offered: u16 };
     for ([_]Case{
         .{ .offered = (1 << 14) + 1 },
@@ -39,7 +39,7 @@ test "C7 record_size_limit is offered: the version's maximum by default, the cal
     }
 }
 
-test "C7 record_size_limit options: 64 to the versions' maximum, never in QUIC" {
+test "record_size_limit options: 64 to the versions' maximum, never in QUIC" {
     for ([_]u16{ 0, 63, (1 << 14) + 2, 0xffff }) |limit| {
         try expect.failure(error.InvalidOptions, Hello.validate(.{ .record_size_limit = limit }));
     }
@@ -63,7 +63,7 @@ fn helloWith(out: []u8, tail: []const u8) []const u8 {
     return out[0..w.pos];
 }
 
-test "C7 a ClientHello's record_size_limit is two bytes and at least 64" {
+test "a ClientHello's record_size_limit is two bytes and at least 64" {
     var buf: [256]u8 = undefined;
     try expect.failure(error.DecodeError, ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x01\x40"), .stream));
     try expect.failure(error.DecodeError, ClientHello.parse(helloWith(&buf, "\x00\x1c\x00\x03\x00\x40\x00"), .stream));
@@ -84,7 +84,7 @@ fn serverHello12(out: []u8, extensions: []const u8) []const u8 {
     return out[0..w.pos];
 }
 
-test "C7 a server's record_size_limit: TLS 1.2's ServerHello or TLS 1.3's EncryptedExtensions, at least 64" {
+test "a server's record_size_limit: TLS 1.2's ServerHello or TLS 1.3's EncryptedExtensions, at least 64" {
     const client12: Hello.Options = .{ .max_version = .tls12, .suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} };
     const good = "\x00\x17\x00\x00\xff\x01\x00\x01\x00";
     var buf: [256]u8 = undefined;
@@ -147,7 +147,7 @@ fn exchange(options: Duo.Options) ![2]usize {
     return .{ @max(sent, duo.longest_protected[0]), @max(answered, duo.longest_protected[1]) };
 }
 
-test "C7 each end seals its protected records within the limit the peer named, handshake records included" {
+test "each end seals its protected records within the limit the peer named, handshake records included" {
     // TLS 1.3 counts the inner content type in the limit and its records add a 16-byte tag; TLS
     // 1.2's AES-GCM adds an 8-byte explicit nonce and the tag.
     const Case = struct { suite: Suite, client: ?u16, server: ?u16 };
@@ -176,7 +176,7 @@ test "C7 each end seals its protected records within the limit the peer named, h
     }
 }
 
-test "C7 a server answers record_size_limit only to a client that sent it, at most the version's maximum" {
+test "a server answers record_size_limit only to a client that sent it, at most the version's maximum" {
     inline for (.{ @as(?u16, null), @as(?u16, 64), @as(?u16, 0xffff) }) |offered| {
         const pair = try ServerPair(.aes_128_gcm_sha256).init(gpa, .{ .record_size_limit = offered }, .{ .record_size_limit = 4000 });
         defer pair.deinit();
@@ -193,7 +193,7 @@ test "C7 a server answers record_size_limit only to a client that sent it, at mo
     try expect.equal(@as(?u16, (1 << 14) + 1), pair.client.record_size_answer);
 }
 
-test "C7 a client's record_size_limit under 64 is illegal_parameter" {
+test "a client's record_size_limit under 64 is illegal_parameter" {
     const pair = try ServerPair(.aes_128_gcm_sha256).init(gpa, .{ .record_size_limit = 63 }, .{});
     defer pair.deinit();
     // The run ends at the server's refusal; its diagnostics say why.
@@ -203,7 +203,7 @@ test "C7 a client's record_size_limit under 64 is illegal_parameter" {
     try expect.equal(@import("wire/Alert.zig").Alert.illegal_parameter, pair.conn.diagnostics().alert_sent.?);
 }
 
-test "C7 a server refuses a record past the limit it answered with record_overflow" {
+test "a server refuses a record past the limit it answered with record_overflow" {
     for ([_]usize{ 199, 200 }) |len| {
         const pair = try ServerPair(.aes_128_gcm_sha256).init(gpa, .{ .record_size_limit = 1 << 14 }, .{ .record_size_limit = 200 });
         defer pair.deinit();
@@ -221,7 +221,7 @@ test "C7 a server refuses a record past the limit it answered with record_overfl
     }
 }
 
-test "C7 both ends keep the limits they agreed, and a client refuses a record past its own" {
+test "both ends keep the limits they agreed, and a client refuses a record past its own" {
     for ([_]suites.Version{ .tls13, .tls12 }) |version| {
         const duo = try Duo.init(gpa, .{ .client_max = version, .client_record_size_limit = 100, .server_record_size_limit = 3000 });
         defer duo.deinit();
@@ -237,7 +237,7 @@ test "C7 both ends keep the limits they agreed, and a client refuses a record pa
     }
 }
 
-test "C7 a TLS 1.2 limit past 2^14 is taken as 2^14" {
+test "a TLS 1.2 limit past 2^14 is taken as 2^14" {
     const duo = try Duo.init(gpa, .{ .server_max = .tls12 });
     defer duo.deinit();
     try duo.handshake();
@@ -245,7 +245,7 @@ test "C7 a TLS 1.2 limit past 2^14 is taken as 2^14" {
     try expect.equal(RecordLimits{ .send = 1 << 14, .receive = 1 << 14 }, duo.server.record_limits);
 }
 
-test "C7 datagrams: each end seals within the peer's limit, writes past it are refused, DTLS 1.3 and 1.2" {
+test "datagrams: each end seals within the peer's limit, writes past it are refused, DTLS 1.3 and 1.2" {
     const lists = [_][]const Suite{ Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} };
     for (lists) |list| for ([_]?[]const u8{ null, "cid-1" }) |cid| {
         if (cid != null and list.len != 1) continue;
@@ -272,7 +272,7 @@ test "C7 datagrams: each end seals within the peer's limit, writes past it are r
     };
 }
 
-test "C7 max_fragment: each end seals no record past its own bound, handshake records included, and the peer's lower limit still holds" {
+test "max_fragment: each end seals no record past its own bound, handshake records included, and the peer's lower limit still holds" {
     const Case = struct { suite: Suite, client: ?u16 = null, server: ?u16 = null, client_limit: ?u16 = null, server_limit: ?u16 = null };
     for ([_]Case{
         .{ .suite = .aes_128_gcm_sha256, .client = 512 },

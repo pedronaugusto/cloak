@@ -14,7 +14,7 @@ fn authenticate(duo: *Duo) !u64 {
     return number;
 }
 
-test "C10 post-handshake auth: a client proves its certificate after the handshake, again and again" {
+test "post-handshake auth: a client proves its certificate after the handshake, again and again" {
     const duo = try Duo.init(gpa, .{ .client_cert = true, .client_post_auth = true, .server_post_auth = true });
     defer duo.deinit();
     try duo.handshake();
@@ -65,7 +65,7 @@ test "post-handshake auth in small records fits the write epoch, a key update ma
     try expect.equalSlices(u8, "still here", try duo.echo(&duo.client, &duo.server, "still here", &buf));
 }
 
-test "C10 post-handshake auth: a client without a certificate declines with an empty one" {
+test "post-handshake auth: a client without a certificate declines with an empty one" {
     const duo = try Duo.init(gpa, .{ .client_post_auth = true, .server_post_auth = true });
     defer duo.deinit();
     try duo.handshake();
@@ -75,7 +75,7 @@ test "C10 post-handshake auth: a client without a certificate declines with an e
     try expect.equal(Connection.Phase.connected, duo.server.phase());
 }
 
-test "C10 post-handshake auth: a key held elsewhere signs the answer through a request" {
+test "post-handshake auth: a key held elsewhere signs the answer through a request" {
     const duo = try Duo.init(gpa, .{ .client_cert = true, .client_ed25519 = true, .client_external = true, .client_post_auth = true, .server_post_auth = true });
     defer duo.deinit();
     try duo.handshake();
@@ -93,7 +93,7 @@ test "F152 post-handshake auth: a verified client leaf whose key may not sign pr
     try expect.equal(Connection.Phase.failed, duo.server.phase());
 }
 
-test "C10 post-handshake auth: none is asked of a client that did not offer it, nor by a server that does not ask" {
+test "post-handshake auth: none is asked of a client that did not offer it, nor by a server that does not ask" {
     {
         const duo = try Duo.init(gpa, .{ .client_cert = true, .server_post_auth = true });
         defer duo.deinit();
@@ -122,7 +122,7 @@ test "C10 post-handshake auth: none is asked of a client that did not offer it, 
     }
 }
 
-test "C10 post-handshake auth: one request outstanding; the answer's verification asks the clock anew" {
+test "post-handshake auth: one request outstanding; the answer's verification asks the clock anew" {
     const duo = try Duo.init(gpa, .{ .client_cert = true, .client_post_auth = true, .server_post_auth = true });
     defer duo.deinit();
     try duo.handshake();
@@ -295,7 +295,7 @@ test "F90 catalogue_post_handshake_auth_context_and_action_gate (a client answer
     }
 }
 
-test "C10 post-handshake auth: the scripted server checks the client's answer by its own transcript and keys" {
+test "post-handshake auth: the scripted server checks the client's answer by its own transcript and keys" {
     const key = try certificates.PrivateKey.parse(gpa, pki.client_pem, .{});
     defer key.deinit();
     const auth = try certificates.ClientAuth.init(gpa, &.{pki.client}, key, .{});
@@ -323,7 +323,7 @@ test "C10 post-handshake auth: the scripted server checks the client's answer by
     }
 }
 
-test "C10 post-handshake auth memory: what each end keeps for it, and gives back after an exchange" {
+test "post-handshake auth memory: what each end keeps for it, and gives back after an exchange" {
     const shakedown = @import("shakedown");
     const key = try certificates.PrivateKey.parse(gpa, pki.client_pem, .{});
     defer key.deinit();
@@ -344,7 +344,7 @@ test "C10 post-handshake auth memory: what each end keeps for it, and gives back
         try pair.flush();
         pair.conn.trim();
         pair.conn.trimOutput();
-        std.debug.print("\nC10 memory post-handshake auth client idle heap={d} bytes, after an exchange={d} bytes, struct={d} bytes\n", .{ idle, count.live_bytes, @sizeOf(Connection) });
+        std.debug.print("\nmemory post-handshake auth client idle heap={d} bytes, after an exchange={d} bytes, struct={d} bytes\n", .{ idle, count.live_bytes, @sizeOf(Connection) });
         // The hash state through the client's Finished is all it keeps: still within the idle
         // client's 2 KiB (docs/design.md, Rivals and targets), and an exchange leaves nothing behind.
         try std.testing.expect(idle + @sizeOf(Connection) <= 2048);
@@ -365,7 +365,7 @@ test "C10 post-handshake auth memory: what each end keeps for it, and gives back
         try pair.flush();
         pair.conn.trim();
         pair.conn.trimOutput();
-        std.debug.print("C10 memory post-handshake auth server idle heap={d} bytes, after an exchange={d} bytes\n", .{ idle, count.live_bytes });
+        std.debug.print("memory post-handshake auth server idle heap={d} bytes, after an exchange={d} bytes\n", .{ idle, count.live_bytes });
         try std.testing.expect(idle + @sizeOf(Connection) <= 2560);
         try expect.equal(idle, count.live_bytes);
     }

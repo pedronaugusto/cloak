@@ -14,7 +14,7 @@ fn connect(options: Duo.Options) !*Duo {
     return duo;
 }
 
-test "C8 the AES-CCM suites complete in TLS 1.3 and TLS 1.2 and carry data both ways" {
+test "the AES-CCM suites complete in TLS 1.3 and TLS 1.2 and carry data both ways" {
     const cases = [_]struct { suite: Suite, version: suites.Version }{
         .{ .suite = .aes_128_ccm_sha256, .version = .tls13 },
         .{ .suite = .ecdhe_ecdsa_aes_128_ccm, .version = .tls12 },
@@ -34,7 +34,7 @@ test "C8 the AES-CCM suites complete in TLS 1.3 and TLS 1.2 and carry data both 
     };
 }
 
-test "C8 the AES-CCM suites are spoken only when listed: the default offer leaves them out" {
+test "the AES-CCM suites are spoken only when listed: the default offer leaves them out" {
     for (Suite.default) |suite| {
         try std.testing.expect(suite != .aes_128_ccm_sha256 and suite != .ecdhe_ecdsa_aes_128_ccm and suite != .ecdhe_ecdsa_aes_256_ccm and suite != .ecdhe_ecdsa_aes_128_ccm_8);
     }
@@ -46,7 +46,7 @@ test "C8 the AES-CCM suites are spoken only when listed: the default offer leave
     try expect.failure(error.NoSharedSuite, connect(.{ .cert = .rsa, .client_suites = &.{.ecdhe_ecdsa_aes_256_ccm}, .server_suites = &.{.ecdhe_ecdsa_aes_256_ccm}, .client_max = .tls12 }));
 }
 
-test "C8 a CCM key protects at most 2^23 records, half GCM's" {
+test "a CCM key protects at most 2^23 records, half GCM's" {
     const secret: [32]u8 = @splat(7);
     var ccm: Protection = undefined;
     try ccm.init(.aes_128_ccm_sha256, &secret, .{});

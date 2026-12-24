@@ -9,7 +9,7 @@ fn sampleConfig(buf: []u8, id: u8, name: []const u8) ![]u8 {
     return Ech.writeConfig(buf, .{ .id = id, .public_key = pair.public, .public_name = name, .max_name_length = 32 });
 }
 
-test "C6 ECH configs: built, listed, parsed back and chosen by what a client can use" {
+test "ECH configs: built, listed, parsed back and chosen by what a client can use" {
     var a: [128]u8 = undefined;
     var b: [128]u8 = undefined;
     const first = try sampleConfig(&a, 1, "public.example");
@@ -50,12 +50,12 @@ test "C6 ECH configs: built, listed, parsed back and chosen by what a client can
     try expect.failure(error.InvalidLength, Ech.checkList(&[_]u8{ 0, 1 }));
 }
 
-test "C6 ECH public names: DNS names only, never an IPv4 literal" {
+test "ECH public names: DNS names only, never an IPv4 literal" {
     for ([_][]const u8{ "public.example", "a.b-c.example", "xn--bcher-kva.example", "localhost" }) |name| try std.testing.expect(Ech.publicName(name));
     for ([_][]const u8{ "", ".example", "example.", "a..b", "-a.example", "a-.example", "a_b.example", "10.0.0.1", "example.123", "example.0x1f", "example.0X" }) |name| try std.testing.expect(!Ech.publicName(name));
 }
 
-test "C6 ECH padding rounds the encoded inner hello to 32 bytes past the name bound" {
+test "ECH padding rounds the encoded inner hello to 32 bytes past the name bound" {
     try expect.equal(32, Ech.paddedLength(1, 0, 0));
     // A name of 10 bytes under a bound of 32: 22 bytes of padding, then the round-up.
     try expect.equal(224, Ech.paddedLength(200, 10, 32));
@@ -66,7 +66,7 @@ test "C6 ECH padding rounds the encoded inner hello to 32 bytes past the name bo
     try expect.equal(0, Ech.paddedLength(256, 1, 0) % 32);
 }
 
-test "C6 ECH offers: inner and outer forms parse; anything else is refused" {
+test "ECH offers: inner and outer forms parse; anything else is refused" {
     try expect.equal(Ech.Offer.inner, try Ech.parseOffer(&.{1}));
     try expect.failure(error.DecodeError, Ech.parseOffer(&.{ 1, 0 }));
     try expect.failure(error.IllegalParameter, Ech.parseOffer(&.{2}));
@@ -123,7 +123,7 @@ fn helloOf(buf: []u8, session: []const u8, legacy_cookie: ?[]const u8, extension
     return buf[0..at];
 }
 
-test "C6 ECH reconstruction copies named outer extensions once, in order, and refuses the rest" {
+test "ECH reconstruction copies named outer extensions once, in order, and refuses the rest" {
     const gpa = std.testing.allocator;
     var outer_buf: [256]u8 = undefined;
     const outer = hello(&outer_buf, "sess", &.{ .{ 0, "public" }, .{ 10, "groups" }, .{ 13, "schemes" }, .{ 51, "share" }, .{ 0xfe0d, "payload" } });
@@ -159,7 +159,7 @@ test "C6 ECH reconstruction copies named outer extensions once, in order, and re
     try expect.failure(error.IllegalParameter, Ech.reconstruct(gpa, outer, with_session[4..], .stream));
 }
 
-test "C8 ECH over DTLS: a datagram hello's cookie field is read past, and the inner hello keeps its own" {
+test "ECH over DTLS: a datagram hello's cookie field is read past, and the inner hello keeps its own" {
     const gpa = std.testing.allocator;
     var outer_buf: [256]u8 = undefined;
     const outer = helloOf(&outer_buf, "", "", &.{ .{ 0, "public" }, .{ 10, "groups" }, .{ 0xfe0d, "payload" } });
@@ -183,7 +183,7 @@ test "C8 ECH over DTLS: a datagram hello's cookie field is read past, and the in
     try expect.equalSlices(u8, &.{ 1, 'c' }, kept.expose()[4 + 2 + 32 + 1 ..][0..2]);
 }
 
-test "C6 ECH server keys must match their configs" {
+test "ECH server keys must match their configs" {
     const gpa = std.testing.allocator;
     var pair = Hpke.deriveKeyPair(&(@as([32]u8, @splat(1))));
     defer pair.deinit();
@@ -221,7 +221,7 @@ fn makeKey(gpa: std.mem.Allocator, config: []const u8, secret: *const [Hpke.secr
 const shakedown = @import("shakedown");
 const inputs = @import("../../testing/inputs.zig");
 
-test "C6 fuzz ECH config lists, offers and inner hellos never misparse" {
+test "fuzz ECH config lists, offers and inner hellos never misparse" {
     try shakedown.check(gpa_fuzz, {}, fuzzEchInput, .{});
 }
 
@@ -266,7 +266,7 @@ fn fuzzEchInput(_: void, case: *shakedown.Case) !void {
     try expect.equal(inner.len - 4, std.mem.readInt(u24, inner[1..4], .big));
 }
 
-test "C8 ECH over DTLS: an inner hello offering DTLS 1.2 (or 1.0) is no inner hello" {
+test "ECH over DTLS: an inner hello offering DTLS 1.2 (or 1.0) is no inner hello" {
     const Hello = @import("Hello.zig");
     const ClientHello = @import("ClientHello.zig");
     const Server = @import("Server.zig");

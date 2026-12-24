@@ -12,7 +12,7 @@ fn base() Transcripts {
     return transcripts;
 }
 
-test "C10 post-handshake requests carry their own context, one outstanding at a time" {
+test "post-handshake requests carry their own context, one outstanding at a time" {
     const gpa = std.testing.allocator;
     const transcripts = base();
     const post = try PostAuth.init(gpa, .server, .aes_128_gcm_sha256, &transcripts, false, false, &.{}, &.{});
@@ -28,7 +28,7 @@ test "C10 post-handshake requests carry their own context, one outstanding at a 
     try expect.equal(PostAuth.Outcome{ .generation = 0, .authenticated = false }, post.result());
 }
 
-test "C10 post-handshake auth is a stream's: QUIC and datagrams refuse the options" {
+test "post-handshake auth is a stream's: QUIC and datagrams refuse the options" {
     const Hello = @import("Hello.zig");
     const Server = @import("Server.zig");
     try Hello.validate(.{ .post_handshake_auth = true });
@@ -49,7 +49,7 @@ test "C10 post-handshake auth is a stream's: QUIC and datagrams refuse the optio
     server.deinit();
 }
 
-test "C10 post-handshake requests stop at the most a connection counts: no context repeats" {
+test "post-handshake requests stop at the most a connection counts: no context repeats" {
     const gpa = std.testing.allocator;
     const transcripts = base();
     // The last request a connection counts carries the largest number as its context.
@@ -78,7 +78,7 @@ test "C10 post-handshake requests stop at the most a connection counts: no conte
     try std.testing.expect(client.exchange == null);
 }
 
-test "C10 a post-handshake answer holds the longest context beside the largest signature" {
+test "a post-handshake answer holds the longest context beside the largest signature" {
     const Hello = @import("Hello.zig");
     const Messages = @import("Messages.zig");
     const Terms = @import("Terms.zig");

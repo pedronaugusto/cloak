@@ -255,7 +255,7 @@ fn run(suite: Suite) !void {
     try std.testing.expect(duo.client.readClosed());
 }
 
-test "C9 a key update of the server's own through the Linux kernel: the next keys, or a clean close where the kernel has none" {
+test "a key update of the server's own through the Linux kernel: the next keys, or a clean close where the kernel has none" {
     const caps = capabilities();
     if (!caps.supports(.tls13, .aes_128_gcm, .write)) return error.SkipZigTest;
     var duo = try Duo.init(gpa, .{ .client_suites = &.{.aes_128_gcm_sha256}, .server_suites = &.{.aes_128_gcm_sha256} });
@@ -283,9 +283,9 @@ test "C9 a key update of the server's own through the Linux kernel: the next key
     try expect.equalSlices(u8, "after", try clientReads(duo, tcp.client, 5, &out));
 }
 
-test "C9 the kernel probe: what this kernel's record layer takes" {
+test "the kernel probe: what this kernel's record layer takes" {
     const caps = capabilities();
-    std.debug.print("\nC9 kTLS probe: TLS 1.2 read {d} write {d} ciphers, TLS 1.3 read {d} write {d}, key updates read {} write {}\n", .{
+    std.debug.print("\nkTLS probe: TLS 1.2 read {d} write {d} ciphers, TLS 1.3 read {d} write {d}, key updates read {} write {}\n", .{
         caps.ciphers[0][0].count(), caps.ciphers[0][1].count(), caps.ciphers[1][0].count(), caps.ciphers[1][1].count(), caps.rekeys(.read), caps.rekeys(.write),
     });
     // A kernel with a record layer at all has its first cipher, AES-128-GCM for TLS 1.2 sends.
@@ -306,7 +306,7 @@ test "C9 the kernel probe: what this kernel's record layer takes" {
     if (caps.rekeys(.write)) try std.testing.expect(caps.supports(.tls13, .aes_128_gcm, .write));
 }
 
-test "C9 TLS 1.3 on the Linux kernel record layer, every cipher it has" {
+test "TLS 1.3 on the Linux kernel record layer, every cipher it has" {
     for ([_]Suite{ .aes_128_gcm_sha256, .aes_256_gcm_sha384, .chacha20_poly1305_sha256, .aes_128_ccm_sha256 }) |suite| {
         run(suite) catch |err| switch (err) {
             error.SkipZigTest => continue,
@@ -315,7 +315,7 @@ test "C9 TLS 1.3 on the Linux kernel record layer, every cipher it has" {
     }
 }
 
-test "C9 TLS 1.2 on the Linux kernel record layer, every cipher it has" {
+test "TLS 1.2 on the Linux kernel record layer, every cipher it has" {
     for ([_]Suite{ .ecdhe_ecdsa_aes_128_gcm_sha256, .ecdhe_ecdsa_aes_256_gcm_sha384, .ecdhe_ecdsa_chacha20_poly1305_sha256, .ecdhe_ecdsa_aes_128_ccm }) |suite| {
         run(suite) catch |err| switch (err) {
             error.SkipZigTest => continue,
@@ -324,7 +324,7 @@ test "C9 TLS 1.2 on the Linux kernel record layer, every cipher it has" {
     }
 }
 
-test "C7 record_size_limit through the Linux kernel: the kernel seals within the client's limit (TLS_TX_MAX_PAYLOAD_LEN)" {
+test "record_size_limit through the Linux kernel: the kernel seals within the client's limit (TLS_TX_MAX_PAYLOAD_LEN)" {
     for ([_]Suite{ .aes_128_gcm_sha256, .ecdhe_ecdsa_aes_128_gcm_sha256 }) |suite| {
         const version: Keys.Version = suite.version().?;
         if (!capabilities().supports(version, .aes_128_gcm, .write)) return error.SkipZigTest;

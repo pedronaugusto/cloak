@@ -26,7 +26,7 @@ fn againstPeer(comptime suite: Suite13, group: Group, require_hybrid: bool) !voi
     try expect.equalSlices(u8, &theirs, &ours);
 }
 
-test "C10 the NIST hybrids against an independent server, over a retry request, hybrid-only too" {
+test "the NIST hybrids against an independent server, over a retry request, hybrid-only too" {
     inline for (.{ Suite13.aes_128_gcm_sha256, Suite13.aes_256_gcm_sha384 }) |suite| {
         for ([_]Group{ .secp256r1_mlkem768, .secp384r1_mlkem1024 }) |group| {
             try againstPeer(suite, group, false);
@@ -35,7 +35,7 @@ test "C10 the NIST hybrids against an independent server, over a retry request, 
     }
 }
 
-test "C10 cloak to cloak: a client sharing a NIST hybrid first, and a server preferring one" {
+test "cloak to cloak: a client sharing a NIST hybrid first, and a server preferring one" {
     for ([_]Group{ .secp256r1_mlkem768, .secp384r1_mlkem1024 }) |group| {
         // The client offers only this hybrid: its share goes in the first hello.
         {
@@ -68,7 +68,7 @@ test "F91 catalogue_pq_group_specific_layout_and_auth_policy (no hybrid in TLS 1
 // Pure ML-KEM (MLKEM768, MLKEM1024; draft-ietf-tls-mlkem): opt-in groups for a policy that wants
 // no elliptic curve in its key exchange (CNSA 2.0), never offered unless listed.
 
-test "C10 pure ML-KEM against an independent server: shared first, and over a retry request" {
+test "pure ML-KEM against an independent server: shared first, and over a retry request" {
     inline for (.{ Suite13.aes_128_gcm_sha256, Suite13.aes_256_gcm_sha384 }) |suite| {
         for ([_]Group{ .mlkem768, .mlkem1024 }) |group| {
             const P = Pair(suite);
@@ -97,7 +97,7 @@ test "C10 pure ML-KEM against an independent server: shared first, and over a re
     }
 }
 
-test "C10 pure ML-KEM cloak to cloak: a client listing only it, and a server preferring it" {
+test "pure ML-KEM cloak to cloak: a client listing only it, and a server preferring it" {
     for ([_]Group{ .mlkem768, .mlkem1024 }) |group| {
         {
             const duo = try Duo.init(gpa, .{ .client_groups = &.{group}, .server_groups = &.{ .x25519_mlkem768, group } });
@@ -115,7 +115,7 @@ test "C10 pure ML-KEM cloak to cloak: a client listing only it, and a server pre
     }
 }
 
-test "C10 every post-quantum group over DTLS 1.3, listed alone or after X25519, asked for with the cookie" {
+test "every post-quantum group over DTLS 1.3, listed alone or after X25519, asked for with the cookie" {
     const DatagramPair = @import("../testing/DatagramPair.zig");
     const tls13 = @import("crypto/Suite.zig").Suite.tls13_only;
     // A list without a classical group once put its large shares in the first hello, which a
@@ -226,7 +226,7 @@ test "F131 catalogue_key_shares_in_group_order (the hello's key shares follow su
     }
 }
 
-test "C10 initial key shares by the caller's order: the first post-quantum or hybrid group and the first classical one" {
+test "initial key shares by the caller's order: the first post-quantum or hybrid group and the first classical one" {
     // RFC 8446 section 4.2.8 lets a client send shares for any subset of its groups. cloak sends
     // one for the first post-quantum or hybrid group the caller lists and one for the first
     // classical group, at most two, in supported_groups' order; a server choosing another listed

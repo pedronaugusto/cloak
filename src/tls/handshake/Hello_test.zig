@@ -9,7 +9,7 @@ const testdata = @import("testdata");
 const x: [32]u8 = @splat(1);
 const shares = [_]H.Share{.{ .group = .x25519, .bytes = &x }};
 const fixture = testdata.file("tls/handshake/testdata/server-hello.bin");
-test "C2 hello codec RFC server selection and bounded client offer" {
+test "hello codec RFC server selection and bounded client offer" {
     const parsed = (try H.server(fixture, "", &shares, .{}, .{})).tls13;
     try expect.equal(.aes_128_gcm_sha256, parsed.suite);
     try expect.equal(.x25519, parsed.group);
@@ -84,19 +84,19 @@ test "F41 catalogue_alpaca_protocol_and_port_binding: required ALPN" {
     try expect.failure(error.InvalidOptions, H.validate(.{ .alpn = &.{""} }));
     try expect.failure(error.HybridRequired, H.server(fixture, "", &shares, .{ .require_hybrid = true }, .{}));
 }
-test "C2 hello parser truncation at every RFC byte" {
+test "hello parser truncation at every RFC byte" {
     for (0..fixture.len) |len| {
         try expect.failure(error.InvalidLength, H.server(fixture[0..len], "", &shares, .{}, .{}));
     }
 }
-test "C2 fuzz TLS hello selections and extension placement" {
+test "fuzz TLS hello selections and extension placement" {
     try shakedown.check(std.testing.allocator, {}, fuzz, .{});
 }
 fn fuzz(_: void, case: *shakedown.Case) !void {
     var bytes: [4096]u8 = undefined;
     try parseAny(inputs.draw(case, &bytes, &.{ fixture, "\x08\x00\x00\x02\x00\x00" }, 48));
 }
-test "C2 TLS hello selections take the fixture and an empty encrypted extensions" {
+test "TLS hello selections take the fixture and an empty encrypted extensions" {
     try parseAny(fixture);
     try parseAny("\x08\x00\x00\x02\x00\x00");
 }
@@ -112,7 +112,7 @@ fn parseAny(input: []const u8) !void {
     } else |_| {}
 }
 
-test "C2 cookie-only HRR and empty QUIC parameter presence" {
+test "cookie-only HRR and empty QUIC parameter presence" {
     var cookie_hrr: [58]u8 = undefined;
     @memcpy(cookie_hrr[0..44], fixture[0..44]);
     @memcpy(cookie_hrr[6..38], &H.retry_random);
@@ -280,7 +280,7 @@ test "F136 catalogue_server_hello_without_key_share_missing_extension (a TLS 1.3
     try expect.failure(error.InvalidHello, H.server(&retry, "", &shares, .{}, .{}));
 }
 
-test "C2 GREASE (RFC 8701): a reserved value leads each list, two reserved extensions frame the rest, and none is taken back" {
+test "GREASE (RFC 8701): a reserved value leads each list, two reserved extensions frame the rest, and none is taken back" {
     const ClientHello = @import("ClientHello.zig");
     const Suite13 = @import("../crypto/Suite.zig").Suite13;
     const Group = @import("../crypto/Group.zig").Group;
@@ -357,7 +357,7 @@ fn lessBytes(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.order(u8, a, b) == .lt;
 }
 
-test "C2 permute_extensions: the same extensions in a random order per key, the same order for one key, the ends kept" {
+test "permute_extensions: the same extensions in a random order per key, the same order for one key, the ends kept" {
     const grease = H.Grease.fromSeed(&.{ 0x10, 0x21, 0x32, 0x43, 0x54, 0x65 });
     const offer = [_]H.PskOffer{.{ .identity = "ticket", .age = 7, .binder_len = 32 }};
     const base: H.Options = .{ .sni = "example.com", .alpn = &.{ "h2", "http/1.1" }, .grease = grease, .accept_delegated = true, .request_ocsp = true, .post_handshake_auth = true };
@@ -405,7 +405,7 @@ test "C2 permute_extensions: the same extensions in a random order per key, the 
     try std.testing.expect(moved);
 }
 
-test "C6 permute_extensions under ECH: the server rebuilds the permuted inner hello from the encoded one and the outer" {
+test "permute_extensions under ECH: the server rebuilds the permuted inner hello from the encoded one and the outer" {
     const Ech = @import("Ech.zig");
     const gpa = std.testing.allocator;
     const grease = H.Grease.fromSeed(&.{ 0x10, 0x21, 0x32, 0x43, 0x54, 0x65 });

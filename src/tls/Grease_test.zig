@@ -18,7 +18,7 @@ fn connect(options: Duo.Options) !*Duo {
     return duo;
 }
 
-test "C2 GREASE: a client offering reserved values completes in TLS 1.3, TLS 1.2, over a retry request and with ECH" {
+test "GREASE: a client offering reserved values completes in TLS 1.3, TLS 1.2, over a retry request and with ECH" {
     // TLS 1.3, and TLS 1.2 chosen by the server: the reserved suite, group, version and scheme are
     // never picked.
     for ([_]@import("crypto/Suite.zig").Version{ .tls13, .tls12 }) |version| {
@@ -55,7 +55,7 @@ test "C2 GREASE: a client offering reserved values completes in TLS 1.3, TLS 1.2
     }
 }
 
-test "C2 GREASE: a resumption offer keeps pre_shared_key last" {
+test "GREASE: a resumption offer keeps pre_shared_key last" {
     var cache = try SessionCache.init(gpa, .{});
     defer cache.deinit();
     var keys = try TicketKeys.init(gpa, .{});

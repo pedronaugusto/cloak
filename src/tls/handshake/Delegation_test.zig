@@ -61,7 +61,7 @@ fn checkAt(bytes: []const u8, leaf: []const u8, role: Delegation.Role, now: i64)
     return Delegation.check(gpa, try (Delegation.parse(bytes) catch error.IllegalParameter), leaf, role, now, &Hello.schemes, &Delegation.schemes);
 }
 
-test "C10 delegated credentials: issued, taken by the owner and checked by a peer" {
+test "delegated credentials: issued, taken by the owner and checked by a peer" {
     const identity = try identityOf(pki.dc_p256, pki.p256_pem);
     defer identity.deinit();
     var noise: [32]u8 = @splat(3);
@@ -89,7 +89,7 @@ test "C10 delegated credentials: issued, taken by the owner and checked by a pee
     try expect.failure(error.IllegalParameter, checkAt(bytes, pki.dc_p256, .client, pki.time));
 }
 
-test "C10 delegated credentials: a certificate delegates only with DelegationUsage and digitalSignature" {
+test "delegated credentials: a certificate delegates only with DelegationUsage and digitalSignature" {
     var noise: [32]u8 = @splat(3);
     const spec: Delegation.Spec = .{ .role = .server, .spki = p384Spki(), .scheme = .ecdsa_p384_sha384, .algorithm = .ecdsa_p256_sha256, .expires = certificates.types.RealSeconds.fromRaw(pki.time + day).toTimestamp() };
     inline for (.{ pki.p256, pki.dc_no_signature }) |leaf| {
@@ -106,7 +106,7 @@ test "C10 delegated credentials: a certificate delegates only with DelegationUsa
     }
 }
 
-test "C10 delegated credentials: schemes the credential and the delegation may use" {
+test "delegated credentials: schemes the credential and the delegation may use" {
     const identity = try identityOf(pki.dc_p256, pki.p256_pem);
     defer identity.deinit();
     const valid = validTime(pki.dc_p256, pki.time + day);
@@ -135,7 +135,7 @@ test "C10 delegated credentials: schemes the credential and the delegation may u
     try expect.failure(error.IllegalParameter, checkAt(good, pki.dc_client, .server, pki.time));
 }
 
-test "C10 delegated credentials: the wire form is exact" {
+test "delegated credentials: the wire form is exact" {
     const identity = try identityOf(pki.dc_p256, pki.p256_pem);
     defer identity.deinit();
     const good = try forge(identity, .server, 100, 0x0503, .ecdsa_p256_sha256, p384Spki());
@@ -189,7 +189,7 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (delegation: l
     try std.testing.expect(!credential.usable(pki.time + day, "\x04\x03", Accepts{}));
 }
 
-test "C10 delegated credentials: the Certificate takes one on the leaf, once, and only when offered" {
+test "delegated credentials: the Certificate takes one on the leaf, once, and only when offered" {
     var out: [Messages.max_certificates][]const u8 = undefined;
     var buf: [2048]u8 = undefined;
     const credential = "\x00\x00\x00\x01\x05\x03\x00\x00\x01\x30\x04\x03\x00\x01\x00";

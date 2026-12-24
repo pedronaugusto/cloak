@@ -17,7 +17,7 @@ fn certificateMessage(buf: []u8, der: []const u8) []u8 {
     return buf[0..len];
 }
 
-test "C6 certificate compression: built, parsed and decompressed back exactly" {
+test "certificate compression: built, parsed and decompressed back exactly" {
     var zlib = Zlib.codec;
     var der: [600]u8 = undefined;
     for (&der, 0..) |*b, i| b.* = @intCast(i % 7);
@@ -78,7 +78,7 @@ test "F87 catalogue_certificate_compression_bomb_and_transcript (bounds and code
     try std.testing.expect(Compression.build(&out, &zlib, tiny) == null);
 }
 
-test "C6 certificate compression codecs: validated and chosen in the server's order" {
+test "certificate compression codecs: validated and chosen in the server's order" {
     var zlib = Zlib.codec;
     var brotli: Compression.Codec = .{ .algorithm = .brotli, .compress = Zlib.compress, .decompress = Zlib.decompress };
     try Compression.validate(&.{ &zlib, &brotli }, .decompress);
@@ -100,7 +100,7 @@ test "C6 certificate compression codecs: validated and chosen in the server's or
 const shakedown = @import("shakedown");
 const inputs = @import("../../testing/inputs.zig");
 
-test "C6 fuzz compressed certificate messages never decode past their bounds" {
+test "fuzz compressed certificate messages never decode past their bounds" {
     try shakedown.check(gpa, {}, fuzzCompressed, .{});
 }
 

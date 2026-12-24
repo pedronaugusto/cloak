@@ -7,7 +7,7 @@ fn hex(comptime value: []const u8) [value.len / 2]u8 {
     _ = std.fmt.hexToBytes(&bytes, value) catch unreachable;
     return bytes;
 }
-test "C2 RFC8448 master application and exporter root schedule" {
+test "RFC8448 master application and exporter root schedule" {
     const K = S.Schedule(.aes_128_gcm_sha256);
     var hs: K.Traffic = .{};
     defer hs.deinit();
@@ -43,7 +43,7 @@ test "C2 RFC8448 master application and exporter root schedule" {
     try schedule.exportBytes(&other, "purpose", "two");
     try std.testing.expect(!std.mem.eql(u8, &out, &other));
 }
-test "C2 schedule invalid phases never expose prior output" {
+test "schedule invalid phases never expose prior output" {
     inline for (std.enums.values(suites.Suite13)) |suite| {
         const K = S.Schedule(suite);
         const H = suites.Hash(suite);
@@ -63,7 +63,7 @@ test "C2 schedule invalid phases never expose prior output" {
     }
 }
 
-test "C5 RFC8448 resumed handshake: binder, PSK-DHE handshake secrets and resumption master" {
+test "RFC8448 resumed handshake: binder, PSK-DHE handshake secrets and resumption master" {
     const K = S.Schedule(.aes_128_gcm_sha256);
     const psk = hex("4ecd0eb6ec3b4d87f5d6028f922ca4c5851a277fd41311c9e62d2c9492e1c4f3");
     // Section 4: the binder over the hash of the ClientHello up to its binders.

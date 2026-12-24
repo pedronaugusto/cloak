@@ -22,7 +22,7 @@ fn carriesData(pair: *Pair) !void {
     try expect.equalSlices(u8, "pong", pair.client.received.items[pair.client.received.items.len - 1]);
 }
 
-test "C8 DTLS 1.3 completes between cloak ends for every suite and carries data" {
+test "DTLS 1.3 completes between cloak ends for every suite and carries data" {
     for ([_]suites.Suite{ .aes_128_gcm_sha256, .aes_256_gcm_sha384, .chacha20_poly1305_sha256, .aes_128_ccm_sha256 }) |suite| {
         const pair = try Pair.init(gpa, .{ .client_suites = &.{suite}, .server_suites = &.{suite} });
         defer pair.deinit();
@@ -36,7 +36,7 @@ test "C8 DTLS 1.3 completes between cloak ends for every suite and carries data"
     }
 }
 
-test "C8 DTLS 1.2 completes between cloak ends for every ECDSA suite and carries data" {
+test "DTLS 1.2 completes between cloak ends for every ECDSA suite and carries data" {
     for ([_]suites.Suite{ .ecdhe_ecdsa_aes_128_gcm_sha256, .ecdhe_ecdsa_aes_256_gcm_sha384, .ecdhe_ecdsa_chacha20_poly1305_sha256, .ecdhe_ecdsa_aes_128_ccm, .ecdhe_ecdsa_aes_256_ccm, .ecdhe_ecdsa_aes_128_ccm_8 }) |suite| {
         const pair = try Pair.init(gpa, .{ .client_suites = &.{suite}, .server_suites = &.{suite} });
         defer pair.deinit();
@@ -49,7 +49,7 @@ test "C8 DTLS 1.2 completes between cloak ends for every ECDSA suite and carries
     }
 }
 
-test "C10 raw public keys over DTLS, both versions, and CoAP's raw-key profile: DTLS 1.2, ECDHE_ECDSA_WITH_AES_128_CCM_8, P-256, both ends by their keys" {
+test "raw public keys over DTLS, both versions, and CoAP's raw-key profile: DTLS 1.2, ECDHE_ECDSA_WITH_AES_128_CCM_8, P-256, both ends by their keys" {
     const cases = [_]struct { suite: suites.Suite, version: suites.Version, max: suites.Version }{
         .{ .suite = .ecdhe_ecdsa_aes_128_ccm_8, .version = .tls12, .max = .tls12 },
         .{ .suite = .ecdhe_ecdsa_aes_128_gcm_sha256, .version = .tls12, .max = .tls12 },
@@ -72,7 +72,7 @@ test "C10 raw public keys over DTLS, both versions, and CoAP's raw-key profile: 
     };
 }
 
-test "C8 a client offering both DTLS versions meets a DTLS 1.2 server" {
+test "a client offering both DTLS versions meets a DTLS 1.2 server" {
     const pair = try Pair.init(gpa, .{ .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
     defer pair.deinit();
     try pair.run();
@@ -80,7 +80,7 @@ test "C8 a client offering both DTLS versions meets a DTLS 1.2 server" {
     try carriesData(pair);
 }
 
-test "C8 DTLS client certificates, both versions" {
+test "DTLS client certificates, both versions" {
     for ([_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }) |list| {
         const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .mutual = true });
         defer pair.deinit();
@@ -90,7 +90,7 @@ test "C8 DTLS client certificates, both versions" {
     }
 }
 
-test "C8 a small MTU fragments every flight, and the handshake completes" {
+test "a small MTU fragments every flight, and the handshake completes" {
     for ([_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }) |list| {
         const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .mtu = 256 });
         defer pair.deinit();
@@ -99,7 +99,7 @@ test "C8 a small MTU fragments every flight, and the handshake completes" {
     }
 }
 
-test "C8 lost, repeated and reordered datagrams: the handshake completes by retransmission" {
+test "lost, repeated and reordered datagrams: the handshake completes by retransmission" {
     var seed: u64 = 1;
     while (seed <= 24) : (seed += 1) {
         for ([_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }) |list| {
@@ -115,7 +115,7 @@ test "C8 lost, repeated and reordered datagrams: the handshake completes by retr
     }
 }
 
-test "C8 a stateless cookie exchange comes first, both versions, and the handshake resumes from it" {
+test "a stateless cookie exchange comes first, both versions, and the handshake resumes from it" {
     for ([_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }) |list| {
         const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list });
         defer pair.deinit();
@@ -126,7 +126,7 @@ test "C8 a stateless cookie exchange comes first, both versions, and the handsha
     }
 }
 
-test "C8 the cookie's retry request asks for the server's preferred group when the hello lacks it" {
+test "the cookie's retry request asks for the server's preferred group when the hello lacks it" {
     // The client offers an X25519 share; the server prefers P-256, which the retry request with the
     // cookie asks for.
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .groups = &.{ .x25519, .p256 }, .server_groups = &.{.p256} });
@@ -149,7 +149,7 @@ test "a DTLS server that requires a hybrid meets a client whose first hello shar
     }
 }
 
-test "C8 a server on a validated path and one held to three times what it received both complete" {
+test "a server on a validated path and one held to three times what it received both complete" {
     for ([_]@FieldType(Pair.Options, "admission"){ .validated, .unvalidated }) |admission| {
         for ([_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }) |list| {
             const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .admission = admission });
@@ -161,7 +161,7 @@ test "C8 a server on a validated path and one held to three times what it receiv
     }
 }
 
-test "C8 a server that sent an unproven address all it may names no time that has passed, and goes on with the next datagram" {
+test "a server that sent an unproven address all it may names no time that has passed, and goes on with the next datagram" {
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .admission = .unvalidated });
     defer pair.deinit();
     const client = &pair.client.dtls;
@@ -189,7 +189,7 @@ test "C8 a server that sent an unproven address all it may names no time that ha
     try carriesData(pair);
 }
 
-test "C8 DTLS 1.3 key updates, either side and both, move both ends to the next epochs" {
+test "DTLS 1.3 key updates, either side and both, move both ends to the next epochs" {
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only });
     defer pair.deinit();
     try pair.run();
@@ -212,14 +212,14 @@ test "C8 DTLS 1.3 key updates, either side and both, move both ends to the next 
     try expect.equal(@as(u8, 0), (try pair.client.dtls.write("x", &out))[0] & 3);
 }
 
-test "C8 DTLS 1.2 has no key update" {
+test "DTLS 1.2 has no key update" {
     const pair = try Pair.init(gpa, .{ .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
     defer pair.deinit();
     try pair.run();
     try expect.failure(error.UnexpectedMessage, pair.client.dtls.keyUpdate(false));
 }
 
-test "C8 a DTLS 1.3 session resumes from its ticket, and a TLS ticket never resumes over DTLS" {
+test "a DTLS 1.3 session resumes from its ticket, and a TLS ticket never resumes over DTLS" {
     const SessionCache = @import("../resumption/SessionCache.zig");
     const TicketKeys = @import("../resumption/TicketKeys.zig");
     var cache = try SessionCache.init(gpa, .{});
@@ -244,7 +244,7 @@ test "C8 a DTLS 1.3 session resumes from its ticket, and a TLS ticket never resu
     }
 }
 
-test "C8 a server without a cookie check asks for its group with a retry request of its own" {
+test "a server without a cookie check asks for its group with a retry request of its own" {
     for ([_]@FieldType(Pair.Options, "admission"){ .validated, .unvalidated }) |admission| {
         const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .groups = &.{ .x25519, .p384 }, .server_groups = &.{.p384}, .admission = admission });
         defer pair.deinit();
@@ -254,7 +254,7 @@ test "C8 a server without a cookie check asks for its group with a retry request
     }
 }
 
-test "C8 close_notify ends both ends and erases their keys" {
+test "close_notify ends both ends and erases their keys" {
     for ([_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }) |list| {
         const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list });
         defer pair.deinit();
@@ -380,7 +380,7 @@ fn carriesCid(record: []const u8, dtls13: bool, cid: []const u8) bool {
     return record[0] == 25 and std.mem.eql(u8, record[11..][0..cid.len], cid);
 }
 
-test "C8 connection IDs, both versions: each end's protected records carry the other's, of any length" {
+test "connection IDs, both versions: each end's protected records carry the other's, of any length" {
     for (both_versions, [_]bool{ true, false }) |list, dtls13| {
         const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .client_cid = "c1", .server_cid = "server-cid-8" });
         defer pair.deinit();
@@ -407,7 +407,7 @@ test "C8 connection IDs, both versions: each end's protected records carry the o
     }
 }
 
-test "C8 connection IDs: an empty one takes none, and a server that does not answer agrees on none" {
+test "connection IDs: an empty one takes none, and a server that does not answer agrees on none" {
     for (both_versions, [_]bool{ true, false }) |list, dtls13| {
         {
             // The client takes none; the server's records go without, the client's with the server's.
@@ -433,7 +433,7 @@ test "C8 connection IDs: an empty one takes none, and a server that does not ans
     }
 }
 
-test "C8 a protected record without the agreed connection ID is dropped, and one with an ID none agreed" {
+test "a protected record without the agreed connection ID is dropped, and one with an ID none agreed" {
     for (both_versions) |list| {
         {
             const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .client_cid = "c", .server_cid = "srv" });
@@ -466,7 +466,7 @@ test "C8 a protected record without the agreed connection ID is dropped, and one
     }
 }
 
-test "C8 receivedNewest: only a record newer than every one before it" {
+test "receivedNewest: only a record newer than every one before it" {
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "c", .server_cid = "s" });
     defer pair.deinit();
     try pair.run();
@@ -490,7 +490,7 @@ test "C8 receivedNewest: only a record newer than every one before it" {
     try std.testing.expect(!pair.server.dtls.receivedNewest());
 }
 
-test "C8 use_srtp: the server's first profile the client offered, keyed alike at both ends" {
+test "use_srtp: the server's first profile the client offered, keyed alike at both ends" {
     for (both_versions) |list| {
         const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .client_srtp = &.{ .aead_aes_128_gcm, .aes128_cm_hmac_sha1_80 }, .server_srtp = &.{ .aes128_cm_hmac_sha1_32, .aes128_cm_hmac_sha1_80, .aead_aes_128_gcm } });
         defer pair.deinit();
@@ -528,7 +528,7 @@ test "C8 use_srtp: the server's first profile the client offered, keyed alike at
     }
 }
 
-test "C8 use_srtp: none agreed when none is shared, offered or accepted" {
+test "use_srtp: none agreed when none is shared, offered or accepted" {
     const cases = [_][2][]const Datagram.Srtp{
         .{ &.{.aead_aes_256_gcm}, &.{.aead_aes_128_gcm} },
         .{ &.{}, &.{.aead_aes_128_gcm} },
@@ -558,7 +558,7 @@ fn ticketsAndKeys() !struct { cache: @import("../resumption/SessionCache.zig"), 
     return .{ .cache = try SessionCache.init(gpa, .{}), .keys = keys };
 }
 
-test "C8 a peer's key update request does not stop a NewSessionTicket waiting for its ACK" {
+test "a peer's key update request does not stop a NewSessionTicket waiting for its ACK" {
     var t = try ticketsAndKeys();
     defer t.cache.deinit();
     defer t.keys.deinit();
@@ -580,7 +580,7 @@ test "C8 a peer's key update request does not stop a NewSessionTicket waiting fo
     try carriesData(pair);
 }
 
-test "C8 a NewConnectionId and a key update in flight together both arrive" {
+test "a NewConnectionId and a key update in flight together both arrive" {
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "cc", .server_cid = "ss" });
     defer pair.deinit();
     try pair.run();
@@ -597,7 +597,7 @@ test "C8 a NewConnectionId and a key update in flight together both arrive" {
     try carriesData(pair);
 }
 
-test "C8 a message after the handshake outlasts a path that is gone past every retransmission, and a key update waits for those before it" {
+test "a message after the handshake outlasts a path that is gone past every retransmission, and a key update waits for those before it" {
     // The peer reads messages in order of their message_seq, so a ticket it never got would hold
     // back every later one. The path goes with the tickets on it, and with a key update as well.
     for ([_]bool{ false, true }) |update_too| {
@@ -628,7 +628,7 @@ test "C8 a message after the handshake outlasts a path that is gone past every r
     }
 }
 
-test "C8 a key update takes over once the peer has every message before it, not at its own ACK" {
+test "a key update takes over once the peer has every message before it, not at its own ACK" {
     var t = try ticketsAndKeys();
     defer t.cache.deinit();
     defer t.keys.deinit();
@@ -658,7 +658,7 @@ test "C8 a key update takes over once the peer has every message before it, not 
     try carriesData(pair);
 }
 
-test "C8 a connection ID message made while a key update waits for its ACK goes under the keys the update brings" {
+test "a connection ID message made while a key update waits for its ACK goes under the keys the update brings" {
     // No handshake message follows a KeyUpdate under the epoch it ends (RFC 8446 section 5.1).
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "cc", .server_cid = "ss" });
     defer pair.deinit();
@@ -701,7 +701,7 @@ test "C8 a connection ID message made while a key update waits for its ACK goes 
     try std.testing.expect(carriesCid(try lossy.client.dtls.write("x", &out), true, "s1"));
 }
 
-test "C8 a server's application data does not stand for the ACK of the client's final flight" {
+test "a server's application data does not stand for the ACK of the client's final flight" {
     // The client's final flight (its third datagram) is lost.
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .drop_client = &.{3} });
     defer pair.deinit();
@@ -854,7 +854,7 @@ test "a warning before the ServerHello is passed over by a client that takes DTL
     try carriesData(done);
 }
 
-test "C8 records under keys not held yet are answered by an ACK of nothing, and the flight goes again at once" {
+test "records under keys not held yet are answered by an ACK of nothing, and the flight goes again at once" {
     // A small MTU spreads the server's flight over datagrams; the first, with the ServerHello, is
     // lost, so what follows is under keys the client does not have.
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .mtu = 300, .drop_server = &.{1} });
@@ -867,7 +867,7 @@ test "C8 records under keys not held yet are answered by an ACK of nothing, and 
     try carriesData(pair);
 }
 
-test "C8 a client key held elsewhere signs through SignRequest.signWith, DTLS 1.3 and 1.2" {
+test "a client key held elsewhere signs through SignRequest.signWith, DTLS 1.3 and 1.2" {
     // A driver that signs away from the handshake (a worker thread, a key in another process):
     // the client's credential has no key, and each sign request is answered with the key the
     // driver holds. DTLS 1.2 asks for the transcript hash signed (`prehashed`).
@@ -881,7 +881,7 @@ test "C8 a client key held elsewhere signs through SignRequest.signWith, DTLS 1.
     }
 }
 
-test "C8 setTiming rescales the running retransmission timer" {
+test "setTiming rescales the running retransmission timer" {
     // A caller tuning the timer to its path (RFC 9147 section 5.8.2 leaves the timer values to the
     // implementation): a running wait becomes the new first wait times the doublings so far,
     // counted from when it started; a wait already past makes the flight due at once.
@@ -920,7 +920,7 @@ test "C8 setTiming rescales the running retransmission timer" {
     try expect.equal(std.Io.Duration.fromMilliseconds(250), client.timing.initial);
 }
 
-test "C8 a client goes on for as many retransmissions as its timing names, 255 of them too, then gives up" {
+test "a client goes on for as many retransmissions as its timing names, 255 of them too, then gives up" {
     for ([_]u8{ 0, 1, 255 }) |limit| {
         var lonely = try Datagram.client(gpa, .{ .identity = .none, .verify = .none, .timing = .{ .initial = .fromMilliseconds(100), .max = .fromSeconds(1), .retransmissions = limit } });
         defer lonely.deinit();
@@ -937,7 +937,7 @@ test "C8 a client goes on for as many retransmissions as its timing names, 255 o
     }
 }
 
-test "C8 the longest waits a timing names are armed on the caller's clock" {
+test "the longest waits a timing names are armed on the caller's clock" {
     const longest: Datagram.Timing = .{ .initial = .max, .max = .max };
     var lonely = try Datagram.client(gpa, .{ .identity = .none, .verify = .none, .timing = longest });
     defer lonely.deinit();
@@ -952,7 +952,7 @@ test "C8 the longest waits a timing names are armed on the caller's clock" {
     try std.testing.expect(lonely.timeout().?.compare(.gt, now));
 }
 
-test "C8 setTiming rescales a waiting ACK" {
+test "setTiming rescales a waiting ACK" {
     // An ACK waits a quarter of the retransmission wait: a new first wait moves it with the rest
     // (BoGo's DTLS-Retransmit-PartialProgress-Server-SetTimeout).
     var t = try ticketsAndKeys();
@@ -968,7 +968,7 @@ test "C8 setTiming rescales a waiting ACK" {
     try expect.equal(@as(i96, 50 * std.time.ns_per_ms), pair.client.dtls.timeout().?.nanoseconds - pair.now.nanoseconds);
 }
 
-test "C8 an ACK in the clear makes a flight go again at most once a timer period" {
+test "an ACK in the clear makes a flight go again at most once a timer period" {
     // The server's flight never reaches the client.
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .drop_server = &.{ 1, 2 } });
     defer pair.deinit();
@@ -985,7 +985,7 @@ test "C8 an ACK in the clear makes a flight go again at most once a timer period
     for (datagrams[1..]) |count| try expect.equal(@as(usize, 0), count);
 }
 
-test "C8 an ACK in the clear names plaintext records only" {
+test "an ACK in the clear names plaintext records only" {
     // A retry request forces a plaintext flight of one record: the client's ACK of it in the
     // clear stops its retransmission (BoGo's DTLS-Retransmit-Server-ACK* scripts ACK a retry
     // request so).
@@ -1032,7 +1032,7 @@ test "C8 an ACK in the clear names plaintext records only" {
     try std.testing.expect(full.server.dtls.timeout() != null);
 }
 
-test "C8 a retransmission leaves out the fragments an ACK covered" {
+test "a retransmission leaves out the fragments an ACK covered" {
     // RFC 9147 section 7.2. The server's flight spreads over small datagrams and its third is
     // lost; the client ACKs the rest, and what goes again is about the lost datagram's bytes, not
     // the messages it cut whole.
@@ -1060,7 +1060,7 @@ test "C8 a retransmission leaves out the fragments an ACK covered" {
     try carriesData(pair);
 }
 
-test "C8 part of the peer's next flight acknowledges ours in DTLS 1.3, and not in DTLS 1.2" {
+test "part of the peer's next flight acknowledges ours in DTLS 1.3, and not in DTLS 1.2" {
     // RFC 9147 section 7.1. After a retry request DTLS 1.3 is settled: X25519MLKEM768's share
     // spreads the ServerHello over small datagrams and all but its first are lost. The client's
     // hello goes no more; at a quarter of the wait an ACK in the clear names what came.
@@ -1166,7 +1166,7 @@ test "F161 catalogue_dtls13_message_seq_never_wraps (after message 0xffff nothin
     try expect.failure(error.MessageSequenceExhausted, pair.server.dtls.keyUpdate(false));
 }
 
-test "C8 after the peer's key update its old epoch is still read for four minutes" {
+test "after the peer's key update its old epoch is still read for four minutes" {
     // RFC 9147 section 8: records of an older epoch SHOULD still be processed; a reordering path
     // brings them after the first under the new keys.
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only });
@@ -1257,7 +1257,7 @@ test "F160 catalogue_dtls_authenticated_fragment_refused (a malformed or oversiz
     };
 }
 
-test "C8 DTLS 1.3 connection IDs on request, spare and immediate" {
+test "DTLS 1.3 connection IDs on request, spare and immediate" {
     const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "client", .server_cid = "server" });
     defer pair.deinit();
     try pair.run();
@@ -1310,7 +1310,7 @@ test "a request for connection IDs is answered by fewer than it asks for, or non
     try carriesData(pair);
 }
 
-test "C8 connection ID messages: only after an agreement that allows them, and a request at a time" {
+test "connection ID messages: only after an agreement that allows them, and a request at a time" {
     {
         const pair = try Pair.init(gpa, .{ .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_cid = "c", .server_cid = "s" });
         defer pair.deinit();
@@ -1347,7 +1347,7 @@ test "C8 connection ID messages: only after an agreement that allows them, and a
     }
 }
 
-test "C8 a flight puts each epoch's messages in one record per datagram, and fills each datagram it leaves" {
+test "a flight puts each epoch's messages in one record per datagram, and fills each datagram it leaves" {
     // RFC 9147 section 5.5: a record may carry several handshake messages; one DTLS 1.3 record
     // per epoch and datagram spends one header and tag, and a datagram is left only when no byte
     // more of the next message fits (BoGo holds a shim to thirteen bytes: a fragment header and
@@ -1395,7 +1395,7 @@ test "C8 a flight puts each epoch's messages in one record per datagram, and fil
     }
 }
 
-test "C8 after the handshake the ACK goes first, then the post-handshake flights in the order they were made, the tickets in one record" {
+test "after the handshake the ACK goes first, then the post-handshake flights in the order they were made, the tickets in one record" {
     // Each ticket is a flight of its own, in whichever slot is free; they go in creation order,
     // and in one record, as fragments of one epoch do.
     var t = try ticketsAndKeys();
@@ -1422,7 +1422,7 @@ test "C8 after the handshake the ACK goes first, then the post-handshake flights
     try expect.equal(@as(?u64, 1), record);
 }
 
-test "C8 post-handshake messages are ACKed a quarter of the first retransmission wait later, together" {
+test "post-handshake messages are ACKed a quarter of the first retransmission wait later, together" {
     // RFC 9147 section 7.1 leaves the delay to the implementation; BoringSSL's is a quarter of
     // its first retransmission wait, and its test runner refuses an ACK it is not waiting for.
     var t = try ticketsAndKeys();
@@ -1443,7 +1443,7 @@ test "C8 post-handshake messages are ACKed a quarter of the first retransmission
     try std.testing.expect(pair.client.dtls.timeout() == null);
 }
 
-test "C8 a repeated flight is answered once, at its last message, however its records come" {
+test "a repeated flight is answered once, at its last message, however its records come" {
     // A DTLS 1.2 server's final flight has no timer: it goes again when the client's final flight
     // does (RFC 6347 section 4.2.4). It went again for each repeated message, so a flight of
     // several asked for several answers (BoGo's DTLS-Retransmit-Client-Basic-TLS12 counts them).
@@ -1472,7 +1472,7 @@ test "C8 a repeated flight is answered once, at its last message, however its re
     try expect.equal(@as(usize, 1), answers);
 }
 
-test "C8 a hello of any size comes again with the longest cookie of a HelloVerifyRequest" {
+test "a hello of any size comes again with the longest cookie of a HelloVerifyRequest" {
     // Protocol names fill the hello past the 4 KiB its buffer starts at.
     var names: [16][255]u8 = undefined;
     var alpn: [names.len][]const u8 = undefined;
@@ -1513,7 +1513,7 @@ const Group = @import("../crypto/Group.zig").Group;
 /// name is one of those.
 const public_name = "public.example.org";
 
-test "C8 ECH over DTLS 1.3 accepted however the server meets its client: a stateless cookie, a validated path, an unproven one" {
+test "ECH over DTLS 1.3 accepted however the server meets its client: a stateless cookie, a validated path, an unproven one" {
     var keys: EchKeys = undefined;
     try keys.init(1, 7, public_name);
     defer keys.deinit();
@@ -1531,7 +1531,7 @@ test "C8 ECH over DTLS 1.3 accepted however the server meets its client: a state
     }
 }
 
-test "C8 ECH over DTLS 1.3, accepted or GREASE, with a connection ID of any length offered" {
+test "ECH over DTLS 1.3, accepted or GREASE, with a connection ID of any length offered" {
     var keys: EchKeys = undefined;
     try keys.init(5, 3, public_name);
     defer keys.deinit();
@@ -1546,7 +1546,7 @@ test "C8 ECH over DTLS 1.3, accepted or GREASE, with a connection ID of any leng
     };
 }
 
-test "C8 ECH over DTLS 1.3 accepted across a retry request asking for a group, stateless or the association's own, and with a small MTU" {
+test "ECH over DTLS 1.3 accepted across a retry request asking for a group, stateless or the association's own, and with a small MTU" {
     var keys: EchKeys = undefined;
     try keys.init(2, 9, public_name);
     defer keys.deinit();
@@ -1565,7 +1565,7 @@ test "C8 ECH over DTLS 1.3 accepted across a retry request asking for a group, s
     }
 }
 
-test "C8 ECH over DTLS 1.3 rejected: the client ends with ech_required after its flight and keeps the retry configs" {
+test "ECH over DTLS 1.3 rejected: the client ends with ech_required after its flight and keeps the retry configs" {
     var stale: EchKeys = undefined;
     try stale.init(3, 1, public_name);
     defer stale.deinit();
@@ -1597,7 +1597,7 @@ test "C8 ECH over DTLS 1.3 rejected: the client ends with ech_required after its
     };
 }
 
-test "C8 ECH GREASE over DTLS 1.3 changes nothing, and a server with keys serves a client without ECH" {
+test "ECH GREASE over DTLS 1.3 changes nothing, and a server with keys serves a client without ECH" {
     var keys: EchKeys = undefined;
     try keys.init(5, 3, public_name);
     defer keys.deinit();

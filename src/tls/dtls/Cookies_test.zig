@@ -93,7 +93,7 @@ test "F80 catalogue_dtls_client_random_cookie_and_amplification: a cookie is ans
     }
 }
 
-test "C8 a rotated cookie key keeps the previous one's cookies, not older ones" {
+test "a rotated cookie key keeps the previous one's cookies, not older ones" {
     var cookies = try keyed();
     defer cookies.deinit();
     const now: std.Io.Timestamp = .fromNanoseconds(5000 * std.time.ns_per_s);
@@ -114,7 +114,7 @@ test "C8 a rotated cookie key keeps the previous one's cookies, not older ones" 
     try expect.failure(error.InvalidKey, cookies.rotate(@splat(0)));
 }
 
-test "C8 the cookie check answers only first-epoch hellos and keeps nothing" {
+test "the cookie check answers only first-epoch hellos and keeps nothing" {
     var cookies = try keyed();
     defer cookies.deinit();
     var out: [4096]u8 = undefined;
@@ -144,7 +144,7 @@ fn firstFragment(record: []u8, keep: usize) []u8 {
     return record[0 .. Record.header12 + 12 + keep];
 }
 
-test "C8 a first hello in fragments: a DTLS 1.2 server answers its first fragment, a DTLS 1.3 one drops it" {
+test "a first hello in fragments: a DTLS 1.2 server answers its first fragment, a DTLS 1.3 one drops it" {
     var cookies = try keyed();
     defer cookies.deinit();
     const now: std.Io.Timestamp = .fromNanoseconds(1000 * std.time.ns_per_s);

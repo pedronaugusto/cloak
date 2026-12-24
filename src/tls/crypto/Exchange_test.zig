@@ -12,7 +12,7 @@ fn fill(buffer: []u8, seed: u8) void {
     for (buffer, 0..) |*byte, i| byte.* = seed +% @as(u8, @truncate(i *% 7));
 }
 
-test "C2 exchange X25519 agrees with an independent peer and rejects a low-order share" {
+test "exchange X25519 agrees with an independent peer and rejects a low-order share" {
     var entropy: [32]u8 = undefined;
     fill(&entropy, 3);
     var share = try Exchange.Share.init(.x25519, &entropy);
@@ -61,7 +61,7 @@ test "F43 catalogue_hybrid_share_order_and_implicit_rejection (the hybrid share 
     } else |err| try expect.equal(error.WeakKey, err);
 }
 
-test "C2 exchange P-256 and P-384 agree with std and reject invalid points" {
+test "exchange P-256 and P-384 agree with std and reject invalid points" {
     inline for (.{ .{ Group.p256, ecdh.P256 }, .{ Group.p384, ecdh.P384 } }) |pair| {
         var entropy: [pair[1].scalar_length]u8 = undefined;
         fill(&entropy, 21);
@@ -83,14 +83,14 @@ test "C2 exchange P-256 and P-384 agree with std and reject invalid points" {
     }
 }
 
-test "C2 exchange entropy length and scalar range are checked" {
+test "exchange entropy length and scalar range are checked" {
     try expect.failure(error.InvalidEntropy, Exchange.Share.init(.x25519, &@as([31]u8, @splat(1))));
     try expect.failure(error.InvalidEntropy, Exchange.Share.init(.p256, &@as([32]u8, @splat(0))));
     try expect.failure(error.InvalidEntropy, Exchange.Share.init(.p256, &@as([32]u8, @splat(0xff))));
     try expect.failure(error.InvalidEntropy, Exchange.Share.init(.p384, &@as([48]u8, @splat(0xff))));
 }
 
-test "C2 exchange erases the private half" {
+test "exchange erases the private half" {
     var entropy: [32]u8 = undefined;
     fill(&entropy, 1);
     var share = try Exchange.Share.init(.x25519, &entropy);
@@ -100,7 +100,7 @@ test "C2 exchange erases the private half" {
     try std.testing.expect(std.mem.find(u8, std.mem.asBytes(&share), &secret) == null);
 }
 
-test "C2 exchange agreement matches a symmetric peer for random entropy" {
+test "exchange agreement matches a symmetric peer for random entropy" {
     try shakedown.check(std.testing.allocator, {}, symmetric, .{ .cases = 24, .seed = 0xec11 });
 }
 fn symmetric(_: void, case: *shakedown.Case) !void {
@@ -115,7 +115,7 @@ fn symmetric(_: void, case: *shakedown.Case) !void {
     try expect.equalSlices(u8, &expected, agreed.bytes());
 }
 
-test "C2 exchange server response agrees with the client share for every group" {
+test "exchange server response agrees with the client share for every group" {
     inline for (comptime std.enums.values(Group)) |group| {
         var client_entropy: [Exchange.entropyLength(group)]u8 = undefined;
         fill(&client_entropy, 11);
@@ -192,7 +192,7 @@ fn nistLayout(comptime group: Group, comptime G: type, comptime K: type) !void {
     try expect.equalSlices(u8, response.agreed.bytes(), mirrored.bytes());
 }
 
-test "C10 exchange SecP256r1MLKEM768 and SecP384r1MLKEM1024 put the ECDH value first, in the share and the secret" {
+test "exchange SecP256r1MLKEM768 and SecP384r1MLKEM1024 put the ECDH value first, in the share and the secret" {
     try nistLayout(.secp256r1_mlkem768, ecdh.P256, MlKem);
     try nistLayout(.secp384r1_mlkem1024, ecdh.P384, MlKem1024);
 }
@@ -267,7 +267,7 @@ fn pureLayout(comptime group: Group, comptime K: type) !void {
     try expect.failure(error.InvalidShare, Exchange.respond(group, &bad, &respond_entropy));
 }
 
-test "C10 exchange MLKEM768 and MLKEM1024: the encapsulation key, the ciphertext and the secret alone" {
+test "exchange MLKEM768 and MLKEM1024: the encapsulation key, the ciphertext and the secret alone" {
     try pureLayout(.mlkem768, MlKem);
     try pureLayout(.mlkem1024, MlKem1024);
 }

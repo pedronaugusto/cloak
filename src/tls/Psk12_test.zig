@@ -48,7 +48,7 @@ fn exportsMatch(duo: *Duo) !void {
     try expect.equalSlices(u8, &a, &b);
 }
 
-test "C10 TLS 1.2 PSK: CCM_8 and CCM authenticate both ends by the key alone, with no group" {
+test "TLS 1.2 PSK: CCM_8 and CCM authenticate both ends by the key alone, with no group" {
     for ([_]Suite{ .psk_aes_128_ccm_8, .psk_aes_128_ccm }) |suite| for ([_][]const u8{ &key16, &key64 }) |secret| {
         const psk = key12("coap-device", secret);
         var table: Table = .{ .entries = &.{psk} };
@@ -73,7 +73,7 @@ test "C10 TLS 1.2 PSK: CCM_8 and CCM authenticate both ends by the key alone, wi
     };
 }
 
-test "C10 TLS 1.2 PSK: the server's order decides between a key and a certificate" {
+test "TLS 1.2 PSK: the server's order decides between a key and a certificate" {
     const psk = key12("dual", &key16);
     var table: Table = .{ .entries = &.{psk} };
     // The client offers both kinds; a server with a credential and keys picks by its own list.
@@ -164,7 +164,7 @@ test "F95 catalogue_psk12_identity_probe_and_offline_guess: a key's version, len
     try std.testing.expect((duo.server.info().?.external_psk == null) and held.queries == 1 and held.last.?.version == .tls13);
 }
 
-test "C10 TLS 1.2 PSK: a session on a key keeps no ticket at either end" {
+test "TLS 1.2 PSK: a session on a key keeps no ticket at either end" {
     var cache = try SessionCache.init(gpa, .{});
     defer cache.deinit();
     var keys = try TicketKeys.init(gpa, .{});
@@ -184,7 +184,7 @@ test "C10 TLS 1.2 PSK: a session on a key keeps no ticket at either end" {
     try expect.equal(0, cache.count());
 }
 
-test "C10 DTLS 1.2 PSK: CoAP's PSK profile, over a cookie exchange, with loss" {
+test "DTLS 1.2 PSK: CoAP's PSK profile, over a cookie exchange, with loss" {
     const psk = key12("coap-node", &key16);
     var table: Table = .{ .entries = &.{psk} };
     for ([_]Suite{ .psk_aes_128_ccm_8, .psk_aes_128_ccm }) |suite| for ([_]u16{ 0, 200 }) |loss| {
@@ -202,7 +202,7 @@ test "C10 DTLS 1.2 PSK: CoAP's PSK profile, over a cookie exchange, with loss" {
     };
 }
 
-test "C10 DTLS 1.3 PSK-DHE through the datagram carrier, with a server holding keys alone" {
+test "DTLS 1.3 PSK-DHE through the datagram carrier, with a server holding keys alone" {
     const psk: Psk.External = .{ .identity = "node-13", .secret = &(key16 ++ key16) };
     var table: Table = .{ .entries = &.{psk} };
     const pair = try Pair.init(gpa, .{ .client_suites = &.{.aes_128_ccm_sha256}, .server_suites = &.{.aes_128_ccm_sha256}, .client_psks = &.{psk}, .server_psk = &table.lookup, .psk_only = true });

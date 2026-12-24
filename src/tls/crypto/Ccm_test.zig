@@ -103,7 +103,7 @@ test "AES-CCM_8 is not a truncated CCM tag: the tag length is in the first block
     }
 }
 
-test "C8 AES-CCM seals and opens in place, and a flipped bit anywhere fails and leaves the ciphertext" {
+test "AES-CCM seals and opens in place, and a flipped bit anywhere fails and leaves the ciphertext" {
     const A = ccm.Aes128Ccm;
     const key: [16]u8 = @splat(0x11);
     const nonce: [12]u8 = @splat(0x22);

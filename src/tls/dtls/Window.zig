@@ -60,7 +60,7 @@ pub fn reconstruct(self: *const Window, low: u64, bits: u6) u64 {
     return candidate;
 }
 
-test "C8 the replay window admits new records once and nothing it has slid past" {
+test "the replay window admits new records once and nothing it has slid past" {
     var window: Window = .{};
     try std.testing.expect(window.fresh(5));
     window.mark(5);
@@ -80,7 +80,7 @@ test "C8 the replay window admits new records once and nothing it has slid past"
     try std.testing.expect(!window.fresh(399));
 }
 
-test "C8 a truncated record number is read as the nearest one past the highest" {
+test "a truncated record number is read as the nearest one past the highest" {
     var window: Window = .{};
     try expect.equal(@as(u64, 3), window.reconstruct(3, 16));
     window.mark(0xfffe);

@@ -24,7 +24,7 @@ fn exportsMatch(duo: *Duo) !void {
     try expect.equalSlices(u8, &a, &b);
 }
 
-test "C10 delegated credentials: a server proves possession with its credential's key" {
+test "delegated credentials: a server proves possession with its credential's key" {
     const duo = try connect(.{ .server_delegated = true, .client_accept_delegated = true });
     defer duo.deinit();
     const info = duo.client.info().?;
@@ -35,7 +35,7 @@ test "C10 delegated credentials: a server proves possession with its credential'
     try expect.equalSlices(u8, "dc", try duo.echo(&duo.client, &duo.server, "dc", &out));
 }
 
-test "C10 delegated credentials: the certificate's key signs for a client that does not take one, or once it is not valid" {
+test "delegated credentials: the certificate's key signs for a client that does not take one, or once it is not valid" {
     inline for (.{
         Duo.Options{ .server_delegated = true },
         // Expired, or more than seven days left to run: the server keeps it back.
@@ -51,7 +51,7 @@ test "C10 delegated credentials: the certificate's key signs for a client that d
     }
 }
 
-test "C10 delegated credentials: a client authenticates with its credential, both ends delegating" {
+test "delegated credentials: a client authenticates with its credential, both ends delegating" {
     for ([_]@import("handshake/Server.zig").Auth{ .required, .optional }) |auth| {
         const duo = try connect(.{ .client_auth = auth, .client_cert = true, .client_delegated = true, .server_accept_delegated = true, .server_delegated = true, .client_accept_delegated = true });
         defer duo.deinit();
@@ -67,7 +67,7 @@ test "C10 delegated credentials: a client authenticates with its credential, bot
     try std.testing.expect(server.peer_authenticated and !server.delegated_credential);
 }
 
-test "C10 delegated credentials: options that cannot hold one are refused" {
+test "delegated credentials: options that cannot hold one are refused" {
     // Taking one needs full verification and TLS 1.3.
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_accept_delegated = true, .client_verify_none = true }));
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_accept_delegated = true, .client_max = .tls12 }));
@@ -118,7 +118,7 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (delegation: r
     }
 }
 
-test "C10 delegated credentials: a credential that signs only through its delegated credential is offered only to a client that takes it" {
+test "delegated credentials: a credential that signs only through its delegated credential is offered only to a client that takes it" {
     // RFC 9345's server that never holds the certificate's key: without a delegated credential
     // the client can take, the credential is passed over for the next.
     {

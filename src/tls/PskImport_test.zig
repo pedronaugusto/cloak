@@ -35,7 +35,7 @@ fn connect(options: Duo.Options) !*Duo {
     return duo;
 }
 
-test "C10 an imported key authenticates both ends under either hash, whatever the hash it is imported with" {
+test "an imported key authenticates both ends under either hash, whatever the hash it is imported with" {
     for ([_]Psk.Hash{ .sha256, .sha384 }) |import_hash| {
         for ([_][]const @import("crypto/Suite.zig").Suite{ &.{.aes_128_gcm_sha256}, &.{.aes_256_gcm_sha384} }) |server_suites| {
             const psk: Psk.External = .{ .identity = "device-7", .secret = &key, .hash = import_hash, .imported = .{ .context = "app" } };
@@ -53,7 +53,7 @@ test "C10 an imported key authenticates both ends under either hash, whatever th
     }
 }
 
-test "C10 an imported key is never taken as a plain one, a plain key never as imported, and the context binds" {
+test "an imported key is never taken as a plain one, a plain key never as imported, and the context binds" {
     const imported: Psk.External = .{ .identity = "device-7", .secret = &key, .imported = .{ .context = "app" } };
     const plain: Psk.External = .{ .identity = "device-7", .secret = &key };
     const elsewhere: Psk.External = .{ .identity = "device-7", .secret = &key, .imported = .{ .context = "other app" } };
@@ -73,7 +73,7 @@ test "C10 an imported key is never taken as a plain one, a plain key never as im
     }
 }
 
-test "C10 a client offers its keys in order and the server takes the first it knows" {
+test "a client offers its keys in order and the server takes the first it knows" {
     const first: Psk.External = .{ .identity = "old", .secret = &key };
     const second: Psk.External = .{ .identity = "new", .secret = &other, .imported = .{} };
     var table: Table = .{ .entries = &.{second} };
@@ -83,7 +83,7 @@ test "C10 a client offers its keys in order and the server takes the first it kn
     try std.testing.expectEqualStrings("new", duo.server.info().?.external_psk.?);
 }
 
-test "C10 after a retry the client offers the chosen hash's identities alone" {
+test "after a retry the client offers the chosen hash's identities alone" {
     // The server's one group is none the client shares a key for, and its one suite is
     // SHA-384's: the second hello keeps the imported key's SHA-384 offer and drops the plain
     // SHA-256 key, so the server's index counts the second hello's list.
@@ -99,7 +99,7 @@ test "C10 after a retry the client offers the chosen hash's identities alone" {
     try expect.equal(1, table.imported_queries);
 }
 
-test "C10 an imported key over DTLS 1.3 is derived for DTLS 1.3" {
+test "an imported key over DTLS 1.3 is derived for DTLS 1.3" {
     const psk: Psk.External = .{ .identity = "sensor", .secret = &key, .imported = .{} };
     var table: Table = .{ .entries = &.{psk} };
     const pair = try DatagramPair.init(gpa, .{ .client_psks = &.{psk}, .server_psk = &table.lookup, .client_min = .tls13 });
@@ -113,7 +113,7 @@ test "C10 an imported key over DTLS 1.3 is derived for DTLS 1.3" {
     try expect.equal(0xfefc, Psk.ImportedIdentity.parse(identity).?.protocol);
 }
 
-test "C10 an ImportedIdentity reads back exactly, and other bytes read as a plain identity" {
+test "an ImportedIdentity reads back exactly, and other bytes read as a plain identity" {
     var wire: [64]u8 = undefined;
     const written = (Psk.ImportedIdentity{ .identity = "id", .context = "ctx", .protocol = 0x0304, .kdf = 2 }).write(&wire);
     try expect.equalSlices(u8, "\x00\x02id\x00\x03ctx\x03\x04\x00\x02", written);
@@ -130,14 +130,14 @@ test "C10 an ImportedIdentity reads back exactly, and other bytes read as a plai
     try expect.equal(null, Psk.ImportedIdentity.parse("device-7"));
 }
 
-test "C10 an offered identity whose lengths are near their maximum reads as a plain identity" {
+test "an offered identity whose lengths are near their maximum reads as a plain identity" {
     try expect.equal(null, Psk.ImportedIdentity.parse("\xff\xff\x00\x00"));
     try expect.equal(null, Psk.ImportedIdentity.parse("\xff\xfe\x00\x00"));
     try expect.equal(null, Psk.ImportedIdentity.parse("\x00\x01i\xff\xff\x00\x00"));
     try expect.equal(null, Psk.ImportedIdentity.parse("\x00\x01i\xff\xfa\x00\x00"));
 }
 
-test "C10 the client's keys are checked: an imported key is TLS 1.3's and not a password, at most four keys, one TLS 1.2 key" {
+test "the client's keys are checked: an imported key is TLS 1.3's and not a password, at most four keys, one TLS 1.2 key" {
     const bad = [_]Psk.External{
         .{ .identity = "x", .secret = &key, .version = .tls12, .imported = .{} },
         .{ .identity = "x", .secret = key[0..15], .imported = .{} },
@@ -149,7 +149,7 @@ test "C10 the client's keys are checked: an imported key is TLS 1.3's and not a 
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_psks = &.{ key12, key12 } }));
 }
 
-test "C10 an imported key's derivation and binder match values computed apart (RFC 9258 section 5)" {
+test "an imported key's derivation and binder match values computed apart (RFC 9258 section 5)" {
     // Computed with Python's hmac and hashlib from RFC 9258 section 5 and RFC 8446 section 7.1,
     // not with cloak: an EPSK of 32 bytes 0x5a, identity "device-7", context "app".
     const epsk: [32]u8 = @splat(0x5a);

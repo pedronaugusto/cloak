@@ -6,7 +6,7 @@ fn fields(key: *const [32]u8, ticket: []const u8, expires: i64) SessionCache.Fie
     return .{ .key = key, .ticket = ticket, .suite = .aes_128_gcm_sha256, .secret = &@as([32]u8, @splat(1)), .age_add = 7, .received_ms = 0, .expires = expires, .origin = 0, .auth_expires = expires, .authenticated = true };
 }
 
-test "C5 session cache: newest first, used once, expired dropped, bounded per key" {
+test "session cache: newest first, used once, expired dropped, bounded per key" {
     var cache = try SessionCache.init(std.testing.allocator, .{ .per_key = .fromRaw(2) });
     defer cache.deinit();
     const a: [32]u8 = @splat(1);
@@ -27,7 +27,7 @@ test "C5 session cache: newest first, used once, expired dropped, bounded per ke
     try expect.equal(@as(usize, 0), cache.count());
 }
 
-test "C5 a session cache whose store sequence is spent keeps no more tickets" {
+test "a session cache whose store sequence is spent keeps no more tickets" {
     var cache = try SessionCache.init(std.testing.allocator, .{});
     defer cache.deinit();
     const a: [32]u8 = @splat(1);
@@ -44,7 +44,7 @@ test "C5 a session cache whose store sequence is spent keeps no more tickets" {
     try expect.equalSlices(u8, "one", taken.entry.ticket);
 }
 
-test "C5 session cache bounds entries and bytes and clears" {
+test "session cache bounds entries and bytes and clears" {
     var cache = try SessionCache.init(std.testing.allocator, .{ .max_entries = .fromRaw(3), .per_key = .fromRaw(4) });
     defer cache.deinit();
     var key: [32]u8 = @splat(0);
@@ -70,7 +70,7 @@ test "C5 session cache bounds entries and bytes and clears" {
     try expect.equal(@as(usize, 1), small.count());
 }
 
-test "C5 a session cache full of small tickets makes room for the longest one, displacing the oldest" {
+test "a session cache full of small tickets makes room for the longest one, displacing the oldest" {
     // Room for the longest ticket and little more, full of the shortest: every one it displaces
     // gives back little more than an entry's own record.
     const bytes = 2 * (@sizeOf(SessionCache.Entry) + SessionCache.max_ticket);

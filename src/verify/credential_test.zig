@@ -1,4 +1,5 @@
-//! Independent C1 credential review regression. The verifier ship owns only this test.
+//! The credential owners' keys and key derivation, checked by the verifier's own signatures and by
+//! published vectors.
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const Rsa = @import("../credentials/Rsa.zig");
@@ -8,7 +9,7 @@ const Algorithm = @import("../certificate/Algorithm.zig");
 const Kdf = @import("../credentials/Kdf.zig");
 const EdKey = @import("../credentials/EdKey.zig");
 const testdata = @import("testdata");
-test "credential review a key with composite factors releases no wrong signature" {
+test "a key with composite factors releases no wrong signature" {
     // Its numbers agree (n = pq, the CRT congruences) but p and q are not prime: the parse
     // checks agreement, and the private operation refuses any signature the public key rejects.
     var material: Rsa.Key = undefined;
@@ -35,7 +36,7 @@ test "credential review a key with composite factors releases no wrong signature
     try std.testing.expect(released <= 32);
 }
 
-test "credential review owned Ed expansion matches RFC8032 public key" {
+test "an Ed25519 seed expands to the public key of RFC 8032's vector" {
     // RFC 8032 7.1's first vector: a published seed, nothing to erase.
     var seed: [32]u8 = undefined;
     _ = try std.fmt.hexToBytes(&seed, "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
@@ -47,7 +48,7 @@ test "credential review owned Ed expansion matches RFC8032 public key" {
     try expect.equalSlices(u8, &expected, key[32..64]);
 }
 
-test "credential review owned PBKDF2 long password all hashes and partial blocks" {
+test "PBKDF2 takes a password longer than a block, with every hash, and gives part of a block" {
     // Synthetic public inputs only: the std oracle does not promise scratch erasure.
     const password: [200]u8 = @splat(0x61);
     inline for (.{ std.crypto.hash.Sha1, std.crypto.hash.sha2.Sha256, std.crypto.hash.sha2.Sha384, std.crypto.hash.sha2.Sha512 }, .{ std.crypto.auth.hmac.HmacSha1, std.crypto.auth.hmac.sha2.HmacSha256, std.crypto.auth.hmac.sha2.HmacSha384, std.crypto.auth.hmac.sha2.HmacSha512 }) |Hash, Hmac| {
