@@ -18,8 +18,6 @@ const Pbe = @import("Pbe.zig");
 const EdKey = @import("EdKey.zig");
 const mldsa = @import("../crypto/mldsa.zig");
 pub const Material = union(enum) { rsa: Rsa.Key, p256: Ec(p256), p384: Ec(p384), p521: Ec(p521), ed25519: Ed25519Key, mldsa: MlDsa, x25519: X25519Key };
-/// A P-521 key: the scalar d at the curve's width (66 bytes), and the public point it derives,
-/// SEC 1 uncompressed.
 /// An EC key on one of cloak's curves: the scalar d at the curve's width and the public point it
 /// derives, SEC 1 uncompressed.
 pub fn Ec(comptime curve: type) type {
@@ -137,7 +135,7 @@ fn parseDer(bytes: []const u8, options: Options, out: *Material) ParseError!void
     var r = (try Der.single(bytes, 0x30)).reader();
     const version = try Der.number((try r.expect(2)).value);
     return switch (r.peek() orelse return error.InvalidKey) {
-        0x30 => if (version == 0) pkcs8(&r, options, out) else error.InvalidKey,
+        0x30 => if (version <= 1) pkcs8(&r, version == 1, options, out) else error.InvalidKey,
         2 => if (version == 0) rsaKey(bytes, out) else error.InvalidKey,
         4 => if (version == 1) sec1(bytes, null, out) else error.InvalidKey,
         else => error.InvalidKey,
@@ -149,7 +147,9 @@ fn rsaKey(bytes: []const u8, out: *Material) ParseError!void {
     out.* = .{ .rsa = undefined };
     try Rsa.parse(bytes, &out.rsa);
 }
-fn pkcs8(r: *Der.Reader, options: Options, out: *Material) ParseError!void {
+/// The rest of a PKCS#8 key after its version (RFC 5958 section 2): version 1 (`paired`) holds the
+/// public key too, which must be the one the private key makes; version 0 holds none.
+fn pkcs8(r: *Der.Reader, paired: bool, options: Options, out: *Material) ParseError!void {
     @setRuntimeSafety(true);
     var algorithm = (try r.expect(0x30)).reader();
     const id = (try algorithm.expect(6)).value;
@@ -160,8 +160,31 @@ fn pkcs8(r: *Der.Reader, options: Options, out: *Material) ParseError!void {
     if (r.peek() == 0xa0) {
         try attributes((try r.next()).value);
     }
+    const public = if (paired) try Der.octetBits((try r.expect(0x81)).value) else null;
     try r.finish();
     try validate(key, options);
+    try private(id, parameter, key, out);
+    if (public) |p| if (!try isPublic(out, p)) return error.InvalidKey;
+}
+/// Whether `bytes`, a subjectPublicKey, is `material`'s public half.
+fn isPublic(material: *const Material, bytes: []const u8) ParseError!bool {
+    @setRuntimeSafety(true);
+    switch (material.*) {
+        .rsa => |*k| {
+            var r = (try Der.single(bytes, 0x30)).reader();
+            const modulus = try Der.integer((try r.expect(2)).value);
+            const exponent = try Der.integer((try r.expect(2)).value);
+            try r.finish();
+            return std.mem.eql(u8, modulus, k.n[0..k.size]) and std.mem.eql(u8, exponent, k.e[0..k.exponent_size]);
+        },
+        inline .p256, .p384, .p521, .x25519 => |*k| return std.mem.eql(u8, bytes, &k.public),
+        .ed25519 => |*k| return std.mem.eql(u8, bytes, k.public()),
+        .mldsa => |*k| return std.mem.eql(u8, bytes, k.publicKey()),
+    }
+}
+/// The private key of algorithm `id`, in the form its own document gives it.
+fn private(id: []const u8, parameter: ?Der.Element, key: []const u8, out: *Material) ParseError!void {
+    @setRuntimeSafety(true);
     if (std.mem.eql(u8, id, oid_rsa)) {
         if (parameter) |p| if (p.tag != 5 or p.value.len != 0) return error.InvalidKey;
         return rsaKey(key, out);

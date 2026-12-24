@@ -38,6 +38,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   snapshot of the system's policy asks the system on the calling task and then trusts its own roots, as `tls.Session`
   does. `verify.indexed` and `types.Request` are for a caller that keeps generations and tokens.
 - `types.RealMilliseconds`: a calendar instant in whole milliseconds, beside `types.RealSeconds`.
+- `PrivateKey.parse` reads a PKCS#8 key that carries its public key (RFC 5958's version 1, as RFC 8410 shows for
+  Ed25519); a public key that is not the one the private key makes is `error.InvalidKey`.
 
 ### Changed
 

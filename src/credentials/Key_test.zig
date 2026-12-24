@@ -3,6 +3,7 @@ const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const PrivateKey = @import("../PrivateKey.zig");
 const Pem = @import("Pem.zig");
+const Der = @import("../wire/Der.zig");
 const testdata = @import("testdata");
 test "credential key formats match modern certificate public keys" {
     @setRuntimeSafety(true);
@@ -108,6 +109,70 @@ test "credential PEM key after the EC parameters openssl ecparam -genkey writes"
     try rejectKey(error.InvalidKey, PrivateKey.parse(std.testing.allocator, parameters, .{}));
     const cut = "-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMB\n-----END EC PARAMETERS-----\n";
     try rejectKey(error.InvalidDer, PrivateKey.parse(std.testing.allocator, cut ++ testdata.file("credentials/testdata/p256.sec1.pem"), .{}));
+}
+
+test "credential PKCS8 keys may carry their public key, which must be the one they make" {
+    @setRuntimeSafety(true);
+    const gpa = std.testing.allocator;
+    // RFC 8410 section 10.3's Ed25519 key: an attribute, then the public key.
+    const pem =
+        \\-----BEGIN PRIVATE KEY-----
+        \\MHICAQEwBQYDK2VwBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/HU++CXqI9EdVhC
+        \\oB8wHQYKKoZIhvcNAQkJFDEPDA1DdXJkbGUgQ2hhaXJzgSEAGb9ECWmEzf6FQbrB
+        \\Z9w7lshQhqowtrbLDFw4rXAxZuE=
+        \\-----END PRIVATE KEY-----
+        \\
+    ;
+    const key = try PrivateKey.parse(gpa, pem, .{});
+    defer key.deinit();
+    var info: [PrivateKey.max_public_key_info]u8 = undefined;
+    const spki = key.publicKeyInfo(&info);
+    const public = "\x19\xbf\x44\x09\x69\x84\xcd\xfe\x85\x41\xba\xc1\x67\xdc\x3b\x96\xc8\x50\x86\xaa\x30\xb6\xb6\xcb\x0c\x5c\x38\xad\x70\x31\x66\xe1";
+    try expect.equalSlices(u8, public, spki[spki.len - 32 ..]);
+
+    // Every kind of key, its own PKCS#8 given version 1 and the public key its certificate would hold.
+    const Builder = @import("../wire/Builder.zig");
+    for ([_]?PrivateKey.Kind{ null, .p256, .p384, .p521, .ed25519, .mldsa44, .x25519 }) |kind| {
+        const own = if (kind) |k|
+            try PrivateKey.generate(gpa, std.testing.io, k)
+        else
+            try PrivateKey.parse(gpa, testdata.file("credentials/testdata/rsa.pkcs1.pem"), .{});
+        defer own.deinit();
+        const own_spki = own.publicKeyInfo(&info);
+        var fields = (try Der.single(own_spki, 0x30)).reader();
+        _ = try fields.expect(0x30);
+        const bits = try Der.octetBits((try fields.expect(3)).value);
+        var plain = try own.pkcs8(gpa);
+        defer plain.deinit(gpa);
+        const body = (try Der.single(plain.expose(), 0x30)).value;
+        const Case = enum { paired, other, version0, missing };
+        for (std.enums.values(Case)) |case| {
+            var b = Builder.init(gpa);
+            defer b.deinit();
+            const outer = try b.open(0x30);
+            try b.small(if (case == .version0) 0 else 1);
+            try b.raw(body[3..]); // past the version
+            if (case != .missing) {
+                const published = try std.mem.concat(gpa, u8, &.{ "\x00", bits });
+                defer gpa.free(published);
+                if (case == .other) published[published.len - 1] ^= 1;
+                try b.element(0x81, published);
+            }
+            try b.close(outer);
+            var built = b.take();
+            defer built.deinit(gpa);
+            switch (case) {
+                .paired => {
+                    const read = try PrivateKey.parse(gpa, built.expose(), .{});
+                    defer read.deinit();
+                    var again: [PrivateKey.max_public_key_info]u8 = undefined;
+                    try expect.equalSlices(u8, own_spki, read.publicKeyInfo(&again));
+                },
+                .other => try rejectKey(error.InvalidKey, PrivateKey.parse(gpa, built.expose(), .{})),
+                .version0, .missing => try rejectKey(error.InvalidDer, PrivateKey.parse(gpa, built.expose(), .{})),
+            }
+        }
+    }
 }
 
 // The unencrypted RFC 8410 seed is a public dummy fixture, not a deployed key.
@@ -267,7 +332,6 @@ fn freeKept() void {
 test "C10 private keys from their components: the same key as parsed, and every check a parse makes" {
     @setRuntimeSafety(true);
     const gpa = std.testing.allocator;
-    const Der = @import("../wire/Der.zig");
     defer freeKept();
     // RSA: the eight numbers of an RSAPrivateKey, as a JWK carries them.
     var rsa_block = try pemDer(testdata.file("credentials/testdata/rsa.pkcs1.pem"));
@@ -342,7 +406,6 @@ test "C10 private keys from their components: the same key as parsed, and every 
 test "P-521 private keys: SEC 1 and PKCS#8 read to one key, its SubjectPublicKeyInfo OpenSSL's, its components checked" {
     @setRuntimeSafety(true);
     const certificate = @import("../certificate.zig");
-    const Der = @import("../wire/Der.zig");
     const gpa = std.testing.allocator;
     const pkcs8 = try PrivateKey.parse(gpa, testdata.file("credentials/testdata/p521.pkcs8.pem"), .{});
     defer pkcs8.deinit();

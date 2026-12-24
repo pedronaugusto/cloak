@@ -292,6 +292,9 @@ NUL-terminated empty BMPString, or no bytes); the one the MAC verifies is the on
 opened with. A file without a MAC is refused unless the caller opts out: decrypting
 unauthenticated ciphertext would hand padding verdicts to whoever wrote the file.
 
+An unencrypted key is PKCS#8 in either version (RFC 5958): version 1 carries the public key
+beside the private one, and is refused unless it is the one the private key makes.
+
 Password-based decryption has one owner, `credentials/Pbe.zig`, shared with encrypted PKCS#8:
 PBES2 (PBKDF2 over HMAC-SHA-1/-2, AES-CBC or DES-EDE3-CBC) and PKCS#12's PBE (appendix B's KDF
 over SHA-1; 3DES, two-key 3DES, RC2-128, RC2-40). RC2 is read only, for the certificates Windows

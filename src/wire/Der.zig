@@ -116,7 +116,6 @@ pub fn oid(bytes: []const u8) Error!void {
     }
     if (!begin) return error.InvalidDer;
 }
-/// Validate constructed contents, canonical primitive representations and SET ordering.
 /// The size of a tag and the definite length of `len` content bytes.
 pub fn headerLength(len: usize) usize {
     if (len < 0x80) return 2;
@@ -140,6 +139,7 @@ pub fn header(out: []u8, at: usize, tag: u8, len: usize) usize {
     return at + 2 + bytes;
 }
 
+/// Validate constructed contents, canonical primitive representations and SET ordering.
 pub fn validate(bytes: []const u8, limits: Limits) Error!void {
     @setRuntimeSafety(true);
     if (limits.depth > 64) return error.DerLimit; // Recursive parser stack has a hard ceiling.
