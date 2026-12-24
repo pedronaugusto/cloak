@@ -30,6 +30,10 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   key's public half again for each connection.
 - `certificates.template.NameConstraints.critical` is gone: the extension is always written critical, as every verifier
   asks, cloak's among them. Drop the field; with `false`, `certificates.issue` returned `error.InvalidCertificate`.
+- `tls.dtls.Datagram.write` takes at most what a datagram of `mtu` holds, as `writeLimit` now says, and refuses more
+  with `error.InvalidLength`: both ignored the MTU they are documented to keep to. Split what you send, or raise the
+  MTU with `setMtu` to what your path carries, up to 16 KiB.
+- `tls.dtls.Datagram.Error` has `MtuTooSmall`.
 
 ### Added
 
@@ -113,6 +117,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - A DTLS 1.2 association that has sent its last record ends, with `error.RecordLimit` and an alert to the peer, where
   it stayed `connected` with no way to close it. The last 16 records of a key are kept from application data, for the
   alert, ACKs and DTLS 1.3's KeyUpdate.
+- A peer's connection ID that leaves a datagram of `tls.dtls.Datagram`'s MTU no room for a record ends the association
+  with `error.MtuTooSmall`: the handshake stood still with no error and no timer. `setMtu` refuses an MTU that small,
+  and a spare connection ID that long is discarded.
 
 ## [0.25.3] - 2026-12-22
 

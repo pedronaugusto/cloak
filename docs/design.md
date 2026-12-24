@@ -338,8 +338,8 @@ every size against `fromIntegers`, std's primality and std's m^d.
 
 `PrivateKey.pkcs8(gpa)` writes the key as a PrivateKeyInfo, which `parse` reads back: RSA's
 RSAPrivateKey from the numbers the key holds (d is kept for it), EC with its public point,
-Ed25519 and X25519 as RFC 8410, ML-DSA's expanded key. The DER builder (`wire/Builder.zig`)
-writes into an aegis `SecretBytes`, so a key's encoding leaves no unerased copy as it grows,
+Ed25519 and X25519 as RFC 8410, ML-DSA's seed, or its expanded key when
+the seed is not known. The DER builder (`wire/Builder.zig`) writes into an aegis `SecretBytes`, so a key's encoding leaves no unerased copy as it grows,
 and hands it over as one; a certificate's bytes, public, are copied out.
 
 `certificates.issue` writes and signs what a `Template` says about a subject key, self-signed
@@ -1541,9 +1541,9 @@ record whose plaintext would pass this end's limit is record_overflow on a strea
 record's length before any decryption (its body less the tag and TLS 1.2's explicit nonce);
 DTLS drops it, as section 4 allows and as it drops any record it cannot take. Declined early
 data a server skips is not checked: it is skipped unopened. In DTLS the limit stands beside the
-MTU: a handshake fragment and an ACK fit both, and `Datagram.write` refuses plaintext past
-`writeLimit`. DTLS 1.2 records with a connection ID carry their content type inside, as DTLS
-1.3 records do, and count it. Resumption negotiates the limit anew, as every handshake does.
+MTU: a handshake fragment, an ACK and what one `Datagram.write` takes (`writeLimit`) fit both.
+DTLS 1.2 records with a connection ID carry their content type inside, as DTLS 1.3 records do,
+and count it. Resumption negotiates the limit anew, as every handshake does.
 
 Under a kernel record layer (C9) the write direction takes the peer's limit as
 TLS_TX_MAX_PAYLOAD_LEN (Linux 6.18; the limit less TLS 1.3's content type), set before the keys:
@@ -1707,7 +1707,8 @@ data is one record per datagram (`write`), and what `receive` opened is read in 
   peer's ID (DTLS 1.2's tls12_cid records with RFC 9146's additional data, DTLS 1.3's C bit),
   and a protected record arriving without this end's own (or with one when none was agreed) is
   dropped, though it would authenticate in the other form (RFC 9146 section 3). An empty ID in a
-  direction means none on those records. A record does not say its ID's length, so the IDs an
+  direction means none on those records, and one that leaves a datagram of this end's MTU no room
+  for a record ends the association (`MtuTooSmall`). A record does not say its ID's length, so the IDs an
   end hands out all have its own's length; `connectionIdOf` reads it off a datagram for the
   caller's lookup before any association is involved. DTLS 1.3's NewConnectionId and
   RequestConnectionId are the carrier's, never the engine's: they are accepted only after the

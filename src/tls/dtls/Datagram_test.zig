@@ -324,6 +324,53 @@ test "a DTLS 1.2 association ends at its record limit, with an alert, and a DTLS
     try carriesData(updating);
 }
 
+test "one write fits one datagram of the MTU, both versions, with a connection ID and without" {
+    for (both_versions) |list| for ([_]?[]const u8{ null, "cid-1" }) |cid| {
+        const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .client_cid = cid, .server_cid = cid });
+        defer pair.deinit();
+        try pair.run();
+        const bytes: [2048]u8 = @splat('z');
+        var out: [2048]u8 = undefined;
+        for ([_]u16{ 1200, 1400, 256 }) |mtu| {
+            try pair.client.dtls.setMtu(mtu);
+            const limit = pair.client.dtls.writeLimit();
+            const record = try pair.client.dtls.write(bytes[0..limit], &out);
+            try expect.equal(@as(usize, mtu), record.len);
+            try pair.server.dtls.receive(record, pair.now);
+            try expect.equalSlices(u8, bytes[0..limit], pair.server.dtls.read().?);
+            try expect.failure(error.InvalidLength, pair.client.dtls.write(bytes[0 .. limit + 1], &out));
+        }
+    };
+}
+
+test "a peer's connection ID that leaves a datagram no room for a record ends the association at once, or is passed over as a spare" {
+    const long: [Record.max_cid]u8 = @splat('c');
+    for (both_versions) |list| {
+        const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .admission = .validated, .mtu = 256, .client_cid = &long, .server_cid = "s" });
+        defer pair.deinit();
+        try expect.failure(error.MtuTooSmall, pair.run());
+        try expect.equal(@as(?Datagram.Error, error.MtuTooSmall), pair.server.dtls.failure());
+    }
+    // An MTU that would leave the agreed one no room is refused, and the association goes on.
+    const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "c", .server_cid = &long });
+    defer pair.deinit();
+    try pair.run();
+    try expect.failure(error.InvalidOptions, pair.client.dtls.setMtu(256));
+    try carriesData(pair);
+    // Spares as long, for a client whose MTU has none of the room.
+    const narrow = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "c", .server_cid = "s" });
+    defer narrow.deinit();
+    try narrow.run();
+    narrow.settle = true;
+    try narrow.client.dtls.setMtu(256);
+    narrow.server.dtls.own_cid_len = Record.max_cid;
+    try narrow.server.dtls.newConnectionIds(&.{&long}, .spare);
+    narrow.server.dtls.own_cid_len = 1;
+    try narrow.run();
+    try expect.equal(@as(usize, 0), narrow.client.dtls.spareConnectionIds());
+    try carriesData(narrow);
+}
+
 const Datagram = @import("Datagram.zig");
 const both_versions = [_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} };
 

@@ -212,6 +212,8 @@ pub const Error = Client.Error || Record.SealError || error{
     NoConnectionIds,
     /// The peer asked for connection IDs while its last request was still unanswered.
     TooManyConnectionIdsRequested,
+    /// The peer's connection ID leaves a datagram of this end's MTU no room for a record.
+    MtuTooSmall,
     /// This end sent message 0xffff, the last message_seq (RFC 9147 section 5.2): it has none
     /// left for another handshake message (F161).
     MessageSequenceExhausted,
@@ -228,7 +230,8 @@ const max_readable = 32;
 /// The last records of a write epoch, which application data never takes: the alert that ends the
 /// association goes under them, and in DTLS 1.3 ACKs and the KeyUpdate that replaces the epoch.
 const held_back = 16;
-/// Spare connection IDs kept from the peer; more are discarded (RFC 9147 section 9).
+/// Spare connection IDs kept from the peer; more, and those too long for a record at this end's
+/// MTU, are discarded (RFC 9147 section 9).
 const max_spare_cids = 4;
 /// A NewConnectionId hands out at most this many.
 pub const max_new_cids = 8;
@@ -882,14 +885,23 @@ fn drainEngine(self: *Datagram) Error!void {
 
 /// The hellos' agreement on connection IDs, read from the engine when the first keys arrive: the
 /// hellos are processed by then, and no record before them carries a connection ID.
-fn learnCids(self: *Datagram) void {
+fn learnCids(self: *Datagram) Error!void {
     @setRuntimeSafety(true);
     if (self.cids_known) return;
     self.cids_known = true;
     const peer = self.hs.peerConnectionId() orelse return;
+    if (!self.fits(peer.len, self.mtu)) return error.MtuTooSmall;
     @memcpy(self.peer_cid[0..peer.len], peer);
     self.peer_cid_len = @intCast(peer.len); // a vector<0..255>
     self.cids_agreed = true;
+}
+
+/// Whether a datagram of `mtu` bytes holds a record with a connection ID of `cid` bytes and at
+/// least a byte of a handshake message in it.
+fn fits(self: *const Datagram, cid: usize, mtu: u16) bool {
+    // DTLS 1.2's longest: the explicit nonce of GCM and CCM and a whole tag.
+    const overhead = if (self.dtls13()) Record.overhead13(cid) else Record.overhead12(.aes_128_gcm, cid);
+    return overhead + 12 + 1 <= mtu;
 }
 
 /// The connection ID this end's protected records carry: the peer's, when agreed.
@@ -904,7 +916,7 @@ fn receiveCidLen(self: *const Datagram) usize {
 
 fn installSecret(self: *Datagram, direction: Flight.Direction, epoch: Flight.Epoch, traffic: *const Flight.Traffic) Error!void {
     @setRuntimeSafety(true);
-    self.learnCids();
+    try self.learnCids();
     const number: u64 = switch (epoch) {
         .initial => unreachable, // the engine installs no plaintext keys
         .handshake => 2,
@@ -923,7 +935,7 @@ fn installSecret(self: *Datagram, direction: Flight.Direction, epoch: Flight.Epo
 
 fn install12(self: *Datagram, direction: Flight.Direction, keys: *const Flight.Keys12) Error!void {
     @setRuntimeSafety(true);
-    self.learnCids();
+    try self.learnCids();
     switch (direction) {
         .read => claim(&self.readers, 1).init12(keys.cipher, keys.keyBytes(), keys.ivBytes()),
         .write => {
@@ -956,6 +968,12 @@ fn eraseAll(slots: *[3]?Record.Epoch) void {
         e.deinit();
         slot.* = null;
     };
+}
+
+/// The write keys of epoch `number`, to read.
+fn writer(self: *const Datagram, number: u64) ?*const Record.Epoch {
+    for (&self.writers) |*slot| if (slot.*) |*e| if (e.number == number) return e;
+    return null;
 }
 
 fn find(slots: *[3]?Record.Epoch, number: u64) ?*Record.Epoch {
@@ -1160,16 +1178,14 @@ fn overLimit(self: *const Datagram, keys: *const Record.Epoch, body_len: usize) 
 fn sealLimit(self: *const Datagram, epoch: u64) usize {
     // Plaintext records are cut to the peer's limit too, once it is known (`Connection.sealLimit`).
     if (epoch == 0) return RecordLimits.content(self.record_limits.send, false);
-    const keys = for (&self.writers) |*slot| {
-        if (slot.*) |*e| if (e.number == epoch) break e;
-    } else return Record.max_content;
+    const keys = self.writer(epoch) orelse return Record.max_content;
     return RecordLimits.content(self.record_limits.send, keys.version == .dtls13 or self.sendCid().len != 0);
 }
 
-/// The most plaintext one `write` takes: 2^14 bytes, or fewer under the peer's record_size_limit
-/// (RFC 8449). The MTU bounds it too: the record is the whole of a datagram.
+/// The most plaintext one `write` takes: what a datagram of the MTU holds beside the record's
+/// header, connection ID and tag, or fewer under the peer's record_size_limit (RFC 8449).
 pub fn writeLimit(self: *const Datagram) usize {
-    return self.sealLimit(self.write_current);
+    return @min(self.sealLimit(self.write_current), self.mtu -| self.recordOverhead(self.write_current));
 }
 
 fn onRecord(self: *Datagram, next: Record.Split, now: std.Io.Timestamp) Error!void {
@@ -1653,9 +1669,10 @@ fn onCidMessage(self: *Datagram, kind: u8, body: []const u8, epoch: u64) Error!v
         list = list[1 + @as(usize, len) ..];
         count += 1;
         if (first and usage == .immediate) {
+            if (!self.fits(len, self.mtu)) return error.MtuTooSmall;
             @memcpy(self.peer_cid[0..len], cid);
             self.peer_cid_len = len;
-        } else if (self.spare_cid_count < max_spare_cids) {
+        } else if (self.spare_cid_count < max_spare_cids and self.fits(len, self.mtu)) {
             const i = self.spare_cid_count;
             @memcpy(self.spare_cids[i][0..len], cid);
             self.spare_cid_lens[i] = len;
@@ -2101,9 +2118,9 @@ fn nextPlainSequence(self: *Datagram) error{RecordLimit}!u64 {
 }
 
 /// What a record of `epoch` adds around its content.
-fn recordOverhead(self: *Datagram, epoch: u64) usize {
+fn recordOverhead(self: *const Datagram, epoch: u64) usize {
     if (epoch == 0) return Record.header12;
-    const keys = find(&self.writers, epoch) orelse return Record.header12 + 64;
+    const keys = self.writer(epoch) orelse return Record.header12 + 64;
     return switch (keys.version) {
         .dtls13 => Record.overhead13(self.sendCid().len),
         .dtls12 => Record.overhead12(keys.cipher, self.sendCid().len),
@@ -2165,7 +2182,8 @@ fn alertDatagram(self: *Datagram, level: u8, alert: Alert, epoch: u64, out: []u8
     };
 }
 
-/// Seals `plaintext` as one application record, the whole of a datagram, into `out`. At the end of
+/// Seals `plaintext`, at most `writeLimit` bytes, as one application record, the whole of a
+/// datagram, into `out`. At the end of
 /// its records a DTLS 1.2 association fails with `RecordLimit`; a DTLS 1.3 one, whose key update
 /// comes long before, returns it until the peer has acknowledged that update.
 pub fn write(self: *Datagram, plaintext: []const u8, out: []u8) Error![]u8 {
@@ -2189,9 +2207,13 @@ pub fn write(self: *Datagram, plaintext: []const u8, out: []u8) Error![]u8 {
 }
 
 /// Sets the largest datagram from now on, as the path's MTU changes (RFC 9147 section 4.4): a
-/// flight being sent or resent is cut anew from its cached messages, never from what went before.
+/// flight being sent or resent is cut anew from its cached messages, never from what went before,
+/// and `writeLimit` follows it. `InvalidOptions`: below 256, past 16 KiB, or too small for a record
+/// with a connection ID of the peer's this end sends with or holds.
 pub fn setMtu(self: *Datagram, mtu: u16) InitError!void {
     if (mtu < min_mtu or mtu > max_mtu) return error.InvalidOptions;
+    if (self.cids_agreed and !self.fits(self.peer_cid_len, mtu)) return error.InvalidOptions;
+    for (self.spare_cid_lens[0..self.spare_cid_count]) |len| if (!self.fits(len, mtu)) return error.InvalidOptions;
     self.mtu = mtu;
 }
 
