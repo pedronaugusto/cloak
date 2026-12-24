@@ -130,6 +130,7 @@ pub fn issue(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Certi
 /// Writes and signs a PKCS#10 certification request for `key`'s public half saying `template`.
 pub fn request(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Request, key: PrivateKey, algorithm: ?Algorithm.Signature) Error![]u8 {
     @setRuntimeSafety(true);
+    if (template.key_usage) |usage| if (!identity.usageFits(key.publicKey(), @as(u9, @bitCast(usage)))) return error.InvalidTemplate;
     var spki_buffer: [PrivateKey.max_public_key_info]u8 = undefined;
     const spki = key.publicKeyInfo(&spki_buffer);
     const chosen = algorithm orelse defaultAlgorithm(key);

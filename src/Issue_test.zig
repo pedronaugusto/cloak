@@ -198,6 +198,8 @@ test "an issuer refuses a key not its certificate's, a certificate that is no CA
         try expect.failure(error.InvalidTemplate, Issue.issue(gpa, io, &enciphers, spki(ed, &ed_buffer), .{ .key = c.middle_key, .certificate = c.middle }));
         const der = try Issue.issue(gpa, io, &enciphers, subject, .{ .key = c.middle_key, .certificate = c.middle });
         gpa.free(der);
+        // Nor does a request ask for one.
+        try expect.failure(error.InvalidTemplate, Issue.request(gpa, io, &.{ .subject = plain.subject, .names = plain.names, .key_usage = usage }, ed, null));
     }
     // An agreement key signs nothing.
     const d: [32]u8 = @splat(7);

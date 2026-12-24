@@ -90,8 +90,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   more than 64 KiB of them, verifies within `max_bytes`.
 - `certificates.issue` refuses, with `error.InvalidTemplate`, name constraints on a certificate that is no CA: every
   verifier refuses the certificate they were written into.
-- `certificates.issue` refuses, with `error.InvalidTemplate`, an encipherment or agreement key usage for an Ed25519 or
-  ML-DSA key: it signed a certificate that every verification then refused.
+- `certificates.issue` and `certificates.request` refuse, with `error.InvalidTemplate`, an encipherment or agreement key
+  usage for an Ed25519 or ML-DSA key: every verification refuses the certificate that states it.
 - A DNS name whose A-label holds a zero-width joiner or non-joiner, as Persian and Sinhala names do, is a name:
   verifying for one, or a certificate that lists one, was `error.InvalidName`.
 - `Trust.addDir` passes over a link that leads to a directory, as it does a directory: it failed the whole load.
