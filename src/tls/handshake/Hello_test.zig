@@ -189,6 +189,9 @@ test "F120 catalogue_unsolicited_extension_unsupported (an extension the client 
     try expect.failure(error.UnsolicitedExtension, H.encrypted(ee.of(57, ""), .{}, false));
     // key_share is the client's own, out of place in EncryptedExtensions.
     try expect.failure(error.InvalidHello, H.encrypted(ee.of(51, ""), .{}, false));
+    // status_request is answered in the Certificate, and certificate_authorities is the hello's own.
+    try expect.failure(error.InvalidHello, H.encrypted(ee.of(5, ""), .{ .request_ocsp = true }, false));
+    try expect.failure(error.InvalidHello, H.encrypted(ee.of(47, ""), .{}, false));
     // A server_name acknowledgement is empty: one with data is out of its range.
     try expect.failure(error.DecodeError, H.encrypted(ee.of(0, "\x00"), .{ .sni = "example.com" }, false));
 }

@@ -1229,7 +1229,7 @@ fn sessionEcho(r: *Reader) ParseError![]const u8 {
 
 /// The extensions cloak implements, in either role: any other is one its hellos never carry.
 fn recognized(id: u16) bool {
-    const known = [_]u16{ 0, 10, 11, 13, 14, 16, 18, 19, 20, 23, 27, 28, 34, 35, 41, 42, 43, 44, 45, 49, 51, 54, 57, 0xfd00, Ech.extension_id, 0xff01 };
+    const known = [_]u16{ 0, 5, 10, 11, 13, 14, 16, 18, 19, 20, 23, 27, 28, 34, 35, 41, 42, 43, 44, 45, 47, 49, 51, 54, 57, 0xfd00, Ech.extension_id, 0xff01 };
     return std.mem.containsAtLeast(u16, &known, 1, &.{id});
 }
 
