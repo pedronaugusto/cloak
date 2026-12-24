@@ -42,7 +42,10 @@ pub fn check(path: []const C.Certificate, now: i64, policy: T.RevocationPolicy, 
     for (evidence.ocsp) |der| {
         bytes = (aegis.int.Checked(usize).init(bytes).add(der.len) catch return error.VerificationLimit).raw();
         if (bytes > 262144) return error.VerificationLimit;
-        const result = try ocsp(path, now, policy, evidence, der);
+        const result = ocsp(path, now, policy, evidence, der) catch |err| {
+            if (err == error.NotApplicableRevocation) continue;
+            return err;
+        };
         covered[result.covered] = true;
         stapled = stapled or result.covered == 0;
         if (scts == null) scts = result.scts;
@@ -317,6 +320,8 @@ fn responsesFor(path: []const C.Certificate, responses: []const u8, now: i64, po
             selected = .{ .covered = index, .expires = deadline(expires, policy), .scts = if (index == 0) scts else null };
         }
     }
+    // A leaf that is its own anchor has no issuer in the path to answer for it.
+    if (path.len == 1) return error.NotApplicableRevocation;
     return selected orelse error.InvalidRevocation;
 }
 fn certId(e: Der.Element, cert: *const C.Certificate, issuer: *const C.Certificate) Error!bool {

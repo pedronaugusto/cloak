@@ -85,6 +85,13 @@ test "a CRL's number is any of up to 20 octets" {
     try expect.failure(error.InvalidRevocation, R.check(&path, Issuer.made, .{}, .{ .crls = &.{crl} }));
 }
 
+test "a leaf trusted as its own anchor is not refused for the OCSP response or CRL of its issuer" {
+    const now = try std.fmt.parseInt(i64, testdata.file("verify/fixtures/vectors/time.txt"), 10);
+    const path = [_]C.Certificate{try C.parse(testdata.file("verify/fixtures/vectors/leaf.der"), .{})};
+    try expect.equal(.not_present, (try R.check(&path, now, .{}, .{ .ocsp = &.{testdata.file("verify/fixtures/vectors/good.ocsp")} })).status);
+    try expect.equal(.not_present, (try R.check(&path, now, .{}, .{ .crls = &.{testdata.file("verify/fixtures/vectors/good.crl")} })).status);
+}
+
 test "revocation work requires a bounded selected path" {
     try expect.failure(error.VerificationLimit, R.check(&.{}, 0, .{}, .{}));
     try expect.equal(.unchecked, (try R.check(&.{}, 0, .{ .mode = .off }, .{})).status);

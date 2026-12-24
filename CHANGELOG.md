@@ -138,6 +138,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   bytes could follow it.
 - A CRL whose number is longer than a `usize` is read, up to the 20 octets RFC 5280 names: with one among the evidence
   every path was refused with `error.DerLimit`.
+- A server's own certificate trusted as its anchor is accepted when the server staples an OCSP response: no certificate
+  of the path issued it, so the response says nothing here, as a CRL does not. It ended with `error.InvalidRevocation`.
 
 ## [0.25.3] - 2026-12-22
 
