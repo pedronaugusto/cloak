@@ -190,6 +190,54 @@ test "credential PKCS#12 keeps the certificates outside the chain in file order,
     for ([_][]const u8{ leaf, inter, root, a, b, c }, p12.certificates) |want, got| try expect.equalSlices(u8, want, got);
 }
 
+test "credential PKCS#12 takes a chain's issuer by its signature among certificates of its name" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    const Issue = @import("Issue.zig");
+    const Template = @import("certificate/Template.zig");
+    const middle: Template.Certificate = .{
+        .subject = .{ .attributes = &.{.{ .common_name = "cloak test intermediate" }} },
+        .not_before = .fromNanoseconds(1_700_000_000 * std.time.ns_per_s),
+        .not_after = .fromNanoseconds(1_900_000_000 * std.time.ns_per_s),
+        .ca = .{},
+        .key_usage = .{ .key_cert_sign = true },
+    };
+    var top = middle;
+    top.subject = .{ .attributes = &.{.{ .common_name = "cloak test root" }} };
+    var end = middle;
+    end.subject = .{ .attributes = &.{.{ .common_name = "cloak test leaf" }} };
+    end.ca = null;
+    end.key_usage = null;
+    var info: [PrivateKey.max_public_key_info]u8 = undefined;
+    const top_key = try PrivateKey.generate(gpa, io, .ed25519);
+    defer top_key.deinit();
+    const top_der = try Issue.issue(gpa, io, &top, top_key.publicKeyInfo(&info), .{ .key = top_key });
+    defer gpa.free(top_der);
+    // One intermediate CA before and after it changed its key: the leaf is of the second.
+    const old_key = try PrivateKey.generate(gpa, io, .ed25519);
+    defer old_key.deinit();
+    const old = try Issue.issue(gpa, io, &middle, old_key.publicKeyInfo(&info), .{ .key = top_key, .certificate = top_der });
+    defer gpa.free(old);
+    const new_key = try PrivateKey.generate(gpa, io, .ed25519);
+    defer new_key.deinit();
+    const new = try Issue.issue(gpa, io, &middle, new_key.publicKeyInfo(&info), .{ .key = top_key, .certificate = top_der });
+    defer gpa.free(new);
+    const key = try PrivateKey.generate(gpa, io, .ed25519);
+    defer key.deinit();
+    const leaf = try Issue.issue(gpa, io, &end, key.publicKeyInfo(&info), .{ .key = new_key, .certificate = new });
+    defer gpa.free(leaf);
+    var written = try key.pkcs8(gpa);
+    defer written.deinit(gpa);
+    for ([_][]const []const u8{ &.{ leaf, old, new, top_der }, &.{ old, top_der, new, leaf } }) |order| {
+        const bytes = try plainFile(written.expose(), order);
+        defer gpa.free(bytes);
+        const p12 = try Pkcs12.parse(gpa, bytes, .{ .require_mac = false });
+        defer p12.deinit();
+        try expect.equal(@as(usize, 3), p12.chain().len);
+        for ([_][]const u8{ leaf, new, top_der, old }, p12.certificates) |want, got| try expect.equalSlices(u8, want, got);
+    }
+}
+
 /// A file of `count` encrypted contents, each an empty SafeContents under PBES2 (PBKDF2 of one
 /// round, AES-128-CBC), without a MAC.
 fn encryptedContents(count: usize) ![]u8 {

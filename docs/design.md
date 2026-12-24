@@ -275,8 +275,9 @@ a byte every 97 changed are each refused, and another root finds no path.
 ## PKCS#12
 
 `Pkcs12.parse` reads a PFX (RFC 7292) into what cloak's owners already take: a `PrivateKey`
-and DER certificates, the key's certificate first, then its issuers by Name in chain order,
-then the file's others in file order. It builds no Identity and no Trust; the caller hands
+and DER certificates, the key's certificate first, then its issuers in chain order (each by its
+Name and the signature it made: a CA given a new key keeps its Name), then the file's others in
+file order. It builds no Identity and no Trust; the caller hands
 `chain()` and the key to `Identity.init`, or a key-less file's certificates to `Trust`.
 
 The walk (`credentials/Pkcs12.zig`) owns the container. BER is normalised to DER once per

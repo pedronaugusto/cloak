@@ -7,12 +7,14 @@ const certificate = @import("certificate.zig");
 const PrivateKey = @import("PrivateKey.zig");
 const walker = @import("credentials/Pkcs12.zig");
 const Pbe = @import("credentials/Pbe.zig");
+const signatures = @import("verify/signature.zig");
 const Pkcs12 = @This();
 
 /// The file's key, if it holds one: released by `deinit`, so `retain` it to keep it longer.
 key: ?PrivateKey,
 /// Every certificate, DER: with a key, the certificate whose public key is the key's first, then
-/// its issuers in chain order, then the file's others in file order; without one, file order.
+/// its issuers in chain order (each by its Name and the signature it made), then the file's others
+/// in file order; without one, file order.
 certificates: []const []const u8,
 /// How many of `certificates` are the key's chain.
 chain_length: usize,
@@ -111,12 +113,12 @@ fn parseFile(gpa: std.mem.Allocator, bytes: []const u8, options: Options) ParseE
         std.mem.rotate([]const u8, found[0 .. leaf + 1], leaf);
         std.mem.rotate(certificate.Certificate, parsed[0 .. leaf + 1], leaf);
         chain_length = 1;
-        // Each issuer by Name, as path building matches them, until a self-issued certificate.
+        // Each issuer in turn, until a self-issued certificate.
         while (true) {
             const current = &parsed[chain_length - 1];
             if (current.selfIssued()) break;
             const next = for (parsed[chain_length..], chain_length..) |*candidate, i| {
-                if (certificate.Name.equal(candidate.subject, current.issuer)) break i;
+                if (issued(candidate, current)) break i;
             } else break;
             // Keep the rest in file order: rotate the issuer to the front of the remainder.
             std.mem.rotate([]const u8, found[chain_length .. next + 1], next - chain_length);
@@ -127,6 +129,15 @@ fn parseFile(gpa: std.mem.Allocator, bytes: []const u8, options: Options) ParseE
     const certificates = try collector.found.toOwnedSlice(gpa);
     collector.parsed.deinit(gpa);
     return .{ .key = collector.held, .certificates = certificates, .chain_length = chain_length, .gpa = gpa };
+}
+
+/// Whether `issuer` issued `cert`: its Name is the one `cert` gives, and its key signed it. A CA
+/// given a new key keeps its Name, so a file may hold both its certificates. An algorithm cloak
+/// does not verify leaves the Name alone to go by.
+fn issued(issuer: *const certificate.Certificate, cert: *const certificate.Certificate) bool {
+    if (!certificate.Name.equal(issuer.subject, cert.issuer)) return false;
+    if (cert.signature_algorithm == .unsupported) return true;
+    return signatures.verifies(issuer.public_key, cert.signature_algorithm, cert.tbs, cert.signature);
 }
 
 /// Whether two parsed public keys are one key: the same kind, parameters and key bytes.
