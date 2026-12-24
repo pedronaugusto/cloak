@@ -225,6 +225,9 @@ const min_mtu = 256;
 const max_mtu = 16 * 1024;
 /// Records of application data `receive` holds for `read` per call.
 const max_readable = 32;
+/// The last records of a write epoch, which application data never takes: the alert that ends the
+/// association goes under them, and in DTLS 1.3 ACKs and the KeyUpdate that replaces the epoch.
+const held_back = 16;
 /// Spare connection IDs kept from the peer; more are discarded (RFC 9147 section 9).
 const max_spare_cids = 4;
 /// A NewConnectionId hands out at most this many.
@@ -2162,7 +2165,9 @@ fn alertDatagram(self: *Datagram, level: u8, alert: Alert, epoch: u64, out: []u8
     };
 }
 
-/// Seals `plaintext` as one application record, the whole of a datagram, into `out`.
+/// Seals `plaintext` as one application record, the whole of a datagram, into `out`. At the end of
+/// its records a DTLS 1.2 association fails with `RecordLimit`; a DTLS 1.3 one, whose key update
+/// comes long before, returns it until the peer has acknowledged that update.
 pub fn write(self: *Datagram, plaintext: []const u8, out: []u8) Error![]u8 {
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();
@@ -2176,6 +2181,7 @@ pub fn write(self: *Datagram, plaintext: []const u8, out: []u8) Error![]u8 {
     };
     const keys = find(&self.writers, self.write_current) orelse return error.NotConnected;
     if (plaintext.len > self.writeLimit()) return error.InvalidLength;
+    if (keys.remaining() <= held_back) return if (keys.version == .dtls12) self.fail(error.RecordLimit) else error.RecordLimit;
     return switch (keys.version) {
         .dtls13 => keys.seal13(.application, plaintext, self.sendCid(), out),
         .dtls12 => keys.seal12(.application, plaintext, self.sendCid(), out),

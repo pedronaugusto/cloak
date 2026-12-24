@@ -295,6 +295,35 @@ test "a closed DTLS association names no time and sends nothing, whatever it sti
     try expect.equal(null, try early.client.dtls.send(&out, early.now.addDuration(.fromSeconds(60))));
 }
 
+test "a DTLS 1.2 association ends at its record limit, with an alert, and a DTLS 1.3 one goes on once its key update is acknowledged" {
+    var out: [2048]u8 = undefined;
+    const classic = try Pair.init(gpa, .{ .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
+    defer classic.deinit();
+    try classic.run();
+    const writer = writeEpoch(&classic.client.dtls, 1);
+    writer.sequence = writer.record_limit - 17;
+    _ = try classic.client.dtls.write("the last", &out);
+    try expect.failure(error.RecordLimit, classic.client.dtls.write("x", &out));
+    try expect.equal(Datagram.Phase.failed, classic.client.dtls.phase());
+    // The peer is told, under the keys, and then they are gone.
+    const alert = (try classic.client.dtls.send(&out, classic.now)).?;
+    try expect.failure(error.PeerAlert, classic.server.dtls.receive(alert, classic.now));
+    for (classic.client.dtls.writers ++ classic.client.dtls.readers) |slot| try std.testing.expect(slot == null);
+
+    const updating = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only });
+    defer updating.deinit();
+    try updating.run();
+    const epoch = writeEpoch(&updating.client.dtls, 3);
+    epoch.sequence = epoch.record_limit - 16;
+    // The server has read those before it: a DTLS 1.3 record names its number's last 16 bits alone.
+    for (&updating.server.dtls.readers) |*slot| if (slot.*) |*keys| if (keys.number == 3) keys.window.mark(epoch.sequence - 1);
+    try expect.failure(error.RecordLimit, updating.client.dtls.write("x", &out));
+    try expect.equal(Datagram.Phase.connected, updating.client.dtls.phase());
+    updating.settle = true;
+    try updating.run();
+    try carriesData(updating);
+}
+
 const Datagram = @import("Datagram.zig");
 const both_versions = [_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} };
 

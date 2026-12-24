@@ -110,6 +110,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   good. It waits as long as a flight and all its retransmissions take (`tls.dtls.Datagram.Timing`).
 - A closed `tls.dtls.Datagram` names no `timeout` and sends nothing more: one closed with an acknowledgement or a
   message still due named a time already past, for as long as it was asked.
+- A DTLS 1.2 association that has sent its last record ends, with `error.RecordLimit` and an alert to the peer, where
+  it stayed `connected` with no way to close it. The last 16 records of a key are kept from application data, for the
+  alert, ACKs and DTLS 1.3's KeyUpdate.
 
 ## [0.25.3] - 2026-12-22
 
