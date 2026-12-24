@@ -803,14 +803,17 @@ fn pushOutput(session: *Session, output: *std.Io.Writer) OpenError!void {
 }
 
 /// What the read half owes the peer, written by the reading task when the write lock is free;
-/// when the writing task holds it, that task writes it (`releaseWrite`).
-fn pushOwed(session: *Session) OpenError!void {
+/// when the writing task holds it, that task writes it (`releaseWrite`). A write that failed, now
+/// or before, has its cause recorded: what is owed can go nowhere, and the read goes on.
+fn pushOwed(session: *Session) std.Io.Cancelable!void {
     @setRuntimeSafety(true);
     var held = session.writing.tryAcquire() orelse return;
     defer session.releaseWrite(&held);
-    // The write that failed has its cause recorded: what is owed can go nowhere, and the read goes on.
     if (session.write_failed) return;
-    try session.pushOutput(held.value().*);
+    session.pushOutput(held.value().*) catch |err| switch (err) {
+        error.Canceled => return error.Canceled,
+        else => session.noteFailure(err),
+    };
 }
 
 /// Lets the write lock go, then takes it back for what the read half came to owe while it was
@@ -897,7 +900,7 @@ fn answerPeer(session: *Session) (ReadError || OpenError)!void {
         else => return session.failRead(err),
     };
     // A KeyUpdate, a post-handshake answer or a warning the read owes the peer.
-    if (session.conn.owes()) session.pushOwed() catch |err| return session.remember(err);
+    if (session.conn.owes()) try session.pushOwed();
 }
 
 /// A read that ends the connection: its cause is recorded, and the peer sent the fatal alert it

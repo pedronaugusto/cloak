@@ -902,14 +902,16 @@ test "C10 session accept asks for a client certificate after the handshake and g
 
 /// A `Loopback` one of whose writes is canceled, as a task's timeout cancels it, after the
 /// transport took some bytes; writes after it would go through.
-fn CanceledWrite(comptime PeerType: type) type {
+fn FailingWrite(comptime PeerType: type) type {
     return struct {
         const Self = @This();
 
         inner: Loopback(PeerType) = undefined,
         writer: std.Io.Writer = .{ .vtable = &.{ .drain = drain }, .buffer = &.{} },
-        /// Bytes still taken before the canceled write; null when no write is.
+        /// Bytes still taken before the write that fails; null when none does.
         takes: ?usize = null,
+        /// What it fails of.
+        fails: anyerror = error.Canceled,
         err: ?anyerror = null,
 
         fn drain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
@@ -917,7 +919,7 @@ fn CanceledWrite(comptime PeerType: type) type {
             const left = self.takes orelse return self.inner.writer.vtable.drain(&self.inner.writer, data, splat);
             if (left == 0) {
                 self.takes = null;
-                self.err = error.Canceled;
+                self.err = self.fails;
                 return error.WriteFailed;
             }
             const n = @min(left, data[0].len);
@@ -948,7 +950,7 @@ test "a transport write that is canceled is the session's last, and the peer's d
     for ([_]usize{ 0, 10 }) |takes| {
         var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{});
         defer peer.deinit();
-        var transport: CanceledWrite(@TypeOf(peer)) = .{};
+        var transport: FailingWrite(@TypeOf(peer)) = .{};
         var transport_read: [4096]u8 = undefined;
         transport.inner.init(&peer, &transport_read, &.{});
         var session: Session = undefined;
@@ -975,6 +977,40 @@ test "a transport write that is canceled is the session's last, and the peer's d
         try peer.send("receipt");
         var line: [8]u8 = undefined;
         try expect.equalSlices(u8, "receipt", line[0..try session.reader().readSliceShort(line[0..7])]);
+    }
+}
+
+test "a read whose own answer is the first the transport refuses still gives the peer's data" {
+    // The peer asks for a certificate, sends its data and is gone: the answer meets a broken pipe.
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    for ([_]anyerror{ error.BrokenPipe, error.Canceled }) |fails| {
+        var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{});
+        defer peer.deinit();
+        var transport: FailingWrite(@TypeOf(peer)) = .{ .fails = fails };
+        var transport_read: [4096]u8 = undefined;
+        transport.inner.init(&peer, &transport_read, &.{});
+        var session: Session = undefined;
+        var read_buffer: [256]u8 = undefined;
+        var write_buffer: [256]u8 = undefined;
+        var settings = options(snapshot);
+        settings.post_handshake_auth = true;
+        try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.inner.reader), transport.writeEnd(), &read_buffer, &write_buffer, settings);
+        defer session.deinit();
+        transport.takes = 0;
+        try peer.requestCertificate("session");
+        try peer.send("receipt");
+        try peer.closeNotify();
+        var line: [8]u8 = undefined;
+        // A cancel is the reading task's to hear; its next read goes on.
+        if (fails == error.Canceled) try expect.failure(error.ReadFailed, session.reader().readSliceShort(&line));
+        try expect.equalSlices(u8, "receipt", line[0..try session.reader().readSliceShort(&line)]);
+        try expect.equal(@as(?anyerror, fails), session.failure());
+        try expect.failure(error.WriteFailed, session.finish());
     }
 }
 

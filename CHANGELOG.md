@@ -122,6 +122,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   and a spare connection ID that long is discarded.
 - A `tls.Session` whose write finds the connection failed, or fails it, hands the transport the alert it sealed: the
   peer saw the transport end with none while `diagnostics` said it was sent.
+- A `tls.Session` read whose own answer to the peer (a post-handshake certificate, a warning) is the first write the
+  transport refuses goes on with what the peer sent, as it does after a write that failed before it.
 
 ## [0.25.3] - 2026-12-22
 
