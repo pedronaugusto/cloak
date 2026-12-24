@@ -91,6 +91,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `Trust.addDir` passes over a link that leads to a directory, as it does a directory: it failed the whole load.
 - `Pkcs12.chain` takes each issuer by its signature as well as its name: a file holding a CA's certificates under an old
   key and a new one could give a chain that proves nothing.
+- `PrivateKey.parse` and `PrivateKey.fromComponents` take an RSA key whose public exponent's top bit is set, 193 or 32771,
+  as a certificate of it is taken.
 
 ## [0.25.3] - 2026-12-22
 

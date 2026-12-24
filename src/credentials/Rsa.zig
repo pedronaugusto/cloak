@@ -94,7 +94,8 @@ pub fn fromIntegers(integers: *const [8][]const u8, out: *Key) Error!void {
     // At least 2048 bits, any length up to 4096: the bounds a public key has.
     // Clz on u8 is at most eight and widens to usize.
     if (n.len * 8 - @as(usize, @clz(n[0])) < 2048) return error.InvalidKey;
-    const exponent = try Der.number(e);
+    // Unsigned, and four bytes at most, checked above.
+    const exponent = std.mem.readVarInt(u32, e, .big);
     if (exponent < 3 or exponent & 1 == 0) return error.InvalidKey;
     // A modulus with the ROCA fingerprint is factorable from the public key (CVE-2017-15361):
     // whoever holds it is not the only one who can sign.
