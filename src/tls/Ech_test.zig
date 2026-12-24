@@ -173,6 +173,13 @@ test "F75 catalogue_ech_rejection_no_target_authority" {
         defer duo.deinit();
         try expect.equalSlices(u8, current.list, duo.client.echRetryConfigs().?);
     }
+    // A client with no name of its own to send: the server acknowledges the outer hello's, the
+    // public name.
+    {
+        const duo = try rejected(&stale, &current, .{ .client_server_name = .none });
+        defer duo.deinit();
+        try expect.equalSlices(u8, current.list, duo.client.echRetryConfigs().?);
+    }
     // A server whose keys are all off the retry list securely disables ECH: authenticated,
     // empty retry configs.
     {

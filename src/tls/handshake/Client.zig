@@ -1788,7 +1788,11 @@ fn onEncrypted(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) Err
     @setRuntimeSafety(true);
     try self.state.advance(.encrypted_extensions, epoch, .parsed, boundary);
     const e = &self.scratch.?.ech;
-    const parsed = try Hello.encrypted(msg, self.options.hello, self.options.ech == .config_list or e.ext.len != 0);
+    // A server that did not take ECH answers the outer hello, whose server_name is the public name
+    // whatever the inner one names.
+    var answered = self.options.hello;
+    if (e.status.current() == .rejected) answered.sni = self.echConfig().?.public_name;
+    const parsed = try Hello.encrypted(msg, answered, self.options.ech == .config_list or e.ext.len != 0);
     if (parsed.ech) |list| switch (e.status.current()) {
         // Retry configurations answer only a hello whose ECH the server did not use.
         .accepted => return error.UnsolicitedExtension,

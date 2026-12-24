@@ -126,6 +126,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   transport refuses goes on with what the peer sent, as it does after a write that failed before it.
 - A `tls.Session` whose random draw is no scalar of P-256 or P-384, one in 2^32 for P-256, draws again: the handshake
   ended with `error.InvalidEntropy`.
+- A client that offers Encrypted Client Hello and has no server name of its own to send (an address as its identity, or
+  `.server_name = .none`) gets the retry configs of a server that could not read its hello: the handshake ended with
+  `error.UnsolicitedExtension`, for the server had acknowledged the public name.
 
 ## [0.25.3] - 2026-12-22
 

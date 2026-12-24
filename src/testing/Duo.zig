@@ -79,6 +79,8 @@ pub const Options = struct {
     server_policy_generation: u64 = 1,
     pins: []const [32]u8 = &.{},
     identity: []const u8 = "example.com",
+    /// The server name the client sends.
+    client_server_name: Connection.ServerName = .identity,
     /// Overrides when the server's verdict on the client's certificate expires, in seconds.
     receipt_expires: ?i64 = null,
     /// Overrides when the client's verdict on the server's certificate expires, in seconds.
@@ -271,6 +273,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Duo {
     errdefer if (self.client_dc) |dc| dc.deinit();
     self.client = try Connection.client(options.client_gpa orelse gpa, .{
         .identity = .{ .dns = options.identity },
+        .server_name = options.client_server_name,
         .verify = if (options.client_raw_pins) |pins| .{ .raw_key = .{ .pins = pins } } else if (options.client_leaf_pins) |pins| .{ .leaf_key = .{ .pins = pins } } else if (options.client_verify_none) .none else .{ .full = .{ .trust_generation = self.snapshot.generation(), .policy_generation = .fromRaw(options.client_policy_generation), .policy = .{ .transparency = options.client_transparency, .revocation = .{ .mode = if (options.client_revocation_off) .off else .if_present } }, .pins = options.pins } },
         .ech = options.client_ech,
         .certificate_compression = options.client_codecs,
