@@ -69,7 +69,59 @@ const Issuer = struct {
         try self.signed(&b, tbs.written());
         return b.toOwnedSlice();
     }
+
+    /// An OCSP response that says `cert` is good.
+    fn ocsp(self: *const Issuer, name: []const u8, cert: *const C.Certificate) ![]u8 {
+        const Sha1 = std.crypto.hash.Sha1;
+        var name_hash: [Sha1.digest_length]u8 = undefined;
+        var key_hash: [Sha1.digest_length]u8 = undefined;
+        Sha1.hash(cert.issuer, &name_hash, .{});
+        Sha1.hash(&self.public, &key_hash, .{});
+        var tbs = Builder.init(std.testing.allocator);
+        defer tbs.deinit();
+        const data = try tbs.open(0x30);
+        try tbs.element(0xa1, name);
+        try tbs.element(0x18, generalized_time);
+        const responses = try tbs.open(0x30);
+        const single = try tbs.open(0x30);
+        const id = try tbs.open(0x30);
+        try tbs.raw("\x30\x09\x06\x05\x2b\x0e\x03\x02\x1a\x05\x00");
+        try tbs.element(0x04, &name_hash);
+        try tbs.element(0x04, &key_hash);
+        try tbs.unsigned(cert.serial);
+        try tbs.close(id);
+        try tbs.element(0x80, "");
+        try tbs.element(0x18, generalized_time);
+        try tbs.close(single);
+        try tbs.close(responses);
+        try tbs.close(data);
+        var b = Builder.init(std.testing.allocator);
+        defer b.deinit();
+        const response = try b.open(0x30);
+        try b.element(0x0a, &.{0});
+        const tagged = try b.open(0xa0);
+        const bytes = try b.open(0x30);
+        try b.element(0x06, "\x2b\x06\x01\x05\x05\x07\x30\x01\x01");
+        const basic = try b.open(0x04);
+        try self.signed(&b, tbs.written());
+        try b.close(basic);
+        try b.close(bytes);
+        try b.close(tagged);
+        try b.close(response);
+        return b.toOwnedSlice();
+    }
 };
+
+test "an OCSP response names the issuer by the bytes of the certificate it answers for" {
+    const issuer = try Issuer.init();
+    var path = try issuer.path();
+    // One name, a UTF8String in the CA's certificate and a PrintableString in the leaf's.
+    path[1].subject = "\x30\x0f\x31\x0d\x30\x0b\x06\x03\x55\x04\x03\x0c\x04Test";
+    path[0].issuer = "\x30\x0f\x31\x0d\x30\x0b\x06\x03\x55\x04\x03\x13\x04Test";
+    const response = try issuer.ocsp(path[1].subject, &path[0]);
+    defer std.testing.allocator.free(response);
+    try expect.equal(.good, (try R.check(&path, Issuer.made, .{ .mode = .required }, .{ .ocsp = &.{response} })).status);
+}
 
 test "a CRL's number is any of up to 20 octets" {
     const issuer = try Issuer.init();

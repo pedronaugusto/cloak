@@ -336,18 +336,21 @@ fn certId(e: Der.Element, cert: *const C.Certificate, issuer: *const C.Certifica
     const serial = try Der.integer((try r.expect(2)).value);
     try r.finish();
     if (!std.mem.eql(u8, serial, cert.serial)) return false;
-    if (std.mem.eql(u8, id, "\x2b\x0e\x03\x02\x1a")) return hashes(std.crypto.hash.Sha1, issuer, name, key);
-    if (std.mem.eql(u8, id, "\x60\x86\x48\x01\x65\x03\x04\x02\x01")) return hashes(std.crypto.hash.sha2.Sha256, issuer, name, key);
+    if (std.mem.eql(u8, id, "\x2b\x0e\x03\x02\x1a")) return hashes(std.crypto.hash.Sha1, cert.issuer, issuer.spki, name, key);
+    if (std.mem.eql(u8, id, "\x60\x86\x48\x01\x65\x03\x04\x02\x01")) return hashes(std.crypto.hash.sha2.Sha256, cert.issuer, issuer.spki, name, key);
     return error.UnsupportedRevocation;
 }
-fn hashes(comptime H: type, issuer: *const C.Certificate, name: []const u8, key: []const u8) Error!bool {
+/// Whether `name` and `key` are the hashes of the issuer the checked certificate names, by the
+/// bytes it names it with (RFC 6960 section 4.1.1), and of its issuer's key: the issuer's own
+/// certificate may spell the name in another string type.
+fn hashes(comptime H: type, issuer_name: []const u8, issuer_spki: []const u8, name: []const u8, key: []const u8) Error!bool {
     @setRuntimeSafety(true);
-    var spki = (try Der.single(issuer.spki, 0x30)).reader();
+    var spki = (try Der.single(issuer_spki, 0x30)).reader();
     _ = try spki.expect(0x30);
     const bytes = try Der.octetBits((try spki.expect(3)).value);
     var n: [H.digest_length]u8 = undefined;
     var k: [H.digest_length]u8 = undefined;
-    H.hash(issuer.subject, &n, .{});
+    H.hash(issuer_name, &n, .{});
     H.hash(bytes, &k, .{});
     return std.mem.eql(u8, name, &n) and std.mem.eql(u8, key, &k);
 }
