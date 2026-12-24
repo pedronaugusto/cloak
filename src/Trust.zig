@@ -269,9 +269,10 @@ fn directory(t: *Trust, io: std.Io, path: []const u8, limits: Limits) AddDirErro
         if (bound.reached(entries, limits.directory_entries)) return error.TrustLimit;
         entries += 1;
         switch (entry.kind) {
-            .file, .sym_link => {},
-            // Some file systems tell no kinds in a listing: what the entry leads to says its own.
-            .unknown => if ((try dir.statFile(io, entry.name, .{ .follow_symlinks = true })).kind != .file) continue,
+            .file => {},
+            // A link may lead to a directory, and some file systems tell no kinds in a listing: what
+            // the entry leads to says its own.
+            .sym_link, .unknown => if ((try dir.statFile(io, entry.name, .{ .follow_symlinks = true })).kind != .file) continue,
             else => continue,
         }
         const pem = try aegis.own.readFile(io, dir, entry.name, t.gpa, .fromRaw(limits.file_bytes.raw()));

@@ -175,7 +175,10 @@ test "trust loads a directory's certificate files and links, whether or not its 
     try tmp.dir.createDirPath(std.testing.io, "nested");
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "nested/second.pem", .data = testdata.file("credentials/testdata/ed25519.cert.pem") });
     const links = builtin.target.os.tag != .windows;
-    if (links) try tmp.dir.symLink(std.testing.io, "nested/second.pem", "second.pem", .{});
+    if (links) {
+        try tmp.dir.symLink(std.testing.io, "nested/second.pem", "second.pem", .{});
+        try tmp.dir.symLink(std.testing.io, "nested", "elsewhere", .{ .is_directory = true });
+    }
     var buffer: [64]u8 = undefined;
     const path = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
     var vtable = std.testing.io.vtable.*;
