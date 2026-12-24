@@ -41,14 +41,15 @@ test "an Ed25519 verification decodes the key alone, and refuses a commitment of
             signature[32..].* = E.mulAdd(&k, &scalar, if (which == 0) &r else &zero);
             var found: [32]u8 = undefined;
             E.mulDoubleBasePublic(&found, &k, &E.decode(key).?.neg(), signature[32..]);
-            if (!std.mem.eql(u8, &found, signature[0..32])) continue;
-            held[which] += 1;
-            var counts: work.Counts = .{};
-            work.observe(&counts);
-            defer work.observe(null);
-            const verdict = S.verify(.{ .ed25519 = key }, .ed25519, &message, &signature);
-            if (which == 0) try verdict else try expect.failure(error.InvalidSignature, verdict);
-            try expect.equal(@as(usize, 1), counts.ed25519_decodings);
+            if (std.mem.eql(u8, &found, signature[0..32])) {
+                held[which] += 1;
+                var counts: work.Counts = .{};
+                work.observe(&counts);
+                defer work.observe(null);
+                const verdict = S.verify(.{ .ed25519 = key }, .ed25519, &message, &signature);
+                if (which == 0) try verdict else try expect.failure(error.InvalidSignature, verdict);
+                try expect.equal(@as(usize, 1), counts.ed25519_decodings);
+            }
         }
     }
     // Each equation held, the last for the odd k among 64.

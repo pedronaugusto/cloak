@@ -36,7 +36,7 @@ test "the walk is right where a sum meets the point it adds, its negative or the
         // doubles; the odd ones between them do not, and small ones start from the identity.
         inline for (1..40) |k| {
             const small = curve.mul(&p, &scalarBytes(curve, k)).affine();
-            const large = curve.mul(&p, &scalarBytes(curve, curve.order - k)).affine();
+            const large = curve.mul(&p, &scalarBytes(curve, curve.order - @as(comptime_int, k))).affine();
             try expect.equalSlices(u8, &small.x.toBytes(), &large.x.toBytes());
             try expect.equalSlices(u8, &small.y.toBytes(), &large.y.neg().toBytes());
         }
@@ -52,13 +52,15 @@ test "the walk is right where a sum meets the point it adds, its negative or the
 
 test "the generator's odd multiples are its odd multiples" {
     inline for (.{ curves[1], curves[2] }, .{ @import("p384/odd.zig").multiples, @import("p521/odd.zig").multiples }) |curve, multiples| {
+        // For the constants, two to an entry, each a loop over its limbs.
+        @setEvalBranchQuota(100_000);
         const one = curve.Jacobian.fromAffine(&curve.generator);
         const two = one.dbl();
         var point = one;
         inline for (multiples) |entry| {
             const affine = point.affine();
-            try expect.equalSlices(u8, &curve.Fe.constant(entry[0]).toBytes(), &affine.x.toBytes());
-            try expect.equalSlices(u8, &curve.Fe.constant(entry[1]).toBytes(), &affine.y.toBytes());
+            try expect.equalSlices(u8, &(comptime curve.Fe.constant(entry[0])).toBytes(), &affine.x.toBytes());
+            try expect.equalSlices(u8, &(comptime curve.Fe.constant(entry[1])).toBytes(), &affine.y.toBytes());
             point = point.addPublic(&two);
         }
     }
