@@ -23,3 +23,11 @@ test "a host name keeps hyphens in a label's third and fourth places" {
     // The label length and edge rules hold for them as for any other.
     for ([_][]const u8{ "ab--.example.com", "--ab.example.com", "ab--cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.example.com" }) |name| try expect.failure(error.InvalidName, N.canonicalDns(name, false));
 }
+
+test "an A-label may hold a zero-width non-joiner or joiner, as Persian and Indic names do" {
+    // UTS 46's own example of each: a Persian name's U+200C, a Sinhala one's U+200D.
+    for ([_][]const u8{ "xn--mgba3gch31f060k.com", "xn--10cl1a0b660p.com" }) |name| {
+        try expect.equalSlices(u8, name, try N.canonicalDns(name, false));
+        try std.testing.expect(N.dnsMatch(name, name));
+    }
+}

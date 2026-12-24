@@ -86,6 +86,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   verifier refuses the certificate they were written into.
 - `certificates.issue` refuses, with `error.InvalidTemplate`, an encipherment or agreement key usage for an Ed25519 or
   ML-DSA key: it signed a certificate that every verification then refused.
+- A DNS name whose A-label holds a zero-width joiner or non-joiner, as Persian and Sinhala names do, is a name:
+  verifying for one, or a certificate that lists one, was `error.InvalidName`.
 
 ## [0.25.3] - 2026-12-22
 

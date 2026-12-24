@@ -207,8 +207,9 @@ pub fn dnsMatch(reference: []const u8, san: []const u8) bool {
     const dot = std.mem.findScalar(u8, ref, '.') orelse return false;
     return std.ascii.eqlIgnoreCase(ref[dot + 1 ..], name[2..]);
 }
-/// Decode enough RFC 3492 to reject malformed A-labels and overflow. IDNA mapping
-/// stays upstream; the decoded label must contain a non-ASCII scalar.
+/// Decode enough RFC 3492 to reject malformed A-labels and overflow; the decoded label must
+/// contain a non-ASCII scalar. Which scalars a label may hold is IDNA's to say, upstream: Persian
+/// and Indic names hold a zero-width joiner or non-joiner (RFC 5892 A.1, A.2).
 fn punycode(input: []const u8) Error!void {
     @setRuntimeSafety(true);
     if (input.len == 0) return error.InvalidName;
@@ -249,7 +250,7 @@ fn punycode(input: []const u8) Error!void {
         }
         bias = base + 36 * delta / (delta + 38);
         n = (aegis.int.Checked(usize).init(n).add(i / length) catch return error.InvalidName).raw();
-        if (n > 0x10ffff or (n >= 0xd800 and n <= 0xdfff) or n == 0x200c or n == 0x200d) return error.InvalidName;
+        if (n > 0x10ffff or (n >= 0xd800 and n <= 0xdfff)) return error.InvalidName;
         i = i % length + 1;
         decoded = true;
     }
