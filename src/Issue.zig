@@ -11,6 +11,7 @@ const Extensions = @import("certificate/Extensions.zig");
 const Builder = @import("wire/Builder.zig");
 const Der = @import("wire/Der.zig");
 const signature = @import("verify/signature.zig");
+const identity = @import("verify/identity.zig");
 const PrivateKey = @import("PrivateKey.zig");
 const Algorithm = certificate.Algorithm;
 
@@ -47,7 +48,8 @@ pub fn defaultAlgorithm(key: PrivateKey) Algorithm.Signature {
 /// SubjectPublicKeyInfo), issued by `issuer`. The DER is the caller's.
 pub fn issue(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Certificate, subject_key: []const u8, issuer: Issuer) Error![]u8 {
     @setRuntimeSafety(true);
-    _ = try certificate.parsePublicKey(subject_key);
+    const subject = try certificate.parsePublicKey(subject_key);
+    if (template.key_usage) |usage| if (!identity.usageFits(subject, @as(u9, @bitCast(usage)))) return error.InvalidTemplate;
     var own_buffer: [PrivateKey.max_public_key_info]u8 = undefined;
     const own_key = issuer.key.publicKeyInfo(&own_buffer);
     // The issuer's Name, its public key's SPKI, and the key identifier the AKI carries.

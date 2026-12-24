@@ -40,16 +40,22 @@ pub fn pins(cert: *const C.Certificate, set: []const [32]u8) Error!void {
     for (set[1..]) |*pin| matches = matches.@"or"(aegis.secret.equal(32, &hash, pin));
     if (!matches.declassify("a pin mismatch is refused")) return error.PinMismatch;
 }
+/// Whether a certificate of `key` may state `usage` (`Extensions.keyUsage`'s bits). A
+/// signature-only key (Ed25519, RFC 8410 section 5; ML-DSA, RFC 9881 section 5) asserts no
+/// encipherment or agreement: keyEncipherment, dataEncipherment, keyAgreement, encipherOnly,
+/// decipherOnly.
+pub fn usageFits(key: C.PublicKey, usage: u16) bool {
+    return switch (key) {
+        .ed25519, .mldsa => usage & 0x19c == 0,
+        else => true,
+    };
+}
 const time_stamping_oid = "\x2b\x06\x01\x05\x05\x07\x03\x08";
 pub fn purpose(cert: *const C.Certificate, desired: T.Purpose, ca: bool) Error!void {
     @setRuntimeSafety(true);
     if (cert.x509(15)) |ku| {
         const usage = try C.Extensions.keyUsage(ku.value);
-        // A signature-only key (Ed25519, RFC 8410 section 5; ML-DSA, RFC 9881 section 5)
-        // asserts no encipherment or agreement: keyEncipherment, dataEncipherment,
-        // keyAgreement, encipherOnly, decipherOnly.
-        const signing_only = cert.public_key == .ed25519 or cert.public_key == .mldsa;
-        if (signing_only and usage & 0x19c != 0) return error.InvalidPurpose;
+        if (!usageFits(cert.public_key, usage)) return error.InvalidPurpose;
         if (!ca and usage & (1 << 5) != 0) {
             const bc = cert.x509(19) orelse return error.InvalidPurpose;
             if (!(try C.Extensions.basic(bc.value)).ca) return error.InvalidPurpose;

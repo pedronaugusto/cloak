@@ -188,6 +188,17 @@ test "an issuer refuses a key not its certificate's, a certificate that is no CA
     nameless.subject = .{ .attributes = &.{} };
     nameless.names = &.{};
     try expect.failure(error.InvalidName, Issue.issue(gpa, io, &nameless, subject, .{ .key = c.middle_key, .certificate = c.middle }));
+    // A key that only signs, stated to encipher or agree: a verifier refuses any certificate of it.
+    var ed = try PrivateKey.generate(gpa, io, .ed25519);
+    defer ed.deinit();
+    var ed_buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+    for ([_]Template.KeyUsage{ .{ .digital_signature = true, .key_encipherment = true }, .{ .digital_signature = true, .key_agreement = true } }) |usage| {
+        var enciphers = plain;
+        enciphers.key_usage = usage;
+        try expect.failure(error.InvalidTemplate, Issue.issue(gpa, io, &enciphers, spki(ed, &ed_buffer), .{ .key = c.middle_key, .certificate = c.middle }));
+        const der = try Issue.issue(gpa, io, &enciphers, subject, .{ .key = c.middle_key, .certificate = c.middle });
+        gpa.free(der);
+    }
     // An agreement key signs nothing.
     const d: [32]u8 = @splat(7);
     var agree = try PrivateKey.fromComponents(gpa, .{ .x25519 = .{ .d = &d } });
