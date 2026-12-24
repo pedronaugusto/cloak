@@ -103,6 +103,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   association does, where it dropped it.
 - `tls.dtls.Datagram.newConnectionIds` answers the peer's request with however many it is given: after fewer than were
   asked for, the peer's next request ended the association with `error.TooManyConnectionIdsRequested`.
+- A `tls.dtls.Datagram` client passes over a warning that comes before the ServerHello, as a stream does, and either
+  end a user_canceled warning: each ended the association with `error.PeerAlert`.
 
 ## [0.25.3] - 2026-12-22
 

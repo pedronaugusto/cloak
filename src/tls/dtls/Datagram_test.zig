@@ -727,6 +727,31 @@ test "F149 catalogue_dtls13_handshake_alert_epoch (a DTLS 1.3 handshake that fai
     try expect.failure(error.PeerAlert, done.server.dtls.receive(late, done.now));
 }
 
+test "a warning before the ServerHello is passed over by a client that takes DTLS 1.2, and user_canceled in either version" {
+    // A DTLS 1.2 server may warn that it does not know the name before its ServerHello (RFC 5246
+    // section 7.2), as OpenSSL does when its application asks for it.
+    const pair = try Pair.init(gpa, .{ .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256} });
+    defer pair.deinit();
+    try pair.serveClient();
+    var unknown_name = "\x15\xfe\xfd\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x01\x70".*;
+    try pair.client.dtls.receive(&unknown_name, pair.now);
+    try pair.run();
+    try expect.equal(suites.Version.tls12, pair.client.dtls.info().?.version);
+    try carriesData(pair);
+    // A client that takes DTLS 1.3 alone knows no warnings.
+    const only13 = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only });
+    defer only13.deinit();
+    try only13.serveClient();
+    try expect.failure(error.PeerAlert, only13.client.dtls.receive(&unknown_name, only13.now));
+    // user_canceled says that a close_notify follows.
+    const done = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only });
+    defer done.deinit();
+    try done.run();
+    var buffer: [64]u8 = undefined;
+    try done.client.dtls.receive(try writeEpoch(&done.server.dtls, 3).seal13(.alert, "\x01\x5a", "", &buffer), done.now);
+    try carriesData(done);
+}
+
 test "C8 records under keys not held yet are answered by an ACK of nothing, and the flight goes again at once" {
     // A small MTU spreads the server's flight over datagrams; the first, with the ServerHello, is
     // lost, so what follows is under keys the client does not have.

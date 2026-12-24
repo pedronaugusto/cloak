@@ -1295,8 +1295,9 @@ fn onAlert(self: *Datagram, body: []const u8) Error!void {
         eraseAll(&self.writers);
         return;
     }
-    // A warning is passed over in DTLS 1.2; every other alert ends the association.
-    if (body[0] == 1 and !self.dtls13() and alert != .close_notify) return;
+    // Passed over as on a stream: a warning where the version has them, which it may before the
+    // ServerHello, and user_canceled in either, whose close_notify follows (RFC 8446 section 6.1).
+    if (body[0] == 1 and (alert == .user_canceled or self.hs.warningsAllowed())) return;
     return error.PeerAlert;
 }
 
