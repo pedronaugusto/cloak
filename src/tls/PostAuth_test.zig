@@ -40,13 +40,14 @@ test "post-handshake auth: a client proves its certificate after the handshake, 
 }
 
 test "post-handshake auth in small records fits the write epoch, a key update making the room" {
-    // Each end seals 64 bytes a record. A request that names an authority takes several records,
-    // and the answer's certificates many more.
+    // Each end seals 64 bytes a record. A request that names many authorities takes more than
+    // seven records, and so do the answer's certificates.
+    const authority = (try certificates.certificate.parse(pki.ca, .{})).subject;
     const duo = try Duo.init(gpa, .{
         .client_cert = true,
         .client_post_auth = true,
         .server_post_auth = true,
-        .server_authorities = &.{&@as([600]u8, @splat('n'))},
+        .server_authorities = &@as([32][]const u8, @splat(authority)),
         .client_max_fragment = 64,
         .server_max_fragment = 64,
         .client_limits = .{ .records = 200 },
