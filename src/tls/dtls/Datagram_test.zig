@@ -170,20 +170,23 @@ test "a server that sent an unproven address all it may names no time that has p
     try pair.serveClient();
     while (try client.send(&out, pair.now)) |datagram| try server.receive(datagram, pair.now);
     try pair.serveServer();
+    // The hello allows the whole answer, and the answer took all it allows.
+    server.received_bytes = 4096;
     while (try server.send(&out, pair.now)) |_| {}
-    // Its answer took the whole allowance; then the hello's first fragment comes again, empty,
-    // which DTLS 1.3 ACKs a while later.
     server.sent_bytes = 3 * server.received_bytes;
+    // Then the hello's first fragment comes again, empty, which DTLS 1.3 ACKs a while later.
     const again: [12]u8 = .{ 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0 };
     var record: [64]u8 = undefined;
     try server.receive(try Record.plaintext(.handshake, 40, &again, &record), pair.now);
     try std.testing.expect(server.ack_at != null);
-    // Each time named lies ahead, and once the flight is due with nothing allowed there is none.
-    while (server.timeout()) |when| {
-        try std.testing.expect(when.nanoseconds > pair.now.nanoseconds);
-        pair.now = when;
-        try std.testing.expect(try server.send(&out, pair.now) == null);
-    }
+    // The time named is the flight's, not the ACK's before it, and once the flight is due with
+    // nothing allowed there is only the end of the wait for the client.
+    const due = server.timeout().?;
+    try expect.equal(pair.now.addDuration(.fromSeconds(1)), due);
+    pair.now = due;
+    try expect.equal(null, try server.send(&out, pair.now));
+    try expect.equal(pair.now.addDuration(.fromSeconds(1 + 2 + 4 + 8 + 16 + 32 + 60 + 60)), server.timeout().?);
+    try expect.equal(null, try server.send(&out, pair.now));
     try expect.equal(Datagram.Phase.handshaking, server.phase());
     try pair.run();
     try carriesData(pair);
@@ -1086,11 +1089,28 @@ test "part of the peer's next flight acknowledges ours in DTLS 1.3, and not in D
     try expect.equal(@as(u8, 1), again[13]);
 }
 
+/// Four waits, of 1, 2, 3 and 3 seconds.
+const short_timing: Datagram.Timing = .{ .initial = .fromSeconds(1), .max = .fromSeconds(3), .retransmissions = 3 };
+
+/// `dtls`, whose peer says nothing more, gives its handshake up when all the waits of `short_timing`
+/// have passed since `from`.
+fn givenUp(dtls: *Datagram, from: std.Io.Timestamp) !void {
+    var out: [2048]u8 = undefined;
+    var now = from;
+    const failure = while (dtls.timeout()) |when| {
+        try std.testing.expect(when.compare(.gt, now));
+        now = when;
+        _ = dtls.send(&out, now) catch |err| break err;
+    } else return error.NoTimer;
+    try expect.equal(@as(anyerror, error.HandshakeTimeout), failure);
+    try expect.equal(@as(?Datagram.Error, error.HandshakeTimeout), dtls.failure());
+    try expect.equal(from.addDuration(.fromSeconds(1 + 2 + 3 + 3)), now);
+    try expect.equal(null, dtls.timeout());
+}
+
 test "a DTLS 1.3 handshake whose peer goes silent with none of this end's messages left to send again is given up" {
     // The peer's flight took ours, and its timer, with it (RFC 9147 section 7.1). The wait for the
     // rest is as long as a flight's with all its retransmissions, from the last part that came.
-    const timing: Datagram.Timing = .{ .initial = .fromSeconds(1), .max = .fromSeconds(3), .retransmissions = 3 };
-    const whole = 1 + 2 + 3 + 3;
     const Side = enum { client, server };
     for (std.enums.values(Side)) |waiting| {
         // The client is left with the first part of the server's flight; the server, asking for a
@@ -1099,23 +1119,45 @@ test "a DTLS 1.3 handshake whose peer goes silent with none of this end's messag
         for (&lost, 0..) |*number, i| number.* = i + 4;
         const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .groups = &.{.x25519}, .admission = .validated, .mutual = true, .mtu = 256, .drop_server = if (waiting == .client) &lost else &.{}, .drop_client = if (waiting == .server) &lost else &.{} });
         defer pair.deinit();
-        try pair.client.dtls.setTiming(timing);
-        try pair.server.dtls.setTiming(timing);
+        try pair.client.dtls.setTiming(short_timing);
+        try pair.server.dtls.setTiming(short_timing);
         try pair.flush();
         const dtls = if (waiting == .client) &pair.client.dtls else &pair.server.dtls;
         try expect.equal(Datagram.Phase.handshaking, dtls.phase());
-        try std.testing.expect(dtls.flightOf(.handshake) == null);
-        var out: [2048]u8 = undefined;
-        var now = pair.now;
-        const failure = while (dtls.timeout()) |when| {
-            try std.testing.expect(when.compare(.gt, now));
-            now = when;
-            _ = dtls.send(&out, now) catch |err| break err;
-        } else return error.NoTimer;
-        try expect.equal(@as(anyerror, error.HandshakeTimeout), failure);
-        try expect.equal(@as(?Datagram.Error, error.HandshakeTimeout), dtls.failure());
-        try expect.equal(pair.now.addDuration(.fromSeconds(whole)), now);
-        try expect.equal(null, dtls.timeout());
+        for (dtls.flights) |slot| if (slot) |flight| try std.testing.expect(flight.category != .handshake);
+        try givenUp(dtls, pair.now);
+    }
+}
+
+test "a server left with part of a hello, or with no more it may send, gives the handshake up" {
+    var out: [2048]u8 = undefined;
+    {
+        // The hello's first datagram came, and no other.
+        const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_ech = .grease, .admission = .validated, .mtu = 256 });
+        defer pair.deinit();
+        const server = &pair.server.dtls;
+        try server.setTiming(short_timing);
+        try expect.equal(null, server.timeout());
+        try pair.serveClient();
+        try server.receive((try pair.client.dtls.send(&out, pair.now)).?, pair.now);
+        try std.testing.expect(try pair.client.dtls.send(&out, pair.now) != null);
+        try std.testing.expect(server.request() == null);
+        try expect.equal(null, try server.send(&out, pair.now));
+        try givenUp(server, pair.now);
+    }
+    {
+        // Its flight is longer than three times the hello, and the address says nothing more.
+        const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .groups = &.{.x25519}, .admission = .unvalidated });
+        defer pair.deinit();
+        const server = &pair.server.dtls;
+        try server.setTiming(short_timing);
+        try pair.serveClient();
+        while (try pair.client.dtls.send(&out, pair.now)) |datagram| try server.receive(datagram, pair.now);
+        server.received_bytes = 200;
+        try pair.serveServer();
+        while (try server.send(&out, pair.now)) |_| {}
+        try std.testing.expect(!server.finished_sent);
+        try givenUp(server, pair.now);
     }
 }
 

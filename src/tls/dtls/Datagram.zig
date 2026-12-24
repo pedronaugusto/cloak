@@ -46,9 +46,9 @@ pub const TicketKeys = Server.TicketKeys;
 pub const Srtp = Hello.Srtp;
 
 /// The retransmission timer (RFC 9147 section 5.8.2): the first wait, its doubling cap, and how
-/// many retransmissions before the handshake gives up; a handshake with nothing left to retransmit
-/// waits as long for the rest of the peer's flight. A message after the handshake is never given
-/// up on: past the retransmissions it goes again when the peer is next heard from.
+/// many retransmissions before the handshake gives up; a handshake with nothing it may send again
+/// waits as long for the peer. A message after the handshake is never given up on: past the
+/// retransmissions it goes again when the peer is next heard from.
 pub const Timing = struct {
     initial: std.Io.Duration = .fromSeconds(1),
     max: std.Io.Duration = .fromSeconds(60),
@@ -352,8 +352,8 @@ answer_from: u32 = 0,
 /// Part of the peer's answer to our flight arrived. The timer runs on until the whole answer has
 /// made the engine speak again (or the handshake ends); then our flight is done.
 answered: bool = false,
-/// DTLS 1.3: since when this end, with no flight of its own out, waits for the rest of the peer's
-/// (`mindWait`).
+/// Since when this end, with no flight of its own whose timer would end the handshake, waits for the
+/// peer (`mindWait`).
 waiting_since: ?std.Io.Timestamp = null,
 /// A handshake message in the datagram being received brought bytes not held before.
 heard: bool = false,
@@ -1778,16 +1778,30 @@ fn allowance(self: *const Datagram) usize {
     return (3 *| self.received_bytes) -| self.sent_bytes;
 }
 
+/// The least `allowance` anything is sent under: a datagram of it holds a record of any flight,
+/// its connection ID with it.
+fn leastAllowance(self: *const Datagram) usize {
+    return @min(self.mtu, min_mtu + self.sendCid().len);
+}
+
+/// A flight has more to go, and the unproven address it goes to has had all it may get.
+fn heldBack(self: *const Datagram) bool {
+    return self.transmitting() and self.allowance() < self.leastAllowance();
+}
+
 /// When `send` must be called again: to retransmit, if a flight waits on the peer, to ACK, or to
-/// give up a handshake whose peer went silent.
-/// While an unproven address has had all it may get, only its next datagram lets anything go.
+/// give up a handshake whose peer went silent. While an unproven address has had all it may get,
+/// only its next datagram lets anything go.
 pub fn timeout(self: *const Datagram) ?std.Io.Timestamp {
-    if (self.phase_now == .failed or self.transmitting()) return null;
-    var earliest: ?std.Io.Timestamp = if (self.allowance() < min_mtu) null else self.ack_at;
+    if (self.phase_now == .failed) return null;
+    const allowed = self.allowance() >= self.leastAllowance();
+    // More of a flight goes now, at no time of its own.
+    if (allowed and self.transmitting()) return null;
+    var earliest: ?std.Io.Timestamp = if (allowed) self.ack_at else null;
     if (self.waitEnd()) |when| if (earliest == null or when.compare(.lt, earliest.?)) {
         earliest = when;
     };
-    for (self.flights) |slot| if (slot) |flight| if (flight.deadline) |when| {
+    for (self.flights) |slot| if (slot) |flight| if (!flight.transmitting) if (flight.deadline) |when| {
         if (earliest == null or when.compare(.lt, earliest.?)) earliest = when;
     };
     return earliest;
@@ -1824,7 +1838,7 @@ pub fn send(self: *Datagram, out: []u8, now: std.Io.Timestamp) Error!?[]u8 {
     if (self.waitEnd()) |when| if (now.compare(.gte, when)) return self.fail(error.HandshakeTimeout);
     if (self.phase_now == .failed) return null;
     const allowed = self.allowance();
-    if (allowed < min_mtu) return null;
+    if (allowed < self.leastAllowance()) return null;
     const datagram = out[0..@min(self.mtu, allowed)];
     var used: usize = 0;
     // The handshake's flight first, then the ACK (it answers the peer's flight, and a peer
@@ -1899,19 +1913,21 @@ fn expire(self: *Datagram, flight: *Outgoing, now: std.Io.Timestamp) Error!void 
     restartTransmission(flight);
 }
 
-/// DTLS 1.3: the peer's next flight, or its ACK, takes this end's flight and the flight's timer
-/// with it (RFC 9147 section 7.1), and the peer's own timer brings again what is lost of the rest.
-/// The wait for it starts over with each part that comes, and stands still while this end has a
-/// request to answer or a flight out.
+/// The wait for a peer that no flight's timer bounds. A server has no flight while the client's
+/// hello comes in parts; in DTLS 1.3 the peer's next flight, or its ACK, takes this end's flight
+/// and the flight's timer with it (RFC 9147 section 7.1); and a flight held back has no timer till
+/// it has gone whole. The peer's own timer brings again what is lost. The wait begins once anything
+/// has come, starts over with each new part of a message, and stands still while this end has a
+/// request to answer or a flight whose timer runs.
 fn mindWait(self: *Datagram, now: std.Io.Timestamp) void {
-    const waits = self.phase_now == .handshaking and self.hs.settled13() and self.hs.need() == .none and !self.hs.pending() and self.flightOf(.handshake) == null;
+    const waits = self.phase_now == .handshaking and self.received_bytes != 0 and self.hs.need() == .none and !self.hs.pending() and (self.flightOf(.handshake) == null or self.heldBack());
     if (!waits) {
         self.waiting_since = null;
     } else if (self.heard or self.waiting_since == null) self.waiting_since = now;
 }
 
-/// When the wait for the rest of the peer's flight is given up: after as long as a flight and all
-/// its retransmissions take.
+/// When the wait for the peer is given up: after as long as a flight and all its retransmissions
+/// take.
 fn waitEnd(self: *const Datagram) ?std.Io.Timestamp {
     const since = self.waiting_since orelse return null;
     var total: Span = .fromRaw(0);
@@ -2183,9 +2199,9 @@ fn alertDatagram(self: *Datagram, level: u8, alert: Alert, epoch: u64, out: []u8
 }
 
 /// Seals `plaintext`, at most `writeLimit` bytes, as one application record, the whole of a
-/// datagram, into `out`. At the end of
-/// its records a DTLS 1.2 association fails with `RecordLimit`; a DTLS 1.3 one, whose key update
-/// comes long before, returns it until the peer has acknowledged that update.
+/// datagram, into `out`. At the end of its records a DTLS 1.2 association fails with `RecordLimit`;
+/// a DTLS 1.3 one, whose key update comes long before, returns it until the peer has acknowledged
+/// that update.
 pub fn write(self: *Datagram, plaintext: []const u8, out: []u8) Error![]u8 {
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();

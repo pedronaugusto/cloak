@@ -1772,8 +1772,9 @@ data is one record per datagram (`write`), and what `receive` opened is read in 
   answered or asked to retry), any message of the peer's next flight acknowledges ours whole
   and it goes no more (RFC 9147 section 7.1); in DTLS 1.2, and before the version is settled,
   only the whole answer stops it and a partial one leaves our flight to go again. An end left with
-  no flight waits for the rest of the peer's as long as a flight and all its retransmissions take,
-  from the last part that came, then ends with `HandshakeTimeout`. DTLS 1.3 ACKs
+  no flight, or with one an unproven address may not be sent, waits for the peer as long as a
+  flight and all its retransmissions take, from the last new part that came, then ends with
+  `HandshakeTimeout`. DTLS 1.3 ACKs
   every handshake record whose fragments were all processed or held, a repeat's too, and never
   one with a fragment dropped (RFC 9147 section 7: an ACK of it could deadlock, F151), plaintext
   records of the handshake included (the ServerHello, by the ACK the handshake keys carry; in
@@ -1817,9 +1818,9 @@ data is one record per datagram (`write`), and what `receive` opened is read in 
   with a HelloVerifyRequest over the random, session id and suites it starts with (OpenSSL
   falls back to DTLS's 256-byte minimum MTU where it cannot read the path's, and fragments a
   hello with use_srtp); one that also speaks DTLS 1.3 drops it, since the versions may lie
-  beyond the fragment and a DTLS 1.3 server sends no HelloVerifyRequest. A server without cookies (an ICE-validated path, `.{}`) is trusted; one created
-  with no admission sends at most three times the bytes it received until the client's
-  handshake keys prove the path.
+  beyond the fragment and a DTLS 1.3 server sends no HelloVerifyRequest. A server without cookies (an
+  ICE-validated path, `.{}`) is trusted; one created with no admission sends at most three
+  times the bytes it received until the client's handshake keys prove the path.
 - use_srtp. `srtpKeys` gives the master keys and salts of the agreed profile from the
   "EXTRACTOR-dtls_srtp" exporter without a context (which in DTLS 1.2 differs from an empty
   one, RFC 5705 section 4) in RFC 5764 section 4.2's layout, split into this end's and the

@@ -111,7 +111,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   end a user_canceled warning: each ended the association with `error.PeerAlert`.
 - A DTLS 1.3 handshake whose peer goes silent after part of its flight came, or after it acknowledged this end's, ends
   with `error.HandshakeTimeout`: `tls.dtls.Datagram.timeout` named no time and the association stayed `handshaking` for
-  good. It waits as long as a flight and all its retransmissions take (`tls.dtls.Datagram.Timing`).
+  good. It waits as long as a flight and all its retransmissions take (`tls.dtls.Datagram.Timing`). So does a server,
+  of either version, that has part of a hello, or that has sent an unproven address all it may.
 - A closed `tls.dtls.Datagram` names no `timeout` and sends nothing more: one closed with an acknowledgement or a
   message still due named a time already past, for as long as it was asked.
 - A DTLS 1.2 association that has sent its last record ends, with `error.RecordLimit` and an alert to the peer, where
