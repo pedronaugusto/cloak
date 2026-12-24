@@ -124,7 +124,7 @@ test "quic handshake data lent to the caller stays until it is acknowledged, the
     try std.testing.expect(pair.client.hs.info().?.peer_authenticated);
 }
 
-test "quic server accepts a client certificate and rejects what is missing or untrusted" {
+test "quic server accepts a client certificate and rejects one that is missing or outside the trust" {
     {
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .mutual = true });
         defer pair.deinit();

@@ -464,7 +464,7 @@ test "client certificates: required, optional and rejected" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .application_early }, .{ .client_auth = .none }, error.UnexpectedRecord, .unexpected_message);
 }
 
-test "client chains from an untrusted root fail with unknown_ca" {
+test "client chains from a root outside the trust fail with unknown_ca" {
     // The server trusts only the client certificate itself as a root, so the real chain fails.
     const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .client_cert = true }, .{ .client_auth = .required, .distrust = true });
     defer pair.deinit();
