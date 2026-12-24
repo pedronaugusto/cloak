@@ -73,6 +73,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   lifetime opens.
 - A `services.Job`'s last handle frees everything the job owns, its shared block too, before it returns the job's
   charge: a `services.Budget` that counts no jobs has none of their memory out.
+- `cms.verify` finds a signer's root among any number of `cms.Options.roots` and `timestamp_roots`, where past some
+  twelve of them every signature was `error.VerificationLimit`; and a signature carrying 17 to 32 certificates, or
+  more than 64 KiB of them, verifies within `max_bytes`.
 
 ## [0.25.3] - 2026-12-22
 

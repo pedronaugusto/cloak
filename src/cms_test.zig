@@ -180,6 +180,11 @@ fn attribute(b: *Builder, oid: []const u8, value: []const u8) !void {
 /// `content` of `content_type` signed by `party`, which it names by issuer and serial number,
 /// with a timestamp over the signature by `authority` at `time` when there is one.
 fn signedData(party: *const Party, content_type: []const u8, content: []const u8, authority: ?*const Party, time: []const u8) anyerror![]u8 {
+    return signedDataCarrying(&.{}, party, content_type, content, authority, time);
+}
+
+/// `signedData` whose certificates are `others`, then the signer's.
+fn signedDataCarrying(others: []const Party, party: *const Party, content_type: []const u8, content: []const u8, authority: ?*const Party, time: []const u8) anyerror![]u8 {
     const cert = try certificate.parse(party.der, .{});
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(content, &digest, .{});
@@ -219,7 +224,9 @@ fn signedData(party: *const Party, content_type: []const u8, content: []const u8
     try b.close(explicit);
     try b.close(encapsulated);
     const certificates = try b.open(0xa0);
+    for (others) |*other| try b.raw(other.der);
     try b.raw(party.der);
+
     try b.close(certificates);
     const signers = try b.open(0x31);
     const signer = try b.open(0x30);
@@ -326,4 +333,53 @@ test "a timestamp's time is read to the fraction of a second it states" {
         defer gpa.free(der);
         try expect.failure(error.InvalidTimestamp, cms.verify(gpa, der, .{ .roots = &.{authority.der} }));
     }
+}
+
+/// `count` parties of distinct names, issued by `issuer` for code signing, or roots without one.
+fn parties(count: usize, issuer: ?*const Party) ![]Party {
+    const list = try gpa.alloc(Party, count);
+    errdefer gpa.free(list);
+    var made: usize = 0;
+    errdefer for (list[0..made]) |*party| party.deinit();
+    while (made < count) : (made += 1) {
+        var name: [32]u8 = undefined;
+        list[made] = try Party.init(try std.mem.print(&name, "cloak test party {d}", .{made}), "\x01", if (issuer == null) &.{} else &.{.code_signing}, issuer);
+    }
+    return list;
+}
+fn release(list: []Party) void {
+    for (list) |*party| party.deinit();
+    gpa.free(list);
+}
+
+test "a signer's root is found among any number of them, and one that is no certificate stops none" {
+    const authorities = try parties(40, null);
+    defer release(authorities);
+    const signer = try Party.init("cloak test signer", "\x02", &.{.code_signing}, &authorities[39]);
+    defer signer.deinit();
+    const der = try signedData(&signer, data_oid, "content", null, "");
+    defer gpa.free(der);
+    var roots: [41][]const u8 = undefined;
+    roots[0] = "not a certificate";
+    for (authorities, roots[1..]) |*authority, *root_der| root_der.* = authority.der;
+    const verified = try cms.verify(gpa, der, .{ .roots = &roots, .time = now });
+    try expect.equalSlices(u8, "content", verified.content);
+    // Without the one that issued the signer, the others prove nothing.
+    try expect.failure(error.NoTrustedPath, cms.verify(gpa, der, .{ .roots = roots[0..40], .time = now }));
+}
+
+test "a signature may carry 32 certificates, its signer's anywhere among them" {
+    const authority = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer authority.deinit();
+    const signer = try Party.init("cloak test signer", "\x02", &.{.code_signing}, &authority);
+    defer signer.deinit();
+    const others = try parties(32, &authority);
+    defer release(others);
+    const most = try signedDataCarrying(others[0..31], &signer, data_oid, "content", null, "");
+    defer gpa.free(most);
+    const verified = try cms.verify(gpa, most, .{ .roots = &.{authority.der}, .time = now });
+    try expect.equalSlices(u8, signer.der, verified.signer);
+    const past = try signedDataCarrying(others, &signer, data_oid, "content", null, "");
+    defer gpa.free(past);
+    try expect.failure(error.DerLimit, cms.verify(gpa, past, .{ .roots = &.{authority.der}, .time = now }));
 }

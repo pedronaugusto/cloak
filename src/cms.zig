@@ -21,8 +21,9 @@ const T = @import("types.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Options = struct {
-    /// The DER certificates a signer must chain to.
+    /// The DER certificates a signer must chain to: any number of them, found by name.
     roots: []const []const u8,
+
     /// What the signer's certificate must allow.
     purpose: T.Purpose = .code_signing,
     /// What a timestamp's signer must chain to; null: `roots`.
@@ -108,7 +109,7 @@ pub fn verify(gpa: Allocator, bytes: []const u8, options: Options) Error!Verifie
     parsed.* = try aegis.input.Untrusted([]const u8).init(bytes).parse({}, parseSignedData);
     const proved = try timeOf(gpa, parsed, options);
     const signer = try checkSigner(gpa, parsed);
-    try checkChain(gpa, parsed, signer, options.purpose, proved.time, options.roots);
+    try checkChain(gpa, parsed, signer, options.purpose, proved.time, options.roots, options.max_bytes);
     return .{ .content = parsed.content, .signer = signer, .time = proved.time, .timestamped = proved.timestamped };
 }
 
@@ -358,7 +359,7 @@ fn checkTimestamp(gpa: Allocator, token: []const u8, covered: []const u8, option
     _ = try info.expect(2); // The serial number.
     const time = try genTime(try info.expect(0x18));
     const signer = try checkSigner(gpa, parsed);
-    try checkChain(gpa, parsed, signer, .time_stamping, time, options.timestamp_roots orelse options.roots);
+    try checkChain(gpa, parsed, signer, .time_stamping, time, options.timestamp_roots orelse options.roots, options.max_bytes);
     return time;
 }
 
@@ -387,8 +388,29 @@ fn genTime(element: Der.Element) error{InvalidTimestamp}!std.Io.Timestamp {
     return T.RealSeconds.fromRaw(seconds).toTimestamp().addDuration(nanoseconds.toIoDuration());
 }
 
-/// The signer's chain to `roots` at `time`, through the certificates the signature carries.
-fn checkChain(gpa: Allocator, parsed: *const Parsed, signer: []const u8, purpose: T.Purpose, time: std.Io.Timestamp, roots: []const []const u8) Error!void {
+/// What the path builder may do for one signature: every certificate it carries tried as an
+/// issuer at each step of the deepest path, twice (the ones whose key identifier agrees first),
+/// each compared with the ones before it.
+fn searchLimits(max_bytes: usize) T.Limits {
+    const depth = 8;
+    const steps = 2 * depth;
+    // A root is held to the same bound, and may be larger than the signature it answers for.
+    const bytes = @max(max_bytes, 64 * 1024);
+    return .{
+        .certificates = .fromRaw(max_certificates),
+        .chain_bytes = .fromRaw(bytes),
+        .depth = .fromRaw(depth),
+        .candidates = .fromRaw(steps * max_certificates * max_certificates),
+        .parses = .fromRaw(steps * max_certificates),
+        .parsed_bytes = .fromRaw(bytes *| steps),
+        .rejected = .fromRaw(steps * max_certificates),
+    };
+}
+
+/// The signer's chain to `roots` at `time`, through the certificates the signature carries. The
+/// roots are found by name, so a list of any length is looked through; one that does not parse
+/// is no signer's root and stops none of the others.
+fn checkChain(gpa: Allocator, parsed: *const Parsed, signer: []const u8, purpose: T.Purpose, time: std.Io.Timestamp, roots: []const []const u8, max_bytes: aegis.units.Bytes(usize)) Error!void {
     var chain: [max_certificates][]const u8 = undefined;
     chain[0] = signer;
     var n: usize = 1;
@@ -397,12 +419,16 @@ fn checkChain(gpa: Allocator, parsed: *const Parsed, signer: []const u8, purpose
         chain[n] = der;
         n += 1;
     }
-    var receipt = try chains.verify(gpa, .{
+    // The caller gave these roots: the index takes them all.
+    var index = try certificate.Issuers.init(gpa, roots, .{ .anchors = roots.len, .bytes = std.math.maxInt(usize) });
+    defer index.deinit();
+    var receipt = try chains.indexed(gpa, .{
         .chain = chain[0..n],
         .purpose = purpose,
         .time = time,
         .trust_generation = .fromRaw(1),
         .policy_generation = .fromRaw(1),
-    }, roots);
+        .limits = searchLimits(max_bytes.raw()),
+    }, &index);
     receipt.deinit();
 }
