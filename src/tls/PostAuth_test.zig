@@ -39,6 +39,32 @@ test "C10 post-handshake auth: a client proves its certificate after the handsha
     try std.testing.expectEqualStrings("and here", try duo.echo(&duo.server, &duo.client, "and here", &buf));
 }
 
+test "post-handshake auth in small records fits the write epoch, a key update making the room" {
+    // Each end seals 64 bytes a record. A request that names an authority takes several records,
+    // and the answer's certificates many more.
+    const duo = try Duo.init(gpa, .{
+        .client_cert = true,
+        .client_post_auth = true,
+        .server_post_auth = true,
+        .server_authorities = &.{&@as([600]u8, @splat('n'))},
+        .client_max_fragment = 64,
+        .server_max_fragment = 64,
+        .client_limits = .{ .records = 200 },
+        .server_limits = .{ .records = 200 },
+    });
+    defer duo.deinit();
+    try duo.handshake();
+    // Seven records left of either epoch: enough for the few a full-sized record would take.
+    for ([_]*Connection{ &duo.client, &duo.server }, [_]*Connection{ &duo.server, &duo.client }) |from, to| {
+        var buf: [1]u8 = undefined;
+        while (from.tx.?.remaining().records > 7) _ = try duo.echo(from, to, "x", &buf);
+    }
+    _ = try authenticate(duo);
+    try expect.equal(Connection.PostAuthOutcome{ .generation = 1, .authenticated = true }, duo.server.postAuthentication().?);
+    var buf: [16]u8 = undefined;
+    try expect.equalSlices(u8, "still here", try duo.echo(&duo.client, &duo.server, "still here", &buf));
+}
+
 test "C10 post-handshake auth: a client without a certificate declines with an empty one" {
     const duo = try Duo.init(gpa, .{ .client_post_auth = true, .server_post_auth = true });
     defer duo.deinit();

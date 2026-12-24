@@ -129,6 +129,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - A client that offers Encrypted Client Hello and has no server name of its own to send (an address as its identity, or
   `.server_name = .none`) gets the retry configs of a server that could not read its hello: the handshake ended with
   `error.UnsolicitedExtension`, for the server had acknowledged the public name.
+- A post-handshake certificate request or answer sent in small records (`max_fragment`, or the peer's
+  record_size_limit) no longer runs out of its write epoch halfway: the key update that makes room for it counts the
+  records it takes.
 
 ## [0.25.3] - 2026-12-22
 

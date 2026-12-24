@@ -917,6 +917,11 @@ fn sendKeyUpdate(self: *Connection, request_peer: bool) Error!void {
     if (self.tx_kernel) self.rekey_at = @intCast(self.outbox.pending().len);
 }
 
+/// The most records `sealHandshake` cuts a message of `len` bytes into.
+fn recordsOf(self: *const Connection, len: usize) usize {
+    return len / self.sealLimit() + 1;
+}
+
 /// Queues a key update before the write epoch can run out of records or bytes: `records` and
 /// `bytes` must fit in what is left.
 fn budgetWrite(self: *Connection, records: u64, bytes: u64) Error!void {
@@ -965,7 +970,7 @@ pub fn requestCertificate(self: *Connection) RequestError!u64 {
         error.RequestLimit => return error.RequestLimit,
         else => |e| return self.writeFailed(e),
     };
-    self.budgetWrite(4, 2 * max_content) catch |err| return self.writeFailed(err);
+    self.budgetWrite(self.recordsOf(made.message.len) + 3, 2 * max_content) catch |err| return self.writeFailed(err);
     self.sealHandshake(made.message, false) catch |err| return self.writeFailed(err);
     post.publish();
     return made.number;
@@ -987,7 +992,7 @@ fn sendAuthResponse(self: *Connection) Error!void {
     const post = self.hs.postAuth().?;
     defer post.sent();
     const answer = post.response();
-    try self.budgetWrite(answer.flight.len / max_content + 6, answer.flight.len + 4 * max_content);
+    try self.budgetWrite(self.recordsOf(answer.flight.len) + self.recordsOf(4 + 48) + 4, answer.flight.len + 4 * max_content);
     var finished: [4 + 48]u8 = undefined;
     const mac = self.tx.?.finished(answer.transcript, finished[4..]);
     finished[0] = 20;
