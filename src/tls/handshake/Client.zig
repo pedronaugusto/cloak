@@ -1348,6 +1348,9 @@ fn makeGrease(self: *Client, shares: []const Hello.Share, resumption: Hello.Resu
     // The length the inner hello would have, encoded and padded with no name bound.
     var options = self.options.hello;
     options.min_version = .tls13;
+    // Schemes of TLS 1.2 alone leave a TLS 1.3 hello none to list, and a length needs no such list.
+    var taken: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
+    if (Hello.peerSchemes(options.peer_schemes, Hello.verifySchemes(options), &taken).len == 0) options.peer_schemes = &.{};
     var buf: Buffer = .{};
     defer buf.free(self.gpa);
     const encoded = try Hello.clientForm(try buf.ensure(self.gpa, self.helloCapacity(shares)), scratch.random.expose(), "", "", shares, "", options, resumption, .encoded);

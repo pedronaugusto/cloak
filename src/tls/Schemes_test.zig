@@ -88,6 +88,13 @@ test "C2 the schemes a client takes from the server restrict what it offers and 
     try expect.failure(error.NoSignatureScheme, refused.handshake());
 }
 
+test "a client that takes TLS 1.2 schemes alone sends its hello with a GREASE encrypted_client_hello" {
+    const duo = try Duo.init(gpa, .{ .cert = .rsa, .server_max = .tls12, .client_ech = .grease, .client_peer_schemes = &.{.rsa_pkcs1_sha256} });
+    defer duo.deinit();
+    try duo.handshake();
+    try expect.equal(Hello.SignatureScheme.rsa_pkcs1_sha256, duo.client.info().?.peer_scheme.?);
+}
+
 test "C2 the schemes a server takes from the client restrict its CertificateRequest" {
     {
         // TLS 1.2 names a hash, not a curve: the P-256 client signs under SHA-384, the one listed.

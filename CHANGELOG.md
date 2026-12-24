@@ -132,6 +132,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - A post-handshake certificate request or answer sent in small records (`max_fragment`, or the peer's
   record_size_limit) no longer runs out of its write epoch halfway: the key update that makes room for it counts the
   records it takes.
+- `.ech = .grease` works with a `peer_schemes` list of TLS 1.2 schemes alone: every handshake ended with
+  `error.InvalidOptions` before its first message.
 
 ## [0.25.3] - 2026-12-22
 
