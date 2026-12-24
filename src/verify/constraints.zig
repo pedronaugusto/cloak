@@ -86,9 +86,18 @@ fn matches(name: Der.Element, base: []const u8, excluded: bool, work: *Work) Err
         0x87 => ip(name.value, base),
         0xa4 => C.Name.within(name.value, base),
         0x81 => email(name.value, base),
-        0x86 => if (base.len != 0 and base[0] == '.') dns(try uriHost(name.value), base, excluded) else std.ascii.eqlIgnoreCase(try uriHost(name.value), base),
+        0x86 => if (base.len != 0 and base[0] == '.') dns(try uriHost(name.value), base, excluded) else sameHost(try uriHost(name.value), base),
         else => error.UnsupportedName,
     };
+}
+/// Whether two hosts are one: a final dot, which every checked name may carry, is no part of it.
+fn sameHost(a: []const u8, b: []const u8) bool {
+    @setRuntimeSafety(true);
+    return std.ascii.eqlIgnoreCase(undotted(a), undotted(b));
+}
+fn undotted(host: []const u8) []const u8 {
+    @setRuntimeSafety(true);
+    return if (std.mem.endsWith(u8, host, ".")) host[0 .. host.len - 1] else host;
 }
 fn dns(input: []const u8, constraint: []const u8, excluded: bool) bool {
     @setRuntimeSafety(true);
@@ -114,14 +123,19 @@ fn ip(name: []const u8, base: []const u8) bool {
 fn email(name: []const u8, base: []const u8) bool {
     @setRuntimeSafety(true);
     const at = std.mem.findScalarLast(u8, name, '@') orelse return false;
-    if (std.mem.findScalar(u8, base, '@')) |b| return std.mem.eql(u8, name[0..at], base[0..b]) and std.ascii.eqlIgnoreCase(name[at + 1 ..], base[b + 1 ..]);
+    if (std.mem.findScalar(u8, base, '@')) |b| return std.mem.eql(u8, name[0..at], base[0..b]) and sameHost(name[at + 1 ..], base[b + 1 ..]);
     if (base.len != 0 and base[0] == '.') return dns(name[at + 1 ..], base, false);
-    return std.ascii.eqlIgnoreCase(name[at + 1 ..], base);
+    return sameHost(name[at + 1 ..], base);
 }
+/// The host of a URI's authority; one without an authority, or whose host is no DNS name, answers
+/// to no constraint and is refused (RFC 5280 section 4.2.1.10).
 fn uriHost(uri: []const u8) Error![]const u8 {
     @setRuntimeSafety(true);
-    const marker = std.mem.find(u8, uri, "://") orelse return error.NameConstraintViolation;
-    const authority = uri[marker + 3 ..];
+    // The scheme ends at the first colon, and an authority follows it at once (RFC 3986 section 3).
+    const colon_at = std.mem.findScalar(u8, uri, ':') orelse return error.NameConstraintViolation;
+    const rest = uri[colon_at + 1 ..];
+    if (!std.mem.startsWith(u8, rest, "//")) return error.NameConstraintViolation;
+    const authority = rest[2..];
     const end = std.mem.findAny(u8, authority, "/?#") orelse authority.len;
     var host = authority[0..end];
     if (std.mem.findScalarLast(u8, host, '@')) |at| host = host[at + 1 ..];

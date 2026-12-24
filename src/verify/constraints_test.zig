@@ -71,6 +71,49 @@ test "F14 catalogue_verification_flood_charges_every_branch (constraint work: vi
     try expect.failure(error.VerificationLimit, constraints.check(&path, &.{}, &short));
 }
 
+test "a URI's or a mailbox's host is held to its constraint with a final dot and without" {
+    var work: Work = .{ .remaining = 4 * 1024 * 1024 };
+    var leaf = try C.parse(testdata.file("verify/fixtures/vectors/leaf.der"), .{});
+    // The subject alone would answer to no constraint below.
+    leaf.subject = "\x30\x00";
+    const names = for (leaf.extensions[0..leaf.extension_count]) |*e| {
+        if (std.mem.eql(u8, e.oid, "\x55\x1d\x11")) break e;
+    } else return error.NoNames;
+    var ca = try C.parse(testdata.file("verify/fixtures/vectors/p256.der"), .{});
+    const limits = &ca.extensions[ca.extension_count];
+    limits.* = .{ .oid = "\x55\x1d\x1e", .critical = true, .value = "" };
+    ca.extension_count += 1;
+    const Case = struct { name: []const u8, permitted: []const u8, excluded: []const u8 };
+    inline for (.{ "", "." }) |of_name| inline for (.{ "", "." }) |of_base| {
+        const base = "example.com" ++ of_base;
+        for ([_]Case{
+            .{ .name = element(0x86, "https://example.com" ++ of_name ++ "/x"), .permitted = subtree(0xa0, 0x86, base), .excluded = subtree(0xa1, 0x86, base) },
+            .{ .name = element(0x81, "a@example.com" ++ of_name), .permitted = subtree(0xa0, 0x81, base), .excluded = subtree(0xa1, 0x81, base) },
+            .{ .name = element(0x81, "a@example.com" ++ of_name), .permitted = subtree(0xa0, 0x81, "a@" ++ base), .excluded = subtree(0xa1, 0x81, "a@" ++ base) },
+        }) |case| {
+            names.value = case.name;
+            limits.value = case.permitted;
+            try constraints.check(&.{ leaf, ca }, &.{}, &work);
+            limits.value = case.excluded;
+            try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
+        }
+    };
+    // A URI without an authority has no host, whatever its path spells.
+    names.value = element(0x86, "urn:a://example.com");
+    limits.value = subtree(0xa0, 0x86, "example.com");
+    try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
+}
+
+/// A SEQUENCE of the one element of `tag` holding `value`.
+fn element(comptime tag: u8, comptime value: []const u8) []const u8 {
+    return [_]u8{ 0x30, value.len + 2, tag, value.len } ++ value;
+}
+
+/// NameConstraints of one subtree, permitted (0xa0) or excluded (0xa1).
+fn subtree(comptime list: u8, comptime tag: u8, comptime base: []const u8) []const u8 {
+    return [_]u8{ 0x30, base.len + 6, list, base.len + 4, 0x30, base.len + 2, tag, base.len } ++ base;
+}
+
 test "a DNS constraint of no labels holds for every DNS name and for no other form" {
     var work: Work = .{ .remaining = 4 * 1024 * 1024 };
     const named = try C.parse(testdata.file("verify/fixtures/vectors/leaf.der"), .{});

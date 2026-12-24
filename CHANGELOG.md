@@ -142,6 +142,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   of the path issued it, so the response says nothing here, as a CRL does not. It ended with `error.InvalidRevocation`.
 - An OCSP response is matched to its certificate when the issuer's own certificate writes its name in another string
   type or letter case: the hash of the issuer's name is that of the name in the certificate asked about.
+- Name constraints on URIs and mail addresses hold for a host written with a final dot, as those on DNS names do, and a
+  URI with no authority (`urn:a://host`) meets none: an excluded host could be named by adding the dot.
 
 ## [0.25.3] - 2026-12-22
 
