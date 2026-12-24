@@ -3,8 +3,9 @@
 cloak is the family's TLS engine and the owner of its cryptography: TLS 1.3 and 1.2 over
 streams, DTLS 1.3 and 1.2, the handshake a QUIC stack drives, X.509 verification, credentials
 and their file formats, CMS, and the primitives other packages need (JOSE's). Its runtime closure
-is std, aegis and the native trust APIs (Security and CoreFoundation on macOS, crypt32 on
-Windows). This file is the design as built: the decisions first, then each layer.
+is std, aegis, almanac (calendar dates), ladar (processor features) and the native trust APIs
+(Security and CoreFoundation on macOS, crypt32 on Windows). This file is the design as built:
+the decisions first, then each layer.
 
 ## Decisions
 
@@ -14,7 +15,7 @@ Windows). This file is the design as built: the decisions first, then each layer
 | Shape | One sans-I/O handshake. `Connection` adds stream records, `dtls.Datagram` datagram records, `quic.Handshake` levels and transport parameters; `Session` is the std.Io adapter over a caller's `Reader` and `Writer`. | No second engine per transport. |
 | Module | One module, `cloak`, with `certificates` and `tls` namespaces; DTLS and QUIC are namespaces of `tls`. | Every TLS user links the native trust store anyway; a split buys nothing. |
 | Versions | TLS 1.3 and 1.2 (ECDHE and AEAD only), both roles, default range 1.2 to 1.3, preferring 1.3. QUIC is 1.3 only. DTLS 1.3 and 1.2. | The modern rivals' general-purpose scope. |
-| Suites | 1.3: the three RFC 8446 AEAD suites. 1.2: ECDHE_RSA and ECDHE_ECDSA with AES-GCM and ChaCha20-Poly1305; ECDHE_ECDSA_WITH_AES_128_CCM_8 over TLS 1.2 and DTLS 1.2 only when listed (RFC 7925's CoAP profile). | A small modern surface. |
+| Suites | 1.3: AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305. 1.2: ECDHE_RSA and ECDHE_ECDSA with the same ciphers. Only when listed: TLS 1.3's AES-128-CCM, TLS 1.2's ECDHE_ECDSA with AES-CCM and AES-128-CCM_8, and its plain PSK suites with CCM (RFC 7925's CoAP profile). | A small modern surface. |
 | Key exchange | Default groups X25519MLKEM768, X25519, P-256, P-384; SecP256r1MLKEM768, SecP384r1MLKEM1024, pure ML-KEM and P-521 when listed. `require_hybrid` forbids classical selection and TLS 1.2, on full and resumed handshakes, with its own cache namespace. No automatic retry under a weaker policy. | Harvest-now-decrypt-later protection, never claimed as post-quantum authentication (that is `require_pq_auth`, ML-DSA). |
 | Signing | cloak signs with the ECDSA, Ed25519, ML-DSA and RSA (PKCS#1 v1.5 and PSS) keys its credentials hold; an external signer (`Session.Signer`) serves keys held elsewhere. No HSM provider framework. | Keys in hand need no callback; keys elsewhere need one seam, not a framework. |
 | Verification | Strict, bounded path building and SAN identity. Explicit roots use cloak's verifier; system trust is native policy on macOS and Windows and bounded root files on Linux and BSD, and the portable floors apply to the chain the OS chose. | std's subject-name map cannot express alternate issuers or OS distrust, and a success boolean does not say which chain was checked. |
@@ -26,13 +27,13 @@ Windows). This file is the design as built: the decisions first, then each layer
 | Key update | TLS 1.3 stream updates at exact record boundaries. QUIC's key updates are QUIC's. Records and bytes per epoch are capped (`Connection.Limits`), and TLS 1.2, which cannot rekey, ends a direction at the record cap. | A TLS KeyUpdate is illegal in QUIC. |
 | kTLS | Explicit offload of a clean direction to the kernel, Linux and FreeBSD behind one seam (`offload.Installer`); the handshake stays in software, and software is the default. | Serve offload users without making kernel APIs part of the core. |
 | Memory | Caller-sized handshake scratch, taken on a server's first byte and released at completion; no allocation in record processing; idle per-connection state of at most 2 KiB (see Targets). | uplink returns empty buffers to its pool, and a flood of silent connections costs no scratch. |
-| Limits | Public limits are aegis scalars: sizes `aegis.units.Bytes(usize)`, counts `types.Limit(.name)`, a Count named by what it counts. Every check goes through the limit's own comparison (internal `limit.zig`). | A size and a count, or two counts of different things, cannot be compared or swapped. |
+| Limits | The certificates' limits (verification, trust, PKCS#12, the session cache) are aegis scalars: sizes `aegis.units.Bytes(usize)`, counts `types.Limit(.name)`, a Count named by what it counts, each checked through its own comparison (internal `limit.zig`). A connection's, a datagram association's and the service budget's are plain integers in named fields. | Where one call takes several sizes and counts, two of different things cannot be compared or swapped. |
 | State and records | Checked role, version and mode transitions; `Connection` alone owns record sequences; no public raw seal or open. | A second seal path would make nonce and control ordering a caller obligation. |
 | Revocation | Offline: `.if_present` by default, supplied CRLs and OCSP validated, Must-Staple enforced, `.required` fails closed; clock skew 5 minutes and evidence without nextUpdate fresh for 24 h by default. No online OCSP, AIA or CRL fetching. | No network side effects in a leaf, and no claim of comprehensive revocation. |
 | Native services | No hidden thread. Native verification runs on the caller's executor under a bounded budget (64 jobs by default); overload fails `ServiceBusy` before copying. | A timeout storm cannot become unbounded memory, and no late OS result writes into freed state. |
 | Deadlines | `Session` takes no timeout: it cannot interrupt a read on a stream it does not own. The deadline is the transport's (a deadline-enforcing stream) or the task's (std.Io cancellation); a cancelled session fails, stays failed and is safe to deinit. One `receive` processes at most 64 records. | The owner of the transport is the only one who can enforce a deadline. |
 | Side channels | An active peer and a co-resident timing or cache observer must not recover traffic, private keys, signing randomness, PSKs or ML-KEM decapsulation validity; power, EM and a compromised process are outside the claim. A build with `side_channels_mitigations = .none` is refused. Secret work runs under aegis's `Timing` (DIT on AArch64). | Constant time cannot depend on the caller's std options. |
-| Crypto backend | std.crypto where it is constant time and fast enough; elsewhere cloak's own curve and protocol code over formally verified field arithmetic vendored unchanged (see Verified field arithmetic). No runtime libcrypto and no rival dependency. | The leaf stays std and aegis; a missed target is fixed here, not by a fallback. |
+| Crypto backend | std.crypto where it is constant time and fast enough; elsewhere cloak's own curve and protocol code over formally verified field arithmetic vendored unchanged (see Verified field arithmetic). No runtime libcrypto and no rival dependency. | The leaf stays small; a missed target is fixed here, not by a fallback. |
 
 ## Scope and boundaries
 
@@ -47,8 +48,9 @@ Windows). This file is the design as built: the decisions first, then each layer
   fork/process coordination. Mapping an mTLS identity to a user or permission is the application's.
 - **Compression:** cloak holds no codec. Certificate compression (RFC 8879) runs through bounded
   decoders and encoders the caller supplies; in the family they are warp's.
-- **Edges:** at run time std, aegis and the native trust APIs; preflight (CI) and shakedown
-  (tests) are lazy. No reactor, uplink, warp, libcrypto or other TLS implementation in the runtime
+- **Edges:** at run time std, aegis, almanac, ladar and the native trust APIs; preflight (CI) and
+  shakedown (tests) are for cloak's own development, and a project that uses cloak never fetches
+  them. No reactor, uplink, warp, libcrypto or other TLS implementation in the runtime
   closure. Users: uplink (origin and proxy TLS), relic (credentials and trust directly), bay
   (`cloak-nuget-check`, see CMS) and a future QUIC stack through `quic.Handshake`.
 
@@ -428,8 +430,8 @@ Each is pinned by Wycheproof's files for it.
 
 ## Build and verification decisions
 
-The shipped module uses published aegis, std and native platform trust APIs.
-Repository-only tooling is lazy; named test roots and exact package paths are
+The shipped module uses published aegis, almanac and ladar, std and native platform trust APIs.
+Repository-only tooling is a dev dependency; named test roots and exact package paths are
 explicit. CI is generated by the single
 canonical preflight planner. Hosted targets compile the complete tests and
 measurement programs with the native SDK/linking contract. Freestanding checks
@@ -484,35 +486,25 @@ frames. `own`: the owners that must not be copied (budget reservations, secrets)
 aegis's own exactly-once witness already. The session cache's bytes are an aegis budget,
 each kept ticket holding its reservation until it leaves its slot. TLS-specific policy,
 refcount and job lifetime are not generic owner substitutes.
-Existing fixed-width constant-time arithmetic/select and volatile spill barriers
-remain the reviewed local kernels pending published constant-time values.
+The curve and RSA kernels keep their own fixed-width constant-time arithmetic and
+selection (the reason is under "TLS 1.3 foundations").
 Secret owners erase their explicit storage on ordinary success/error cleanup,
 are made where they are kept, and every std primitive that takes their bytes runs
 in a scrubbed frame ("Parsing and private material"; F93 searches the stack and
 released memory); none of this reaches registers, the entry frame, OS paging or
 process abort, nor proves hardware constant-time behavior.
 
-Fifteen sites stand where aegis's rules cannot follow, each an escape that names it a
-`boundary`, judged by hand (review of 2026-10-28) and listed here with the rule each covers.
-They are the machine, the OS and std, never cloak's own code:
-- A019, inline asm: `crypto/field/Montgomery.zig`'s empty asm that ties a value to a register
-  so the optimizer cannot see through a mask; `crypto/field/s2n.zig`'s cpuid and MIDR_EL1
-  reads; `crypto/sha1.zig`'s six ARMv8 SHA-1 instructions, on registers alone.
-- A019, CryptoAPI: `services/windows.zig`'s chain context cast and its three calls, declared
-  as the SDK declares them.
-- A019, the Linux socket ABI: `tls/offload/linux.zig`'s `sockaddr.in` passed as the `sockaddr`
-  it begins as.
-- A008, std: `tls/crypto/Exchange.zig`'s ML-KEM key pair, which std returns by value; the copy
-  lies in the frame `scrubbed` erases.
-The escape form does not name its rule yet (`boundary(A019)`); it does once glint reads that
-spelling, at the re-pin onto it.
-
-Six more stand only for glint: methods that hand back their own owner's borrow, with
-`SecretBytes.expose`'s lifetime (`tls/wire/Buffer.zig`'s `bytes`, `view` and `ensure`,
-`wire/Builder.zig`'s `written`, `tls/handshake/Transcripts.zig`'s `keptBytes` and the server's
-ECH inner hello). A002 flags every returned expose; a method forwarding its own field's is an
-expose method, whose callers A002 should judge instead (sent to aegis for glint). They come
-off with nothing in their place when glint reads that shape.
+Code that no checked language construct can express lives in files of its own, and `glint.json`
+names each with its reason; no line elsewhere is exempt from a rule. They are the machine and
+the OS, never cloak's own logic:
+- the processor: `crypto/field/barrier.zig` (the empty asm that ties a mask to a register, so the
+  optimizer cannot see through it), `crypto/field/s2n.zig` (s2n-bignum's routines, extern
+  symbols) and `crypto/sha1/armv8.zig` (six SHA-1 instructions, on registers alone);
+- the OS: `services/windows.zig` (CryptoAPI), `services/macos.zig` (Security) and the two kernel
+  record layers, `tls/offload/linux.zig` and `tls/offload/freebsd.zig`;
+- the vendored fiat-crypto code, unchanged from its generator.
+`Trust.zig` and `tools/nuget-check.zig` are named there too, as the files that read a file whole,
+within a bound.
 
 ## TLS 1.3 foundations
 
@@ -522,8 +514,8 @@ dependencies from users who do not need that part, or keeps a part from linking
 something. Here it bought neither: the TLS client and server use the certificates
 directly, and the certificates reach the native trust store (Security on macOS,
 opened from the system on first use, and crypt32 on Windows, linked), so every
-TLS user reaches it already, and both parts have the same package dependencies
-(aegis). Zig's lazy analysis leaves out what a program does not use. On macOS
+TLS user reaches it already, and both parts have the same package dependencies. Zig's lazy analysis leaves out what a program
+does not use. On macOS
 nothing is linked but libSystem, so an Apple target builds on any host without
 an SDK. The layering inside the module is
 enforced by the layer check at file level: the TLS layers import the certificates
@@ -541,8 +533,8 @@ withholds plaintext until tag verification; a malformed/authentication failure
 wipes the directional key/IV and any touched plaintext, and is terminal.
 Exact alias is the ciphertext body, starting five bytes into a record; all
 other overlap is rejected before write. There is no public raw record API.
-Connection authentication, partial-input leases, EOF and update scheduling
-are not supplied by this primitive and remain C2 integration work.
+Peer authentication, partial input, EOF and the scheduling of key updates are the
+`Connection`'s, not this primitive's.
 
 TLSInnerPlaintext is capped at 16,385 bytes, content at 16,384, and outer
 ciphertext at 16,640 (RFC 8446 §§5.1–5.2). Epoch caps are at most 2^24 records
@@ -550,15 +542,15 @@ and 2^38 inner bytes, including content type, controls and padding. At the
 maximum inner size the record cap already limits the epoch to approximately
 2^38 bytes. The record cap is below RFC 8446 §5.5's AES-GCM recommendation of
 2^24.5 full records; ChaCha's sequence-space bound is stricter here too.
-Lower caller/test caps are accepted; raising caps is refused. Connection must
-reserve and send an update under old keys before exhaustion. A receiver closes
+Lower caller/test caps are accepted; raising caps is refused. The Connection
+sends an update under the old keys before exhaustion. A receiver closes
 at exhaustion and on its first failed authentication attempt; no retry oracle.
 
 TLS HKDF owns and wipes HMAC state, label blocks and Finished keys. Traffic keys
 and IVs use published aegis Secret. Checked transcript counts use aegis checked
-integers. Published aegis has no typestate API, so full TLS 1.3 transitions are
-an explicit always-checked table with proof and epoch requirements, version as one
-of its keys (TLS 1.2 edges sit beside the TLS 1.3 ones). A resumed TLS 1.3 handshake
+integers. The handshake's transitions are one always-checked table
+(`handshake/State.zig`, on `aegis.state.Machine`) with proof and epoch requirements, version as
+one of its keys (TLS 1.2 edges sit beside the TLS 1.3 ones). A resumed TLS 1.3 handshake
 has edges of its own, chosen by a flag set once, as the ServerHello accepts a PSK: no
 certificate flight in either direction. The table alone is
 not a certificate/signature verifier: its internal proof arguments must be
@@ -573,14 +565,15 @@ build is one whose lowering aegis inspects (the hosted targets at their baseline
 common CPU models, the BSDs, wasm32), and cloak's timing checks on the built binary cover
 the rest. Every call that computes with a secret runs under the processor's
 data-independent timing mode (aegis `Timing`: Arm FEAT_DIT, which on Apple's M3 and later
-also stops the data memory-dependent prefetcher), set at the carriers' entry points and
+also stops the data-memory-dependent prefetcher), set at the carriers' entry points and
 the cookie and ticket-key rotations, and restored as found. The kernels with secret
 temporaries (key shares, HPKE, the P-curve agreements, signing, key parsing) also run as
 `aegis.secret.scrubbed` computations, which erase the stack they reached; each key-exchange
 group is its own instance with its own depth. `zig build timing` is the evidence on the
 ReleaseFast build: shakedown's leak test (dudect: a fixed and a random class of the
 secret, interleaved, Welch's t) per kernel. On an Apple M3 without the mode std's X25519
-was told apart by its secret (|t| 16 to 37) and the P-curves, ML-KEM, AES-GCM,
+(cloak's before it had its own) was told apart by its secret (|t| 16 to 37) and the P-curves,
+ML-KEM, AES-GCM,
 ChaCha20-Poly1305, HMAC, the Choice comparison and the signatures were not; on AArch64
 Linux on the same machine the Choice comparison was told apart by where its inputs
 differed (|t| 18 to 23), which is why the mode is set at the entry points and not only
@@ -590,14 +583,14 @@ table entry's limbs and vectors): aegis's `Choice` selects one integer per barri
 hands out no raw mask, so moving them would cost a barrier per word or widen `Choice` to
 what it exists to avoid, for no change in what the built code does; their evidence is the
 codegen review of the AArch64 field and the timing rows. AEAD selects std's kernels and rejects `.none` mitigations
-independently of caller options. Generated-code/timing campaigns remain required
-before a complete TLS security claim. Named wipes cover owned storage, not all
-compiler-created argument copies, register spills or std AEAD local schedules.
+independently of caller options. The scrubbed frames erase the stack std's AEADs and hashes
+reach; a named wipe covers its owned storage, and neither reaches registers or every
+argument copy a compiler makes.
 
 RFC 8448 §3 supplies independently published transcript, protected-flight,
 key/IV and Finished checkpoints. Its 1024-bit certificate is deliberately not
-accepted under cloak's security floor. These tests prove vector agreement, not
-live peer interoperability or reviewed endpoint security.
+accepted under cloak's security floor. These tests prove vector agreement; what
+other implementations accept is the interop suites'.
 
 Hello negotiation checks exact nested lengths, positive suite/group/signature
 allowlists, session echoes and duplicates before returning borrowed fields.
@@ -605,7 +598,7 @@ Server choices bind to the client offers. ALPN is one offered nonempty protocol;
 QUIC requires ALPN and the presence of opaque transport parameters. Empty
 parameter bytes are allowed: the eventual consumer owns parameter validation
 and acceptance. Cookie-only HRR is valid; a requested group must not already
-have a share. The handshake owner must bind the subsequent suite and enforce
+have a share. The handshake holds the ServerHello to the retry's suite and to
 one retry. No ephemeral key generation or handshake randomness is supplied by
 the encoder, and none is injected through a consumer API.
 
@@ -694,7 +687,7 @@ hello the client hashed. The lists a ServerHello, retry request or EncryptedExte
 checked against never hold a reserved value, so a server choosing one is refused (RFC 8701
 section 3.1). A server sends none (section 3.2 is a MAY).
 
-Extension permutation (BoringSSL's permute_extensions; owner 2026-10-22) is the caller's choice
+Extension permutation (BoringSSL's permute_extensions) is the caller's choice
 too, off by default: under `permute_extensions` a hello's extensions come in a random order, so
 that no server comes to depend on one order and break when a new extension moves it. Each extension
 sorts by SipHash-2-4 of its type under a 16-byte key drawn from the hello's entropy. The key stays
@@ -728,18 +721,16 @@ FIPS 203's check. They are for a policy that wants no elliptic curve in its key 
 they are not hybrids and do not meet `require_hybrid`, so such a policy is a `groups` list of
 them alone. As for the hybrid with the same KEM, a client keeps ML-KEM-768's expanded key and
 ML-KEM-1024's seed. TLS 1.2 has only the classical groups, and is offered or accepted only when
-one is listed. P-256 key generation, agreement, ECDSA
-signing and verification run cloak's own kernel (`src/crypto/p256.zig`): a precomputed
-comb of the base point with complete projective additions for secret scalars, signed
-five-bit windows over a public table of the peer's multiples for agreement (every entry
+one is listed. Key generation, agreement, ECDSA signing and verification on P-256, P-384 and
+P-521 run cloak's own code (`src/crypto/weierstrass.zig`, one body for the three curves): signed
+five-bit windows over a table of the point's multiples for secret scalars (every entry
 scanned; identity handled by selection, and in the last window, the one that can meet it,
-doubling), and a public double-base walk
-for verification. Field arithmetic is Montgomery over four limbs, in assembly on AArch64
-and portable Zig elsewhere, the two tested equal; the generated code of the secret walks
-has no branch on secret data. P-384 agreement runs the masked fixed-window walk
-(`Ecdh`). std's multiplication of a secret scalar is not used. X25519 and ML-KEM come from std, with implicit rejection for
-ML-KEM and refusal of an all-zero X25519 secret; their generated code is not yet
-reviewed here.
+doubling), and a public double-base walk for verification. P-256's base point has a precomputed
+comb with complete projective additions (`src/crypto/p256.zig`). X25519 is cloak's too
+(`src/crypto/x25519.zig`), and an all-zero secret is refused. Under them is the verified field
+arithmetic below: s2n-bignum's assembly on x86_64 and AArch64, fiat-crypto's Zig elsewhere, the
+two tested equal. std's multiplication of a secret scalar is not used. ML-KEM comes from std,
+with implicit rejection.
 
 Hostile input. A protected record is accepted only with a 0x0303 legacy version, a
 plaintext one with any {03,XX} (the field is ignored, RFC 8446 section 5.1); protected
@@ -813,9 +804,9 @@ Per-call deadlines are the transport's own; the session adds none. A `Session` d
 readers and writers it does not own and cannot interrupt a blocking read, so a timeout
 option would hold only where the transport already enforces one. Bound a handshake with
 the transport's deadline (reactor's streams do) or by cancelling the task running
-`open` or `accept`: a cancelled read or write comes back as `ReadFailed` or
-`WriteFailed` (the transport keeps `error.Canceled`), `open` has already released
-the connection, and one caller deadline covers every flight and service.
+`open` or `accept`: a cancelled read or write comes back as `error.Canceled` and the peer is
+sent nothing, `open` has already released the connection, and one caller deadline covers every
+flight and service.
 
 A kept connection is looked at with `Session.takeArrived`: the reading task takes in what the
 transport's reader already holds, whole records and the start of one, and hears whether the session
@@ -877,14 +868,16 @@ TLS 1.2 weighs a credential while choosing the suite and drops it when a ticket 
 authenticates instead.
 
 Cloak signs the CertificateVerify itself with the key its identity holds (`Sign.zig`):
-ECDSA on P-256 and P-384, Ed25519, and RSA (rsa_pss_rsae with SHA-256, SHA-384 or
-SHA-512, SHA-256 first among what the peer accepts). The secret multiplication is the masked
-fixed-window walk that builds public keys, the scalar arithmetic is std's constant-time
-field, and every temporary is erased. ECDSA nonces are hedged: derived from the key,
+ECDSA on P-256, P-384 and P-521, Ed25519, ML-DSA (see ML-DSA), and RSA (rsa_pss_rsae with
+SHA-256, SHA-384 or SHA-512, SHA-256 first among what the peer accepts). The secret
+multiplication is the one that builds public keys, the scalar arithmetic is cloak's
+constant-time Montgomery field (`crypto/field/Montgomery.zig`), and every temporary is erased.
+ECDSA nonces are hedged: derived from the key,
 the message hash and fresh noise, so a weak or repeated draw alone cannot repeat a
 nonce and one faulted signature does not give the key away. The noise is part of the
 entropy request the handshake already makes (the server's random and key exchange, the
-client's hello), 32 bytes for P-256, 48 for P-384 and 96 for RSA, so no signature waits
+client's hello), 32 bytes for P-256 and ML-DSA, 48 for P-384, 66 for P-521 and 96 for RSA, so
+no signature waits
 on a second round trip to the driver. Ed25519 follows RFC 8032 and draws none. An ECDSA
 or Ed25519 signature is not verified after it is made: the key was matched to the leaf
 when the identity was built, and the cost of a verification (about as much as the
@@ -894,7 +887,8 @@ RSA signing is the private operation of `crypto/rsa.zig` under the RFC 8017 enco
 (EMSA-PSS with MGF1 and a salt as long as the hash, and EMSA-PKCS1-v1_5 with the exact
 DigestInfo for TLS 1.2). The key keeps n, e, p, q, dp, dq and qinv, checked at parse to
 agree (n = pq, e d = 1 modulo p - 1 and q - 1, dp, dq and qinv) and erased with the key; d
-is checked and not kept. Whether p and q are prime is the key generator's to ensure, as Go,
+is kept too, as given, only so that the key can be written back. Whether p and q are prime is
+the key generator's to ensure, as Go,
 BoringSSL and ring hold it: a key whose factors are not releases no wrong signature, since
 every RSA signature is checked against the public key before it leaves. Moduli of 2048 to 4096 bits sign; a valid key with a factor above 2048 bits is
 refused at parse as `UnsupportedKey`. The operation uses the Chinese remainder theorem:
@@ -921,7 +915,7 @@ signer that fails ends the connection with internal_error.
 
 A server connection holds no handshake scratch until a peer sends a ClientHello that
 the state table accepts: a connection created and never spoken to, or one fed a few
-bytes, costs its state and credential table (1,112 bytes), not the scratch (3.7 KB
+bytes, costs its state and credential table (about 1.3 KB), not the scratch (3.7 KB
 before the first flight grows it). Established connections release it as before.
 
 A ClientHello is parsed once into borrowed views (`ClientHello`), checking structure
@@ -951,7 +945,7 @@ The server flight, the application keys and the handshake scratch are built unde
 the same bounds and released at the same moments as the client's. Measured here:
 about 25 KiB at the handshake peak and 1,123 bytes of heap beside the 664-byte struct
 once established (counting allocator, Debug test), and key updates behave as in the client. The server's CPU rows are in
-`bench/handshake.zig`; they include harness signing with std's ECDSA.
+`bench/handshake.zig`.
 
 Test support lives in `src/testing`: a scripted server peer that speaks real records
 or per-level QUIC messages and a scripted client peer (with a hostile ClientHello and
@@ -1053,7 +1047,7 @@ original handshake's authentication and key exchange group.
 ECH (RFC 9849) hides the ClientHello that names the server inside one that names a public
 name. std has no HPKE, so cloak has its own (`tls/crypto/Hpke.zig`, RFC 9180 base mode):
 DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, and AES-128-GCM, AES-256-GCM or ChaCha20-Poly1305
-on std's X25519, HMAC and AEADs, with the sequence counter of section 5.2 (a failed open leaves
+on cloak's X25519 and std's HMAC and AEADs, with the sequence counter of section 5.2 (a failed open leaves
 it unchanged). It is pinned by RFC 9180 A.1.1 and by the base-mode vectors of all three AEADs
 in Go's testdata, over 1,000 messages each. No PSK or authenticated mode and no exporter: ECH
 needs none.
@@ -1170,7 +1164,7 @@ Reflection (an endpoint that is both client and server answering its own hello) 
 key provisioned for both roles, which is the caller's to avoid (RFC 9257 section 4.1). Live peer:
 OpenSSL's `-psk` both roles; Go has no provisioned PSKs.
 
-A key may be imported (RFC 9258, `External.imported`; owner's call 2026-10-21): an external key
+A key may be imported (RFC 9258, `External.imported`): an external key
 of 16 to 1,024 bytes, never used as it is. The client offers it once for each hash of the TLS 1.3
 suites it offers, under an ImportedIdentity (the external identity, the key's `context`, the
 target protocol, TLS 1.3's 0x0304 or DTLS 1.3's 0xfefc with QUIC counted as TLS 1.3, and the
@@ -1545,7 +1539,7 @@ MTU: a handshake fragment, an ACK and what one `Datagram.write` takes (`writeLim
 DTLS 1.2 records with a connection ID carry their content type inside, as DTLS 1.3 records do,
 and count it. Resumption negotiates the limit anew, as every handshake does.
 
-Under a kernel record layer (C9) the write direction takes the peer's limit as
+Under a kernel record layer the write direction takes the peer's limit as
 TLS_TX_MAX_PAYLOAD_LEN (Linux 6.18; the limit less TLS 1.3's content type), set before the keys:
 a kernel without it refuses, and the direction stays in software. A kernel opens records up to
 2^14 bytes whatever this end named, so a read direction under a limit below the version's
@@ -1617,7 +1611,7 @@ server for every suite, group and certificate key, client certificates, version 
 both ways, one-byte delivery and the failure catalogue's TLS 1.2 rows (F46–F64); live
 peers are the trials campaign's.
 
-## DTLS (C8): contract and transitions
+## DTLS: contract and transitions
 
 DTLS is a third carrier of the one handshake, beside stream records (`Connection`) and QUIC
 levels (`quic.Handshake`). DTLS 1.3 (RFC 9147) takes TLS 1.3's messages, key schedule,
@@ -1846,7 +1840,7 @@ data is one record per datagram (`write`), and what `receive` opened is read in 
 Defaults: MTU 1,200, replay window 256 records per retained epoch (RFC 6347 asks at least 32;
 256, as BoringSSL keeps, takes the reordering of paths that spread a burst), reassembly 16
 messages / 256 KiB, flight cache 256 KiB, retransmission from 1 s doubling to 60 s at most 7
-times inside the handshake deadline, pre-validation output 3x the bytes received.
+times, pre-validation output 3x the bytes received.
 
 ### AES-CCM
 
@@ -1879,10 +1873,10 @@ itself tells clients not to use them), so a cloak LwM2M server meets the client 
 profile, not that server line. Linux's kernel TLS has no CCM_8: such a connection stays in
 software.
 
-## Kernel record layer (C9)
+## Kernel record layer
 
-On Linux a connection's direction can move to the kernel's TLS record layer (kTLS) once the
-handshake completes: the kernel seals or opens that direction's records, the application's
+On Linux and FreeBSD a connection's direction can move to the kernel's TLS record layer (kTLS)
+once the handshake completes: the kernel seals or opens that direction's records, the application's
 data passes the connection by (sendfile included), and the connection keeps the rest of TLS.
 The handshake never runs in the kernel, and QUIC and DTLS cannot use it.
 
@@ -1922,8 +1916,8 @@ refuses (`NoKeyUpdate`), and where one is due (a quarter of the record budget le
 peer's request) the write side closes with close_notify, before the limit, and the read side
 ends as TLS 1.2's does. A KeyUpdate from the peer still ends the connection. The old read keys
 are gone by then and the peer writes under the next ones, so it ends (NoKeyUpdate; a fatal
-alert still goes out when the write keys are untouched) rather than going back to them
-(design 8.2). Linux stops its
+alert still goes out when the write keys are untouched) rather than going back to them.
+Linux stops its
 receive path after a handshake record whose first byte is KeyUpdate's type, and only there, so
 under a kernel a KeyUpdate must be its record's only message: one later in a record would leave
 the kernel opening under dropped keys, and a record that starts with the type without being a
@@ -1943,7 +1937,7 @@ family). TLS_TX_ZEROCOPY_RO is never set, so a file sent is sealed as it was whe
 record_size_limit is TLS_TX_MAX_PAYLOAD_LEN ("Record size limit"). Tests
 play a kernel in software (every OS) and run the real one in Linux VMs on 6.8 and 7.0.
 
-### FreeBSD (C9.1)
+### FreeBSD
 
 FreeBSD 13 and later have a kernel record layer too (ktls(4)); `tls.offload.freebsd` is its
 backend, behind the same `Keys.Installer`, `offload`, `receiveControl`, `control` and
@@ -1962,7 +1956,7 @@ sys/kern/uipc_ktls.c, sys/kern/uipc_socket.c), not its version, where it differs
 - **Keys once per direction.** A second install is EALREADY (`RekeyUnsupported`): FreeBSD has no
   TLS 1.3 key update in either direction, and ktls(4) tells applications to disable rekeying.
   A key update, sent or received, therefore ends the connection the way a Linux kernel before
-  6.14 does (8.2's NoKeyUpdate). Unlike Linux, FreeBSD's receive path does not stop at a
+  6.14 does (`NoKeyUpdate`). Unlike Linux, FreeBSD's receive path does not stop at a
   KeyUpdate: records after it are opened under the old keys and fail (EBADMSG), which the
   connection has already ended on by then.
 - **TLS 1.2 GCM's explicit nonce.** FreeBSD seeds it at random and counts it up per record,
@@ -2032,7 +2026,7 @@ the client opened within 1025 a reported record; close_notify each way; and a TL
 KeyUpdate ending the connection. The Mac cross-compiles the backend
 and these tests for x86_64-freebsd; the tests that play a kernel run everywhere.
 
-## ML-DSA (C10)
+## ML-DSA
 
 ML-DSA-44, -65 and -87 (FIPS 204) sign certificates and TLS 1.3 CertificateVerify messages:
 pure ML-DSA with an empty context, over the TBSCertificate (RFC 9881) or the TLS 1.3 signed
@@ -2043,8 +2037,8 @@ client that offers both versions lists the ML-DSA schemes for TLS 1.3). A key wh
 asserts keyEncipherment, dataEncipherment, keyAgreement, encipherOnly or decipherOnly is
 refused, as RFC 9881 says of ML-DSA and RFC 8410 of Ed25519.
 
-The implementation is cloak's (`src/crypto/mldsa.zig`), after the review the design asked of
-std's: std's arithmetic is branch-free on secrets where it should be, but its key types cache
+The implementation is cloak's (`src/crypto/mldsa.zig`), not std's: std's arithmetic is
+branch-free on secrets where it should be, but its key types cache
 the whole matrix A, and its key generation with a signature puts 770 KiB of ML-DSA-87 on the
 stack in ReleaseFast and its verification 290 KiB, past a 512 KiB thread stack. cloak's expands A one polynomial at a time where
 it is used and keeps nothing but the expanded private key: ML-DSA-87 signs in 18 KiB of stack,
@@ -2056,7 +2050,7 @@ hedged with 32 fresh bytes (`PrivateKey.noiseLength`). It matches std byte for b
 deterministic and hedged signatures, each verifying the other's) and passes Wycheproof's
 ML-DSA vectors: verification of all three sets with malformed hints, norm violations and wrong
 lengths, signing from seeds with their randomness, and expanded keys out of range refused.
-Timing evidence on the built binary belongs with C7's.
+Timing evidence on the built binary is `zig build timing`'s.
 
 A private key is read in every RFC 9881 form: the 32-byte seed, the expanded key, or both. A
 seed derives the key; both must agree byte for byte; an expanded key alone is checked against
@@ -2082,7 +2076,7 @@ whole (`authorities<3..2^16-1>` of `DistinguishedName<1..2^16-1>`, TLS 1.2's lis
 nothing trailing; decode_error otherwise) and the names are compared as bytes, never parsed.
 
 A credential may require a match instead (`Credential.must_match_issuer`,
-`ClientCredential.must_match_issuer`; BoringSSL's must-match-issuer, owner's call 2026-10-22): it
+`ClientCredential.must_match_issuer`; BoringSSL's must-match-issuer): it
 is taken only when the peer named an issuer in its chain, never as the first that fits, so it
 serves only the peers that ask for its authority. A server left with no credential for that reason
 ends with handshake_failure (`NoMatchingIssuer`); a client passes such a credential over as one the
@@ -2131,7 +2125,7 @@ copies of what cloak hands them. F40's lock across
 a wait: `Connection` holds none, it asks and returns; a `Session` signs on the task that reads
 and takes its write lock only to send the answer. Corpus rows (F10–F13, F16, F17, F19, F20, F24)
 name the x509-limbo cases they rest on; the batches run the whole corpus. Rows from F96 on are
-conformance failures C7's suites (tlsfuzzer, BoGo) found, each with its failing test first.
+conformance failures the interop suites (tlsfuzzer, BoGo) found, each with its failing test first.
 
 | Id | Catalogue test | Files | A mutation its named tests catch |
 |---|---|---|---|
@@ -2139,7 +2133,7 @@ conformance failures C7's suites (tlsfuzzer, BoGo) found, each with its failing 
 | F02 | `catalogue_private_operation_blinding_and_fault` | `crypto/rsa_test.zig` | the fault check skipped; the seed left out of the blinding draw |
 | F03 | `catalogue_compiler_preserves_secret_operations` | `tls/Timing_test.zig` | `receive` run outside data-independent timing |
 | F04 | `catalogue_scalar_nonce_length_and_tail_dispatch` | `crypto/p256_test.zig`, `credentials/Sign_test.zig` | a zero window selecting the base multiple instead of the identity |
-| F05 | `catalogue_kernel_carries_lengths_and_dispatch` | `crypto/field/nist_test.zig`, `crypto/field/p521_test.zig`, `credentials/Uint_test.zig`, `credentials/curve/Montgomery_test.zig`, `tls/crypto/Ccm_test.zig` | the portable field addition dropping its carry |
+| F05 | `catalogue_kernel_carries_lengths_and_dispatch` | `crypto/field/nist_test.zig`, `crypto/x25519_test.zig`, `crypto/edwards25519_test.zig`, `crypto/rsa.zig`, `credentials/Uint_test.zig`, `tls/crypto/Ccm_test.zig` | the portable field addition dropping its carry |
 | F06 | `catalogue_key_import_failure_and_kdf_budget` | `credentials/Key_test.zig`, `credentials/Parser_test.zig`, `credentials/Pem_test.zig`, `credentials/Base64_test.zig` | the KDF iteration bound removed |
 | F07 | `catalogue_der_lengths_children_and_depth` | `wire/Der_test.zig` | a nonminimal long-form length accepted; the hard depth ceiling removed |
 | F08 | `catalogue_signature_workspace_and_rsa_size` | `crypto/rsa_test.zig`, `verify/signature_test.zig`, `verify/wycheproof_test.zig` | the RSA signature length check removed |
@@ -2227,28 +2221,28 @@ conformance failures C7's suites (tlsfuzzer, BoGo) found, each with its failing 
 | F90 | `catalogue_post_handshake_auth_context_and_action_gate` | `tls/PostAuth_test.zig` |  |
 | F91 | `catalogue_pq_group_specific_layout_and_auth_policy` | `tls/Pq_test.zig`, `tls/crypto/Exchange_test.zig`, `tls/MlDsa_test.zig` |  |
 | F92 | `catalogue_quic_transport_admission_boundary` | `tls/quic/Admission_test.zig` | the header limit, the straddle check, or either end's transport-parameter gate removed |
-| F93 | `catalogue_secret_diagnostics_and_release_campaign` | `tls/Secrets_test.zig`, `tls/crypto/Kernels.zig`, `tls/crypto/Labels.zig`, `tls/crypto/Prf.zig`, `tls/crypto/Hpke.zig`, `tls/resumption/Ticket.zig`, `tls/dtls/Cookies.zig` | each in ReleaseFast: a DTLS epoch built on the stack and copied into its slot, a handshake secret passed by value, stream protection built on the stack, record sealing or HKDF unscrubbed, an AES kernel erasing the hardware path's depth where AES runs in software, HPKE's AEAD outside the kernels (found by the campaign: DTLS 1.3 epochs and the handshake's outputs were passed by value, a verifier's copy of a parsed certificate carried that stack into the heap, software AES on x86_64 without AES-NI reached 19 KiB past the records' 4 KiB, and ECH's HPKE sealed with std's AEAD in no scrubbed frame) |
+| F93 | `catalogue_secret_diagnostics_and_release_campaign` | `tls/Secrets_test.zig`, `tls/crypto/Kernels.zig`, `tls/crypto/Labels.zig`, `tls/crypto/Prf.zig`, `tls/resumption/Ticket.zig`, `tls/dtls/Cookies.zig` | each in ReleaseFast: a DTLS epoch built on the stack and copied into its slot, a handshake secret passed by value, stream protection built on the stack, record sealing or HKDF unscrubbed, an AES kernel erasing the hardware path's depth where AES runs in software, HPKE's AEAD outside the kernels (found by the campaign: DTLS 1.3 epochs and the handshake's outputs were passed by value, a verifier's copy of a parsed certificate carried that stack into the heap, software AES on x86_64 without AES-NI reached 19 KiB past the records' 4 KiB, and ECH's HPKE sealed with std's AEAD in no scrubbed frame) |
 | F94 | `catalogue_roca_fingerprinted_rsa_key_refused` | `Roca_test.zig` |  |
 | F95 | `catalogue_psk12_identity_probe_and_offline_guess` | `tls/Psk12_test.zig` |  |
 | F96 | `catalogue_legacy_record_version_ignored` | `tls/ServerConnection_test.zig` | plaintext records held to 03,01-03,03 (found by tlsfuzzer: its hellos come as 03,00) |
-| F97 | `catalogue_authenticated_inner_content_unexpected` | `tls/ServerConnection_test.zig`, `tls/record/Epoch_test.zig` | the authenticated refusals answered as a tag failure (bad_record_mac), as before (found by tlsfuzzer's test-tls13-empty-alert) |
+| F97 | `catalogue_authenticated_inner_content_unexpected` | `tls/ServerConnection_test.zig` | the authenticated refusals answered as a tag failure (bad_record_mac), as before (found by tlsfuzzer's test-tls13-empty-alert) |
 | F98 | `catalogue_obsolete_legacy_hello_version` | `tls/ServerConnection_test.zig` | the check left out: TLS 1.3 negotiated over a hello naming 03,00 (found by tlsfuzzer's test-tls13-legacy-version) |
 | F99 | `catalogue_groups_without_key_share` | `tls/ServerConnection_test.zig` | the check left out: a retry request answered a hello with no key_share (found by tlsfuzzer's test-tls13-keyshare-omitted) |
 | F100 | `catalogue_no_record_between_handshake_fragments` | `tls/ServerConnection_test.zig` | the check left out: data between a KeyUpdate's fragments read (found by tlsfuzzer's test-tls13-keyupdate) |
-| F101 | `catalogue_extension_count_unbounded_unique` | `wire/Extensions_test.zig`, `tls/handshake/ClientHello_test.zig`, `tls/ServerConnection_test.zig` | the whole-block check skipped; its passes keyed by 13 bits (found by tlsfuzzer's test-tls13-large-number-of-extensions: hellos past 64 extensions were refused) |
+| F101 | `catalogue_extension_count_unbounded_unique` | `tls/wire/Extensions_test.zig`, `tls/handshake/ClientHello_test.zig`, `tls/ServerConnection_test.zig` | the whole-block check skipped; its passes keyed by 13 bits (found by tlsfuzzer's test-tls13-large-number-of-extensions: hellos past 64 extensions were refused) |
 | F102 | `catalogue_inner_plaintext_overflow` | `tls/ServerConnection_test.zig` | the overflow answered as a tag failure (bad_record_mac), as before (found by tlsfuzzer's test-tls13-record-layer-limits) |
 | F103 | `catalogue_plaintext_alert_answering_server_hello` | `tls/ServerConnection_test.zig` | the check left out: the client's plaintext alert refused as an unexpected record (found by tlsfuzzer's test-tls13-unencrypted-alert) |
-| F104 | `catalogue_retry_hello_extension_order` | `tls/handshake/ClientHello_test.zig`, `tls/ServerConnection_test.zig` | the fingerprint taking the extensions in the order sent, as 0.17.3 to 0.17.5 did (tlsfuzzer's test-tls13-shuffled-extentions asks a reordered second hello refused; RFC 8446 4.1.2 binds the client, so cloak compares content: main's call 2026-10-18) |
+| F104 | `catalogue_retry_hello_extension_order` | `tls/handshake/ClientHello_test.zig`, `tls/ServerConnection_test.zig` | the fingerprint taking the extensions in the order sent, as 0.17.3 to 0.17.5 did (tlsfuzzer's test-tls13-shuffled-extentions asks a reordered second hello refused; RFC 8446 4.1.2 binds the client, so cloak compares content) |
 | F105 | `catalogue_ccs_without_compatibility_mode` | `tls/ServerConnection_test.zig`, `tls/Connection_test.zig` | the change_cipher_spec held to a hello with a session id, and its record version to 03,03 after the keys, as before (found by tlsfuzzer's test-tls13-multiple-ccs-messages) |
 | F106 | `catalogue_psk_hello_without_signature_algorithms` | `tls/Psk_test.zig` | signature_algorithms required of every TLS 1.3 hello, as before (found by tlsfuzzer's test-tls13-psk_dhe_ke) |
 | F107 | `catalogue_key_share_count_unbounded_unique` | `tls/handshake/ClientHello_test.zig` | the 32-share table, as before (found by tlsfuzzer's test-tls13-unrecognised-groups) |
-| F108 | `catalogue_credential_by_client_capability` | `tls/ServerConnection_test.zig`, `tls/Tls12_test.zig`, `tls/MlDsa_test.zig` | the name boundary dropped; the first unfit candidate's refusal returned; the suite or curve check of TLS 1.2 loosened (found by tlsfuzzer's test-tls13-ecdsa-support and C4's review: a server chose by name alone) |
+| F108 | `catalogue_credential_by_client_capability` | `tls/ServerConnection_test.zig`, `tls/Tls12_test.zig`, `tls/MlDsa_test.zig` | the name boundary dropped; the first unfit candidate's refusal returned; the suite or curve check of TLS 1.2 loosened (found by tlsfuzzer's test-tls13-ecdsa-support: a server chose by name alone) |
 | F109 | `catalogue_hello_decoded_before_judged` | `tls/handshake/ClientHello_test.zig` | the null-method check before the extensions' framing, or an empty compression list taken (found by tlsfuzzer's test-invalid-client-hello-w-record-overflow) |
 | F110 | `catalogue_oversized_handshake_message_decode_error` | `tls/ServerConnection_test.zig` | HandshakeLimit answered with internal_error, as before (found by tlsfuzzer's test-truncating-of-client-hello) |
 | F111 | `catalogue_hello_version_tolerance` | `tls/handshake/ClientHello_test.zig` | the 0xfe00 cutoff on a stream's legacy_version, as before (found by tlsfuzzer's test-version-numbers) |
 | F112 | `catalogue_server_name_ranges_decode_error` | `tls/handshake/ClientHello_test.zig` | the empty list or name answered illegal_parameter, as before (found by tlsfuzzer's test-invalid-server-name-extension) |
 | F113 | `catalogue_fallback_scsv_before_version` | `tls/catalogue12_test.zig` | the version refusal before the fallback check, as before (found by tlsfuzzer's test-fallback-scsv) |
-| F114 | `catalogue_server_without_renegotiation_indication` | `tls/catalogue12_test.zig` | the indication answered whether or not the client sent it (a policy change, main's call 2026-10-18: a server that never renegotiates refused hellos without it; tlsfuzzer's test-aesccm, test-cve-2016-6309, test-cve-2016-7054, test-ssl-death-alert and wolfSSL's default build send none) |
+| F114 | `catalogue_server_without_renegotiation_indication` | `tls/catalogue12_test.zig` | the indication answered whether or not the client sent it (a policy change: a server that never renegotiates refused hellos without it; tlsfuzzer's test-aesccm, test-cve-2016-6309, test-cve-2016-7054, test-ssl-death-alert and wolfSSL's default build send none) |
 | F115 | `catalogue_dtls_retry_reordered_hello` | `tls/dtls/catalogue_test.zig` | the fingerprint taking the extensions in the order sent, as 0.17.3 to 0.17.5 did (found by wolfSSL 5.9.4's DTLS 1.3 client, refused after every retry request) |
 | F116 | `catalogue_compat_ccs_before_first_protected_record` | `tls/Connection_test.zig` | the change_cipher_spec sent only before the second flight, as before (found by BoGo: an alert refusing the server's flight came encrypted with none before it) |
 | F117 | `catalogue_no_server_name_ack_on_resumption` | `tls/Resumption_test.zig` | server_name acknowledged on a resumed handshake, as before (found by BoGo; RFC 6066 section 3) |
@@ -2273,7 +2267,7 @@ conformance failures C7's suites (tlsfuzzer, BoGo) found, each with its failing 
 | F136 | `catalogue_server_hello_without_key_share_missing_extension` | `tls/handshake/Hello_test.zig` | a ServerHello without key_share answered illegal_parameter, as before (found by BoGo's MissingKeyShare-Client-TLS13 and NegotiatePSKResumption-TLS13; RFC 8446 6.2) |
 | F137 | `catalogue_empty_plaintext_record_unexpected` | `tls/Connection_test.zig` | an empty plaintext record answered record_overflow, as before (found by BoGo's V2ClientHello-EmptyRecordPrefix under strict errors; RFC 8446 5, 5.1) |
 | F138 | `catalogue_certificate_authorities_decoded` | `tls/handshake/ClientHello_test.zig`, `tls/handshake/Messages_test.zig` | the empty-list check removed from `Authorities.parse`; before, the extension went unread in both messages (found by BoGo's RejectEmptyCertificateAuthorities and ExtensionTrailingData-CertificateAuthorities rows; RFC 8446 4.2.4) |
-| F139 | `catalogue_server_credential_by_named_authority` | `tls/CertificateAuthorities_test.zig` | the preference taken as true in `Server.chooseCredential`, and the issuer comparison in `Authorities.chains`; before, the client's names were not read (RFC 8446 4.2.4, main's call 2026-10-20) |
+| F139 | `catalogue_server_credential_by_named_authority` | `tls/CertificateAuthorities_test.zig` | the preference taken as true in `Server.chooseCredential`, and the issuer comparison in `Authorities.chains`; before, the client's names were not read (RFC 8446 4.2.4) |
 | F140 | `catalogue_client_credential_by_named_authority` | `tls/CertificateAuthorities_test.zig` | the preference taken as true in each client walk (TLS 1.3, TLS 1.2, post-handshake); before, a client held one credential and read no names (RFC 8446 4.2.4, RFC 5246 7.4.4) |
 | F141 | `catalogue_pin_without_authorities` | `tls/LeafKey_test.zig` | the pin check made to pass in each role's leaf-key branch (TLS 1.3 and 1.2 client and server), the cache key's mode label, and the empty-pins refusal; before, a pin was checked only beside full verification, so a caller verifying no chain could not hold a pinned key (see Pinned leaf keys) |
 | F142 | `catalogue_tls12_ecdsa_scheme_names_hash_not_curve` | `tls/handshake/Possession_test.zig`, `credentials/Key_test.zig` | the signer bound back to each curve's own hash, and the client's TLS 1.2 chooser to its curve's scheme; before, a TLS 1.2 server took a P-384 key for a client listing only ecdsa_secp256r1_sha256 and failed to sign (internal_error), and the client never offered the pairing (BoGo's CertificateSelection-*-SignatureAlgorithmECDSACurve-TLS-TLS12) |
