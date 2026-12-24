@@ -46,8 +46,9 @@ pub const TicketKeys = Server.TicketKeys;
 pub const Srtp = Hello.Srtp;
 
 /// The retransmission timer (RFC 9147 section 5.8.2): the first wait, its doubling cap, and how
-/// many retransmissions before the handshake gives up. A message after the handshake is never given
-/// up on: past them it goes again when the peer is next heard from.
+/// many retransmissions before the handshake gives up; a handshake with nothing left to retransmit
+/// waits as long for the rest of the peer's flight. A message after the handshake is never given
+/// up on: past the retransmissions it goes again when the peer is next heard from.
 pub const Timing = struct {
     initial: std.Io.Duration = .fromSeconds(1),
     max: std.Io.Duration = .fromSeconds(60),
@@ -345,6 +346,11 @@ answer_from: u32 = 0,
 /// Part of the peer's answer to our flight arrived. The timer runs on until the whole answer has
 /// made the engine speak again (or the handshake ends); then our flight is done.
 answered: bool = false,
+/// DTLS 1.3: since when this end, with no flight of its own out, waits for the rest of the peer's
+/// (`mindWait`).
+waiting_since: ?std.Io.Timestamp = null,
+/// A handshake message in the datagram being received brought bytes not held before.
+heard: bool = false,
 /// The peer's ChangeCipherSpec (DTLS 1.2) arrived before the message preceding it.
 ccs_waiting: bool = false,
 /// DTLS 1.3: records of the peer's handshake flight to acknowledge, and whether an ACK is due.
@@ -1090,6 +1096,7 @@ pub fn receive(self: *Datagram, datagram: []u8, now: std.Io.Timestamp) Error!voi
     self.readable_at = 0;
     self.received_bytes +|= datagram.len;
     self.acked_now = false;
+    self.heard = false;
     self.received_newest = false;
     const connected_before = self.phase_now == .connected;
     var rest = datagram;
@@ -1105,6 +1112,7 @@ pub fn receive(self: *Datagram, datagram: []u8, now: std.Io.Timestamp) Error!voi
         // ServerHello or ChangeCipherSpec brings open the records after it in the same datagram.
         self.pump() catch |err| return self.fail(err);
     }
+    self.mindWait(now);
     if (self.phase_now == .connected) {
         // The handshake is over and the peer answered our last flight: it needs no more.
         if (self.answered) {
@@ -1368,6 +1376,7 @@ fn onHandshake(self: *Datagram, body: []const u8, epoch: u64, record_sequence: ?
     // answers no flight (RFC 9147 section 7.1).
     if (any_new and self.phase_now == .handshaking) {
         self.answered = true;
+        self.heard = true;
         // In DTLS 1.3 a message of the peer's next flight acknowledges this end's flight whole
         // (RFC 9147 section 7.1): it goes no more, and the ACK of what came, on its timer, asks
         // for the rest. DTLS 1.2, and a handshake whose version is still open, keep the timer:
@@ -1739,11 +1748,15 @@ fn allowance(self: *const Datagram) usize {
     return (3 *| self.received_bytes) -| self.sent_bytes;
 }
 
-/// When `send` must be called again: to retransmit, if a flight waits on the peer, or to ACK.
+/// When `send` must be called again: to retransmit, if a flight waits on the peer, to ACK, or to
+/// give up a handshake whose peer went silent.
 /// While an unproven address has had all it may get, only its next datagram lets anything go.
 pub fn timeout(self: *const Datagram) ?std.Io.Timestamp {
     if (self.phase_now == .failed or self.transmitting()) return null;
     var earliest: ?std.Io.Timestamp = if (self.allowance() < min_mtu) null else self.ack_at;
+    if (self.waitEnd()) |when| if (earliest == null or when.compare(.lt, earliest.?)) {
+        earliest = when;
+    };
     for (self.flights) |slot| if (slot) |flight| if (flight.deadline) |when| {
         if (earliest == null or when.compare(.lt, earliest.?)) earliest = when;
     };
@@ -1776,6 +1789,9 @@ pub fn send(self: *Datagram, out: []u8, now: std.Io.Timestamp) Error!?[]u8 {
     if (self.phase_now == .failed) return null;
     self.retireExpired(now);
     for (&self.flights) |*slot| if (slot.*) |*flight| try self.expire(flight, now);
+    self.heard = false;
+    self.mindWait(now);
+    if (self.waitEnd()) |when| if (now.compare(.gte, when)) return self.fail(error.HandshakeTimeout);
     if (self.phase_now == .failed) return null;
     const allowed = self.allowance();
     if (allowed < min_mtu) return null;
@@ -1854,6 +1870,30 @@ fn expire(self: *Datagram, flight: *Outgoing, now: std.Io.Timestamp) Error!void 
     flight.deadline = null;
     flight.early = false;
     restartTransmission(flight);
+}
+
+/// DTLS 1.3: the peer's next flight, or its ACK, takes this end's flight and the flight's timer
+/// with it (RFC 9147 section 7.1), and the peer's own timer brings again what is lost of the rest.
+/// The wait for it starts over with each part that comes, and stands still while this end has a
+/// request to answer or a flight out.
+fn mindWait(self: *Datagram, now: std.Io.Timestamp) void {
+    const waits = self.phase_now == .handshaking and self.hs.settled13() and self.hs.need() == .none and !self.hs.pending() and self.flightOf(.handshake) == null;
+    if (!waits) {
+        self.waiting_since = null;
+    } else if (self.heard or self.waiting_since == null) self.waiting_since = now;
+}
+
+/// When the wait for the rest of the peer's flight is given up: after as long as a flight and all
+/// its retransmissions take.
+fn waitEnd(self: *const Datagram) ?std.Io.Timestamp {
+    const since = self.waiting_since orelse return null;
+    var total: Span = .fromRaw(0);
+    var wait = self.timing.initial;
+    for (0..@as(usize, self.timing.retransmissions) + 1) |_| {
+        total = total.saturatingAdd(.fromIoDuration(wait, .exact));
+        wait = shorter(Span.fromIoDuration(wait, .exact).saturatingMul(2), self.timing.max);
+    }
+    return since.addDuration(aegis.units.clampSpan(total.toIoDuration()));
 }
 
 /// Whether slot `a`'s flight was made before slot `b`'s (generations count up).

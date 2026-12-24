@@ -1776,7 +1776,9 @@ data is one record per datagram (`write`), and what `receive` opened is read in 
   once the version is settled (the client has the ServerHello or a retry request, the server
   answered or asked to retry), any message of the peer's next flight acknowledges ours whole
   and it goes no more (RFC 9147 section 7.1); in DTLS 1.2, and before the version is settled,
-  only the whole answer stops it and a partial one leaves our flight to go again. DTLS 1.3 ACKs
+  only the whole answer stops it and a partial one leaves our flight to go again. An end left with
+  no flight waits for the rest of the peer's as long as a flight and all its retransmissions take,
+  from the last part that came, then ends with `HandshakeTimeout`. DTLS 1.3 ACKs
   every handshake record whose fragments were all processed or held, a repeat's too, and never
   one with a fragment dropped (RFC 9147 section 7: an ACK of it could deadlock, F151), plaintext
   records of the handshake included (the ServerHello, by the ACK the handshake keys carry; in

@@ -895,7 +895,8 @@ test "C8 an ACK in the clear names plaintext records only" {
     var plain = [_]u8{ 26, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 10, 0, 18, 0, 16 } ++ @as([16]u8, @splat(0));
     try retry.server.dtls.receive(&plain, retry.now);
     try expect.equal(null, try retry.server.dtls.send(&out, retry.now));
-    try expect.equal(null, retry.server.dtls.timeout());
+    // Nothing goes again: what is left is the wait for the client's next hello.
+    try expect.equal(retry.now.addDuration(.fromSeconds(1 + 2 + 4 + 8 + 16 + 32 + 60 + 60)), retry.server.dtls.timeout().?);
 
     // Before the version is settled an ACK in the clear counts for nothing: the client's hello
     // goes again on its timer.
@@ -968,7 +969,8 @@ test "C8 part of the peer's next flight acknowledges ours in DTLS 1.3, and not i
     const ack = (try settled.client.dtls.send(&out, settled.client.dtls.timeout().?)).?;
     try expect.equal(@as(u8, 26), ack[0]);
     try expect.equal(@as(usize, 13 + 2 + 16), ack.len);
-    try expect.equal(null, settled.client.dtls.timeout());
+    // Nothing of the client's goes again: what is left is the wait for the rest of the ServerHello.
+    try expect.equal(settled.now.addDuration(.fromSeconds(1 + 2 + 4 + 8 + 16 + 32 + 60 + 60)), settled.client.dtls.timeout().?);
 
     // DTLS 1.2: the ServerHello and part of the certificate came; the hello goes again on its
     // timer until the answer is whole (RFC 6347 section 4.2.4).
@@ -980,6 +982,39 @@ test "C8 part of the peer's next flight acknowledges ours in DTLS 1.3, and not i
     // A plaintext ClientHello fragment.
     try expect.equal(@as(u8, 22), again[0]);
     try expect.equal(@as(u8, 1), again[13]);
+}
+
+test "a DTLS 1.3 handshake whose peer goes silent with none of this end's messages left to send again is given up" {
+    // The peer's flight took ours, and its timer, with it (RFC 9147 section 7.1). The wait for the
+    // rest is as long as a flight's with all its retransmissions, from the last part that came.
+    const timing: Datagram.Timing = .{ .initial = .fromSeconds(1), .max = .fromSeconds(3), .retransmissions = 3 };
+    const whole = 1 + 2 + 3 + 3;
+    const Side = enum { client, server };
+    for (std.enums.values(Side)) |waiting| {
+        // The client is left with the first part of the server's flight; the server, asking for a
+        // certificate, with the first part of the client's.
+        var lost: [60]usize = undefined;
+        for (&lost, 0..) |*number, i| number.* = i + 4;
+        const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .groups = &.{.x25519}, .admission = .validated, .mutual = true, .mtu = 256, .drop_server = if (waiting == .client) &lost else &.{}, .drop_client = if (waiting == .server) &lost else &.{} });
+        defer pair.deinit();
+        try pair.client.dtls.setTiming(timing);
+        try pair.server.dtls.setTiming(timing);
+        try pair.flush();
+        const dtls = if (waiting == .client) &pair.client.dtls else &pair.server.dtls;
+        try expect.equal(Datagram.Phase.handshaking, dtls.phase());
+        try std.testing.expect(dtls.flightOf(.handshake) == null);
+        var out: [2048]u8 = undefined;
+        var now = pair.now;
+        const failure = while (dtls.timeout()) |when| {
+            try std.testing.expect(when.compare(.gt, now));
+            now = when;
+            _ = dtls.send(&out, now) catch |err| break err;
+        } else return error.NoTimer;
+        try expect.equal(@as(anyerror, error.HandshakeTimeout), failure);
+        try expect.equal(@as(?Datagram.Error, error.HandshakeTimeout), dtls.failure());
+        try expect.equal(pair.now.addDuration(.fromSeconds(whole)), now);
+        try expect.equal(null, dtls.timeout());
+    }
 }
 
 test "F150 catalogue_dtls13_message_after_key_update (a handshake message after the peer's KeyUpdate under the epoch it retired ends the association)" {

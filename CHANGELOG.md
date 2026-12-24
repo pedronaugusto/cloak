@@ -105,6 +105,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   asked for, the peer's next request ended the association with `error.TooManyConnectionIdsRequested`.
 - A `tls.dtls.Datagram` client passes over a warning that comes before the ServerHello, as a stream does, and either
   end a user_canceled warning: each ended the association with `error.PeerAlert`.
+- A DTLS 1.3 handshake whose peer goes silent after part of its flight came, or after it acknowledged this end's, ends
+  with `error.HandshakeTimeout`: `tls.dtls.Datagram.timeout` named no time and the association stayed `handshaking` for
+  good. It waits as long as a flight and all its retransmissions take (`tls.dtls.Datagram.Timing`).
 
 ## [0.25.3] - 2026-12-22
 
