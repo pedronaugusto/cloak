@@ -77,11 +77,10 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, options: Options, out: *
     }
     if (bound.over(bytes.len, options.bytes)) return error.InputLimit;
     if (options.passphrase) |password| if (bound.over(password.len, options.password_bytes)) return error.KdfLimit;
-    // Armor may follow explanatory text, as `openssl pkcs12` writes it; a DER key starts with
-    // its SEQUENCE tag, which no text before armor does.
-    const trimmed = std.mem.trim(u8, bytes, " \t\r\n");
-    const armored = std.mem.startsWith(u8, trimmed, "-----BEGIN ") or (trimmed.len != 0 and trimmed[0] != 0x30 and Pem.boundary(bytes, 0) != null);
-    if (armored) {
+    // Armor may follow explanatory text, as `openssl pkcs12` writes it. What is one DER element
+    // whole is a key in DER, whatever bytes it holds: text may start with its tag, the digit 0.
+    const whole = if (Der.single(bytes, 0x30)) |_| true else |_| false;
+    if (!whole and Pem.boundary(bytes, 0) != null) {
         var pem = Pem.init(bytes);
         var found = false;
         while (try pem.next(gpa, options.bytes.raw())) |decoded| {

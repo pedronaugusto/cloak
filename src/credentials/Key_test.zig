@@ -84,6 +84,19 @@ test "credential PEM key after the attributes a PKCS #12 export writes" {
     try expect.equal(@as(?usize, 0), key.noiseLength());
 }
 
+test "credential PEM key after text that starts with a digit, a DER sequence's tag among them" {
+    @setRuntimeSafety(true);
+    const pem = testdata.file("credentials/testdata/ed25519.pkcs8.pem");
+    for ([_][]const u8{ "01 server key\n", "0\n", "1 server key\n", "\n  0x30 bytes\r\n" }) |text| {
+        const annotated = try std.mem.concat(std.testing.allocator, u8, &.{ text, pem });
+        defer std.testing.allocator.free(annotated);
+        const key = try PrivateKey.parse(std.testing.allocator, annotated, .{});
+        key.deinit();
+    }
+    // The text alone is still no key.
+    try rejectKey(error.InvalidDer, PrivateKey.parse(std.testing.allocator, "01 server key\n", .{}));
+}
+
 test "credential PEM key after the EC parameters openssl ecparam -genkey writes" {
     @setRuntimeSafety(true);
     // prime256v1's OID.

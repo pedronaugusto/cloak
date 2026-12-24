@@ -93,6 +93,7 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   key and a new one could give a chain that proves nothing.
 - `PrivateKey.parse` and `PrivateKey.fromComponents` take an RSA key whose public exponent's top bit is set, 193 or 32771,
   as a certificate of it is taken.
+- `PrivateKey.parse` reads a PEM key after text that starts with the digit 0, which it took for DER.
 
 ## [0.25.3] - 2026-12-22
 
