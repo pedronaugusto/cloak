@@ -69,6 +69,24 @@ test "C3 server asks for a retry when no offered share is acceptable" {
     }
 }
 
+test "a server that requires a hybrid asks for it when the client lists one and shared a classical group" {
+    // The client sends the small share alone, as many do to keep the first hello short.
+    const pair = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .groups = &.{ .x25519_mlkem768, .x25519 }, .shares = &.{.x25519} }, .{ .require_hybrid = true });
+    defer pair.deinit();
+    try pair.run();
+    try std.testing.expect(pair.client.got_retry);
+    try expect.equal(Group.x25519_mlkem768, pair.conn.info().?.group);
+    // A classical group the server prefers is no answer either, shared or not.
+    for ([_][]const Group{ &.{}, &.{.x25519} }) |shares| {
+        const behind = try ServerPair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .groups = &.{ .x25519, .x25519_mlkem768 }, .shares = shares }, .{ .require_hybrid = true, .groups = &.{ .x25519, .x25519_mlkem768 } });
+        defer behind.deinit();
+        try behind.run();
+        try expect.equal(Group.x25519_mlkem768, behind.conn.info().?.group);
+    }
+    // No hybrid in common is still refused.
+    try fails(.aes_128_gcm_sha256, .{ .groups = &.{.x25519}, .shares = &.{.x25519} }, .{ .require_hybrid = true }, error.HybridRequired, .insufficient_security);
+}
+
 test "C3 server presents every certificate type, signed by cloak or by the caller" {
     inline for (.{ server_module.Cert.p256, .p384, .ed25519 }) |cert| {
         inline for (.{ false, true }) |external| {

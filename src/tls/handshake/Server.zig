@@ -1264,15 +1264,11 @@ fn negotiate(self: *Server, hello: *const ClientHello, second: bool) Client.Erro
     if (retried_suite) |want| if (want != self.suite.?) return error.IllegalParameter;
     if (second) {
         self.group = scratch.retry_group;
+        // A stateless request chose it by the cookie check's own options.
+        if (self.options.require_hybrid and !self.group.?.hybrid()) return error.HybridRequired;
     } else {
-        // A group with a share beats one needing a retry.
-        self.group = for (self.options.groups) |group| {
-            if (hello.offersGroup(group) and hello.shareFor(group) != null) break group;
-        } else for (self.options.groups) |group| {
-            if (hello.offersGroup(group)) break group;
-        } else return error.NoSharedGroup;
+        self.group = try hello.chooseGroup(self.options.groups, self.options.require_hybrid);
     }
-    if (self.options.require_hybrid and !self.group.?.hybrid()) return error.HybridRequired;
     self.alpn = "";
     if (self.options.alpn.len != 0) {
         if (hello.alpn.len == 0) {

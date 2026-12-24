@@ -25,6 +25,7 @@ pub const Options = struct {
     groups: []const Group = &.{ .x25519_mlkem768, .x25519, .p256, .p384 },
     /// The server's groups when they differ from the client's.
     server_groups: ?[]const Group = null,
+    server_require_hybrid: bool = false,
     /// Resumption: the client's ticket cache and the server's ticket keys.
     cache: ?*SessionCache = null,
     tickets: ?*TicketKeys = null,
@@ -183,6 +184,7 @@ pub fn serverOptions(self: *const Pair) Datagram.ServerOptions {
         .record_size_limit = self.options.server_record_size_limit,
         .suites = self.options.server_suites,
         .groups = self.options.server_groups orelse self.options.groups,
+        .require_hybrid = self.options.server_require_hybrid,
         .client_auth = if (self.options.mutual) .required else .none,
         .client_verify = if (!self.options.mutual) .none else if (self.options.raw_keys) .{ .raw_key = .{ .pins = &self.client_pin } } else .{ .full = .{ .trust_generation = self.snapshot.generation() } },
         .tickets = self.options.tickets,

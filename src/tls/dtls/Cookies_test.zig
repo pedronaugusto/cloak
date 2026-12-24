@@ -195,3 +195,40 @@ test "F32 catalogue_extension_uniqueness_and_negotiation_allowlist (open code po
     const share = std.mem.find(u8, body, &.{ 0, 51, 0, 2 }).?;
     try expect.equalSlices(u8, &.{ 0x00, 0x18 }, body[share + 4 ..][0..2]);
 }
+
+test "a hello that offers a provisioned key and no signature_algorithms is answered, as the association takes it" {
+    // RFC 8446 section 9.2: only a hello without pre_shared_key must carry the schemes. The hello is
+    // a client's own, its signature_algorithms renamed to an extension nobody knows.
+    const Pair = @import("../../testing/DatagramPair.zig");
+    const secret: [32]u8 = @splat(0x42);
+    const psks = [_]@import("../handshake/Psk.zig").External{.{ .identity = "device-7", .secret = &secret }};
+    for ([_]bool{ true, false }) |psk| {
+        const pair = try Pair.init(gpa, .{ .client_suites = &.{.aes_128_gcm_sha256}, .client_psks = if (psk) &psks else &.{} });
+        defer pair.deinit();
+        try pair.serveClient();
+        var buffer: [2048]u8 = undefined;
+        const first = (try pair.client.dtls.send(&buffer, pair.now)).?;
+        const body = first[Record.header12 + 12 ..];
+        var at: usize = 2 + 32;
+        at += 1 + body[at];
+        at += 1 + body[at];
+        at += 2 + std.mem.readInt(u16, body[at..][0..2], .big);
+        at += 1 + body[at];
+        at += 2;
+        var renamed = false;
+        while (at < body.len) {
+            if (std.mem.readInt(u16, body[at..][0..2], .big) == 13) {
+                std.mem.writeInt(u16, body[at..][0..2], 0x4242, .big);
+                renamed = true;
+            }
+            at += 4 + std.mem.readInt(u16, body[at + 2 ..][0..2], .big);
+        }
+        try std.testing.expect(renamed);
+        var out: [4096]u8 = undefined;
+        const answers = pair.serverOptions();
+        const verdict = pair.cookies.check(gpa, &answers, "client:1", pair.now, first, &out);
+        try expect.equal(psk, verdict == .respond);
+        // Certificates need the schemes: that hello is dropped, as the association refuses it.
+        try expect.equal(!psk, verdict == .drop);
+    }
+}

@@ -96,6 +96,11 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `PrivateKey.parse` and `PrivateKey.fromComponents` take an RSA key whose public exponent's top bit is set, 193 or 32771,
   as a certificate of it is taken.
 - `PrivateKey.parse` reads a PEM key after text that starts with the digit 0, which it took for DER.
+- A TLS 1.3 server with `require_hybrid` asks for a hybrid the client lists with a retry request, where a client that
+  sent a classical share alone was refused with `error.HybridRequired`: cloak's own DTLS client, always. `tls.dtls.Cookies`
+  dropped such a client's hellos without a word.
+- `tls.dtls.Cookies.check` answers a hello that offers a provisioned key and no signature_algorithms, as the
+  association does, where it dropped it.
 
 ## [0.25.3] - 2026-12-22
 

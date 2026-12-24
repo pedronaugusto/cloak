@@ -189,22 +189,16 @@ fn retry13(self: *const Cookies, gpa: std.mem.Allocator, policy: Hello.Options, 
     };
     const hello = if (ech == .accepted) &inner_hello else outer;
     const message = if (ech == .accepted) inner.expose() else outer_message;
-    if (!hello.null_compression_only or hello.legacy_cookie.len != 0 or !hello.has_schemes or !hello.has_groups or hello.sharesOutsideGroups()) return .drop;
+    if (!hello.null_compression_only or hello.legacy_cookie.len != 0 or !hello.has_groups or hello.sharesOutsideGroups()) return .drop;
+    // As the association judges it (`Server`): a hello offering only a PSK may carry no schemes.
+    if (!hello.has_schemes and !hello.has_psk) return .drop;
     const suite = for (policy.suites) |candidate| {
         if (candidate.tls13()) |s| if (hello.offersSuite(@backingInt(s))) break s;
     } else return .drop;
-    var asked = false;
-    // `check` reads the caller's options unchecked (the association checks them), so a cookie
-    // never names a group cloak does not speak.
-    const group = for (policy.groups) |g| {
-        if (g.supported() and hello.offersGroup(g) and hello.shareFor(g) != null) break g;
-    } else for (policy.groups) |g| {
-        if (g.supported() and hello.offersGroup(g)) {
-            asked = true;
-            break g;
-        }
-    } else return .drop;
-    if (policy.require_hybrid and !group.hybrid()) return .drop;
+    // `check` reads the caller's options unchecked (the association checks them); the choice
+    // passes over a group cloak does not speak, so a cookie never names one.
+    const group = hello.chooseGroup(policy.groups, policy.require_hybrid) catch return .drop;
+    const asked = hello.shareFor(group) == null;
     const key = &self.keys[0].?;
     var cookie: [max_cookie]u8 = undefined;
     cookie[0] = if (ech == .none) v13 else v13_ech;

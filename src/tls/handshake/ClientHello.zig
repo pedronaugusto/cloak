@@ -484,6 +484,25 @@ pub fn offersGroup(self: *const ClientHello, group: Group) bool {
     return containsU16(self.groups, @backingInt(group));
 }
 
+/// The group a TLS 1.3 server of these `groups`, in its order, exchanges keys on: the first the
+/// client sent a share for, else the first it lists, which a retry request asks for. With
+/// `require_hybrid` only a hybrid is chosen, asked for although another group has its share.
+pub fn chooseGroup(self: *const ClientHello, groups: []const Group, require_hybrid: bool) error{ NoSharedGroup, HybridRequired }!Group {
+    @setRuntimeSafety(true);
+    var listed: ?Group = null;
+    var refused = false;
+    for (groups) |group| {
+        if (!group.supported() or !self.offersGroup(group)) continue;
+        if (require_hybrid and !group.hybrid()) {
+            refused = true;
+            continue;
+        }
+        if (self.shareFor(group) != null) return group;
+        if (listed == null) listed = group;
+    }
+    return listed orelse if (refused) error.HybridRequired else error.NoSharedGroup;
+}
+
 pub fn accepts(self: *const ClientHello, scheme: u16) bool {
     return containsU16(self.schemes, scheme);
 }

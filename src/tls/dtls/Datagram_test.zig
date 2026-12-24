@@ -137,6 +137,18 @@ test "C8 the cookie's retry request asks for the server's preferred group when t
     try carriesData(pair);
 }
 
+test "a DTLS server that requires a hybrid meets a client whose first hello shares X25519 alone" {
+    // A datagram client's first hello carries the small share, so the hybrid always comes through a
+    // retry request: the cookie check's, or the association's own.
+    for (std.enums.values(@FieldType(Pair.Options, "admission"))) |admission| {
+        const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_require_hybrid = true, .admission = admission });
+        defer pair.deinit();
+        try pair.run();
+        try expect.equal(.x25519_mlkem768, pair.server.dtls.info().?.group);
+        try carriesData(pair);
+    }
+}
+
 test "C8 a server on a validated path and one held to three times what it received both complete" {
     for ([_]@FieldType(Pair.Options, "admission"){ .validated, .unvalidated }) |admission| {
         for ([_][]const suites.Suite{ suites.Suite.tls13_only, &.{.ecdhe_ecdsa_aes_128_gcm_sha256} }) |list| {
