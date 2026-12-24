@@ -28,6 +28,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `secret` are gone: read the config with `wire()`. `retry` stays a field, set after `init` for a key that is not to
   be offered. A mismatched pair is no longer `error.InvalidOptions` from a server's `init`, which worked out every
   key's public half again for each connection.
+- `certificates.template.NameConstraints.critical` is gone: the extension is always written critical, as every verifier
+  asks, cloak's among them. Drop the field; with `false`, `certificates.issue` returned `error.InvalidCertificate`.
 
 ### Added
 
@@ -80,6 +82,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `cms.verify` finds a signer's root among any number of `cms.Options.roots` and `timestamp_roots`, where past some
   twelve of them every signature was `error.VerificationLimit`; and a signature carrying 17 to 32 certificates, or
   more than 64 KiB of them, verifies within `max_bytes`.
+- `certificates.issue` refuses, with `error.InvalidTemplate`, name constraints on a certificate that is no CA: every
+  verifier refuses the certificate they were written into.
 
 ## [0.25.3] - 2026-12-22
 

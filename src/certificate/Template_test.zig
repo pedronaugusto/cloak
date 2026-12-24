@@ -125,6 +125,11 @@ test "a template a verifier would refuse is refused before anything is written" 
     t.subject_key_identifier = .{ .bytes = &.{} };
     try expect.failure(error.InvalidTemplate, Template.checkCertificate(&t));
     t = base;
+    t.name_constraints = .{ .permitted = &.{.{ .dns = "example.com" }} };
+    try expect.failure(error.InvalidTemplate, Template.checkCertificate(&t));
+    t.ca = .{};
+    try Template.checkCertificate(&t);
+    t = base;
     t.not_before = .fromNanoseconds(-1 * std.time.ns_per_s);
     try expect.failure(error.InvalidValidity, Template.checkCertificate(&t));
     try Template.checkCertificate(&base);

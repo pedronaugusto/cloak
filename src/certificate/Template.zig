@@ -75,10 +75,10 @@ pub const Ca = struct { path_length: ?u8 = null };
 /// A name-constraints subtree base: a DNS suffix, an email domain or mailbox, a URI host, or an
 /// IP network as address then mask (8 or 32 bytes).
 pub const Subtree = union(enum) { dns: []const u8, email: []const u8, uri: []const u8, ip: []const u8 };
+/// What names the certificates under a CA may bear; written critical (RFC 5280 4.2.1.10).
 pub const NameConstraints = struct {
     permitted: []const Subtree = &.{},
     excluded: []const Subtree = &.{},
-    critical: bool = true,
 };
 
 pub const KeyIdentifier = union(enum) {
@@ -111,6 +111,7 @@ pub const Certificate = struct {
     crl_distribution_points: []const []const u8 = &.{},
     /// certificatePolicies: each policy's OID content bytes.
     policies: []const []const u8 = &.{},
+    /// On a CA alone.
     name_constraints: ?NameConstraints = null,
     extensions: []const Extension = &.{},
 };
@@ -366,7 +367,7 @@ fn extensions(b: *Builder, subject: Subject, key_usage: ?KeyUsage, purposes: []c
 /// nameConstraints (RFC 5280 4.2.1.10): the permitted, then the excluded subtrees.
 fn nameConstraints(b: *Builder, c: NameConstraints) Error!void {
     if (c.permitted.len == 0 and c.excluded.len == 0) return error.InvalidTemplate;
-    const e = try begin(b, oid_name_constraints, c.critical);
+    const e = try begin(b, oid_name_constraints, true);
     const list = try b.open(0x30);
     for ([_][]const Subtree{ c.permitted, c.excluded }, [_]u8{ 0xa0, 0xa1 }) |trees, tag| {
         if (trees.len == 0) continue;
@@ -474,6 +475,8 @@ pub fn checkCertificate(template: *const Certificate) Error!void {
         // keyCertSign only on a CA (RFC 5280 4.2.1.3).
         if (usage.key_cert_sign and template.ca == null) return error.InvalidTemplate;
     }
+    // Only a CA's certificate has them (RFC 5280 4.2.1.10): a verifier refuses a leaf that does.
+    if (template.name_constraints != null and template.ca == null) return error.InvalidTemplate;
     switch (template.subject_key_identifier) {
         .bytes => |id| if (id.len == 0) return error.InvalidTemplate,
         else => {},
