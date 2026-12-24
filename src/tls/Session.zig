@@ -675,11 +675,16 @@ fn serve(session: *Session) OpenError!bool {
     return session.serveUpTo(.waiting);
 }
 
+/// How many draws in a row a curve may refuse: P-256 refuses one in 2^32, so a source that gives
+/// this many gives no random bytes.
+const max_draws = 8;
+
 /// Answers the open requests, `.at_once` as far as one that may wait on someone else: a verifier
 /// or a signer. Returns whether any was answered.
 fn serveUpTo(session: *Session, most: enum { at_once, waiting }) OpenError!bool {
     @setRuntimeSafety(true);
     var answered = false;
+    var refused: usize = 0;
     while (session.conn.request()) |request| {
         if (most == .at_once) switch (request.service) {
             .entropy, .time => {},
@@ -693,7 +698,11 @@ fn serveUpTo(session: *Session, most: enum { at_once, waiting }) OpenError!bool 
                 const bytes = bytes_owner.exposeMut();
                 if (len > bytes.len) return error.EntropyUnavailable;
                 if (session.io.randomSecure(bytes[0..len])) {
-                    try session.conn.provide(request.token, .{ .entropy = bytes[0..len] });
+                    session.conn.provide(request.token, .{ .entropy = bytes[0..len] }) catch |err| {
+                        // The draw is no scalar of the curve, and the request stays open for another.
+                        refused += 1;
+                        if (err != error.InvalidEntropy or refused == max_draws) return err;
+                    };
                 } else |err| switch (err) {
                     // Cancelled, the request stays open and the engine has not failed: no alert.
                     error.Canceled => return error.Canceled,

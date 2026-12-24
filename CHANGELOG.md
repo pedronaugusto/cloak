@@ -124,6 +124,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   peer saw the transport end with none while `diagnostics` said it was sent.
 - A `tls.Session` read whose own answer to the peer (a post-handshake certificate, a warning) is the first write the
   transport refuses goes on with what the peer sent, as it does after a write that failed before it.
+- A `tls.Session` whose random draw is no scalar of P-256 or P-384, one in 2^32 for P-256, draws again: the handshake
+  ended with `error.InvalidEntropy`.
 
 ## [0.25.3] - 2026-12-22
 

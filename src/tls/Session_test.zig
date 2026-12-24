@@ -1052,6 +1052,54 @@ test "the alert of a session that fails reaches the peer, though the task that f
     }
 }
 
+/// `std.testing.io` whose first `refused` draws are all ones, which no curve's scalar is.
+const PoorDraws = struct {
+    var refused: usize = 0;
+    var vtable: std.Io.VTable = undefined;
+
+    fn io(count: usize) std.Io {
+        refused = count;
+        vtable = std.testing.io.vtable.*;
+        vtable.randomSecure = &randomSecure;
+        return .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+    }
+
+    fn randomSecure(userdata: ?*anyopaque, buffer: []u8) std.Io.RandomSecureError!void {
+        if (refused == 0) return std.testing.io.vtable.randomSecure(userdata, buffer);
+        refused -= 1;
+        @memset(buffer, 0xff);
+    }
+};
+
+test "a session draws again when a curve refuses the draw, and gives up on a source that gives no other" {
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    for ([_]usize{ 1, 7, 8 }) |refused| {
+        var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{ .group = .p256 });
+        defer peer.deinit();
+        var transport: Loopback(@TypeOf(peer)) = undefined;
+        var transport_read: [4096]u8 = undefined;
+        transport.init(&peer, &transport_read, &.{});
+        var session: Session = undefined;
+        var read_buffer: [256]u8 = undefined;
+        var write_buffer: [256]u8 = undefined;
+        var settings = options(snapshot);
+        settings.groups = &.{.p256};
+        const opened = session.open(gpa, PoorDraws.io(refused), aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, settings);
+        if (refused == 8) {
+            try expect.failure(error.InvalidEntropy, opened);
+            continue;
+        }
+        try opened;
+        defer session.deinit();
+        try expect.equal(.p256, session.info().?.group);
+    }
+}
+
 /// A transport that keeps what is written to it and ends its reads.
 const RecordingTransport = struct {
     reader: std.Io.Reader = .{ .vtable = &.{ .stream = stream }, .buffer = &.{}, .seek = 0, .end = 0 },
