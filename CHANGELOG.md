@@ -101,6 +101,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   dropped such a client's hellos without a word.
 - `tls.dtls.Cookies.check` answers a hello that offers a provisioned key and no signature_algorithms, as the
   association does, where it dropped it.
+- `tls.dtls.Datagram.newConnectionIds` answers the peer's request with however many it is given: after fewer than were
+  asked for, the peer's next request ended the association with `error.TooManyConnectionIdsRequested`.
 
 ## [0.25.3] - 2026-12-22
 

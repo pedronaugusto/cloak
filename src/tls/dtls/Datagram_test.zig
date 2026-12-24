@@ -1127,6 +1127,27 @@ test "C8 DTLS 1.3 connection IDs on request, spare and immediate" {
     try pair.client.dtls.requestConnectionIds(1);
 }
 
+test "a request for connection IDs is answered by fewer than it asks for, or none, and the peer may ask again" {
+    // RFC 9147 section 9: the NewConnectionId is the answer, however many it holds.
+    const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "client", .server_cid = "server" });
+    defer pair.deinit();
+    try pair.run();
+    pair.settle = true;
+    for ([_][]const []const u8{ &.{"spare1"}, &.{} }) |answer| {
+        try pair.client.dtls.requestConnectionIds(10);
+        try pair.run();
+        try expect.equal(@as(u8, 10), pair.server.dtls.connectionIdsRequested());
+        try pair.server.dtls.newConnectionIds(answer, .spare);
+        try expect.equal(@as(u8, 0), pair.server.dtls.connectionIdsRequested());
+        try pair.run();
+    }
+    try pair.client.dtls.requestConnectionIds(1);
+    try pair.run();
+    try expect.equal(@as(u8, 1), pair.server.dtls.connectionIdsRequested());
+    try expect.equal(@as(usize, 1), pair.client.dtls.spareConnectionIds());
+    try carriesData(pair);
+}
+
 test "C8 connection ID messages: only after an agreement that allows them, and a request at a time" {
     {
         const pair = try Pair.init(gpa, .{ .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_cid = "c", .server_cid = "s" });

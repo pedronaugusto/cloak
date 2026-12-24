@@ -410,7 +410,7 @@ received_newest: bool = false,
 spare_cids: [max_spare_cids][Record.max_cid]u8 = undefined,
 spare_cid_lens: [max_spare_cids]u8 = undefined,
 spare_cid_count: u8 = 0,
-/// Connection IDs the peer asked for and was not given yet.
+/// What the peer's unanswered RequestConnectionId asks for.
 cids_requested: u8 = 0,
 /// This end's RequestConnectionId is unanswered.
 cid_request_open: bool = false,
@@ -1646,9 +1646,10 @@ fn onCidMessage(self: *Datagram, kind: u8, body: []const u8, epoch: u64) Error!v
 
 /// DTLS 1.3: hands the peer connection IDs to send with, `usage` saying when (RFC 9147 section
 /// 9). Each must have the length of this end's own, by which its records are parsed; the caller
-/// routes datagrams carrying any of them to this association. One NewConnectionId at a time;
-/// it also answers the peer's request (`connectionIdsRequested`). While a KeyUpdate of this end
-/// waits for its ACK, the message waits behind it.
+/// routes datagrams carrying any of them to this association. One NewConnectionId at a time, of
+/// at most `max_new_cids`; it also answers the peer's request (`connectionIdsRequested`), with
+/// fewer than it asked for or, as spares, none. While a KeyUpdate of this end waits for its ACK,
+/// the message waits behind it.
 pub fn newConnectionIds(self: *Datagram, cids: []const []const u8, usage: Usage) Error!void {
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();
@@ -1672,7 +1673,8 @@ pub fn newConnectionIds(self: *Datagram, cids: []const []const u8, usage: Usage)
     }
     buffer[at] = @backingInt(usage);
     try self.queueOwn(.new_cid, self.messageEpoch(), buffer[0 .. at + 1]);
-    self.cids_requested -|= @intCast(@min(cids.len, 255)); // bounded just above
+    // The peer's request is answered, whole or not: it may ask again (RFC 9147 section 9).
+    self.cids_requested = 0;
 }
 
 /// DTLS 1.3: asks the peer for `count` connection IDs to send with (RFC 9147 section 9); they
@@ -1691,7 +1693,8 @@ pub fn requestConnectionIds(self: *Datagram, count: u8) Error!void {
     self.cid_request_open = true;
 }
 
-/// How many connection IDs the peer asked for and has not been given (`newConnectionIds`).
+/// How many connection IDs the peer's unanswered request asks for; 0 once `newConnectionIds`
+/// answered it, with however many.
 pub fn connectionIdsRequested(self: *const Datagram) u8 {
     return self.cids_requested;
 }
