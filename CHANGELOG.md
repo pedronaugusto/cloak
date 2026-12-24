@@ -136,6 +136,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `error.InvalidOptions` before its first message.
 - `tls.quic.Handshake.next` gives nothing after the alert of a handshake that failed: a `peer_parameters` event with no
   bytes could follow it.
+- A CRL whose number is longer than a `usize` is read, up to the 20 octets RFC 5280 names: with one among the evidence
+  every path was refused with `error.DerLimit`.
 
 ## [0.25.3] - 2026-12-22
 

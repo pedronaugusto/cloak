@@ -5,6 +5,86 @@ const D = @import("../wire/Der.zig");
 const R = @import("revocation.zig");
 const T = @import("../types.zig");
 const testdata = @import("testdata");
+const Builder = @import("../wire/Builder.zig");
+
+/// An issuer whose CRLs and OCSP responses a test signs, for what no fixture holds.
+const Issuer = struct {
+    const Ed25519 = std.crypto.sign.Ed25519;
+    const algorithm = "\x30\x05\x06\x03\x2b\x65\x70";
+    /// 2026-01-01 00:00:00, when all it signs was made.
+    const made = 1767225600;
+    const utc_time = "260101000000Z";
+    const generalized_time = "20260101000000Z";
+
+    pair: Ed25519.KeyPair,
+    public: [32]u8,
+    spki: [44]u8,
+
+    fn init() !Issuer {
+        const pair = try Ed25519.KeyPair.generateDeterministic(@splat(7));
+        const public = pair.public_key.toBytes();
+        return .{ .pair = pair, .public = public, .spki = "\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00".* ++ public };
+    }
+
+    /// The fixtures' leaf under their CA, which holds this issuer's key.
+    fn path(self: *const Issuer) ![2]C.Certificate {
+        const leaf = try C.parse(testdata.file("verify/fixtures/vectors/leaf.der"), .{});
+        var ca = try C.parse(testdata.file("verify/fixtures/vectors/p256.der"), .{});
+        ca.public_key = .{ .ed25519 = &self.public };
+        ca.spki = &self.spki;
+        return .{ leaf, ca };
+    }
+
+    fn signed(self: *const Issuer, b: *Builder, tbs: []const u8) !void {
+        const signature = try self.pair.sign(tbs, null);
+        const mark = try b.open(0x30);
+        try b.raw(tbs);
+        try b.raw(algorithm);
+        try b.bits(&signature.toBytes());
+        try b.close(mark);
+    }
+
+    /// A CRL that lists nothing, of the number `number`.
+    fn crl(self: *const Issuer, name: []const u8, number: []const u8) ![]u8 {
+        var tbs = Builder.init(std.testing.allocator);
+        defer tbs.deinit();
+        const list = try tbs.open(0x30);
+        try tbs.small(1);
+        try tbs.raw(algorithm);
+        try tbs.raw(name);
+        try tbs.element(0x17, utc_time);
+        const tagged = try tbs.open(0xa0);
+        const extensions = try tbs.open(0x30);
+        const extension = try tbs.open(0x30);
+        try tbs.element(0x06, "\x55\x1d\x14");
+        const value = try tbs.open(0x04);
+        try tbs.unsigned(number);
+        try tbs.close(value);
+        try tbs.close(extension);
+        try tbs.close(extensions);
+        try tbs.close(tagged);
+        try tbs.close(list);
+        var b = Builder.init(std.testing.allocator);
+        defer b.deinit();
+        try self.signed(&b, tbs.written());
+        return b.toOwnedSlice();
+    }
+};
+
+test "a CRL's number is any of up to 20 octets" {
+    const issuer = try Issuer.init();
+    const path = try issuer.path();
+    for ([_]usize{ 1, 4, 5, 8, 9, 20 }) |length| {
+        const number: [20]u8 = @splat(0x7a);
+        const crl = try issuer.crl(path[1].subject, number[0..length]);
+        defer std.testing.allocator.free(crl);
+        try expect.equal(.good, (try R.check(&path, Issuer.made, .{ .mode = .required }, .{ .crls = &.{crl} })).status);
+    }
+    const crl = try issuer.crl(path[1].subject, &@as([21]u8, @splat(0x7a)));
+    defer std.testing.allocator.free(crl);
+    try expect.failure(error.InvalidRevocation, R.check(&path, Issuer.made, .{}, .{ .crls = &.{crl} }));
+}
+
 test "revocation work requires a bounded selected path" {
     try expect.failure(error.VerificationLimit, R.check(&.{}, 0, .{}, .{}));
     try expect.equal(.unchecked, (try R.check(&.{}, 0, .{ .mode = .off }, .{})).status);

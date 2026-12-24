@@ -108,7 +108,9 @@ fn crl(path: []const C.Certificate, now: i64, policy: T.RevocationPolicy, der: [
             } else if (std.mem.eql(u8, e.oid, "\x55\x1d\x14")) {
                 if (e.critical) return error.InvalidRevocation;
                 has_number = true;
-                _ = try Der.number((try Der.single(e.value, 2)).value);
+                // Its order among the issuer's CRLs: a verifier takes up to 20 octets (RFC 5280
+                // section 5.2.3).
+                if ((try Der.integer((try Der.single(e.value, 2)).value)).len > 20) return error.InvalidRevocation;
             } else if (std.mem.eql(u8, e.oid, "\x55\x1d\x1b") or std.mem.eql(u8, e.oid, "\x55\x1d\x1c")) return error.UnsupportedRevocation else if (e.critical) return error.UnsupportedRevocation;
         }
     }
