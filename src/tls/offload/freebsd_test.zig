@@ -1,4 +1,4 @@
-//! FreeBSD's kernel record layer (design C9.1): the `struct tls_enable` a direction's keys
+//! FreeBSD's kernel record layer: the `struct tls_enable` a direction's keys
 //! become and the write direction's count from bytes, on every OS; on FreeBSD the running
 //! kernel's probe and installs, and a connection's records through it over a loopback TCP
 //! connection: the server's both directions in the kernel, the client in software, each
@@ -251,7 +251,7 @@ fn serverControl(duo: *Duo, fd: c.fd_t) !void {
 
 /// The server's application reads `want` bytes from the kernel, a record a `recvmsg`, each
 /// application record's length to `lengths` and every record counted in `opened`, as cloak
-/// counts the read direction (design C9.1); control records on the way go to the connection.
+/// counts the read direction; control records on the way go to the connection.
 fn serverReads(duo: *Duo, fd: c.fd_t, want: usize, out: []u8, lengths: *std.ArrayList(usize), opened: *u64) ![]u8 {
     var got: usize = 0;
     while (got < want) {
@@ -307,8 +307,8 @@ const sizes = [_]usize{ 1, 1200, 1 << 14, (1 << 14) + 1 };
 /// would point into the frame that built it.
 const size_records = [_][]const usize{ &.{1}, &.{1200}, &.{1 << 14}, &.{ 1 << 14, 1 } };
 
-/// What a record of k plaintext bytes costs a key's AEAD limit, σ + q in 16-byte blocks (design
-/// C9.1): its blocks with TLS 1.3's inner type, and one for the tag's mask.
+/// What a record of k plaintext bytes costs a key's AEAD limit, σ + q in 16-byte blocks:
+/// its blocks with TLS 1.3's inner type, and one for the tag's mask.
 fn cost(version: Keys.Version, lengths: []const usize) u64 {
     var total: u64 = 0;
     for (lengths) |k| total += (k + @intFromBool(version == .tls13) + 15) / 16 + 1;

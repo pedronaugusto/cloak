@@ -1,4 +1,4 @@
-//! ML-DSA in TLS 1.3 (draft-ietf-tls-mldsa, design section 5.8): server and client certificates
+//! ML-DSA in TLS 1.3 (draft-ietf-tls-mldsa): server and client certificates
 //! of every parameter set, TLS 1.3 only, and the explicit post-quantum authentication policy,
 //! which a hybrid key exchange never meets.
 const std = @import("std");

@@ -184,7 +184,7 @@ pub const Options = struct {
 
 pub const Info = Client.Info;
 
-/// Tickets sent after each handshake (design: at most two).
+/// Tickets sent after each handshake.
 pub const tickets_per_handshake = 2;
 /// Entropy each ticket draws: its sealing salt and its age obfuscator.
 pub const ticket_entropy = Ticket.salt_length + 4;

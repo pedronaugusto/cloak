@@ -2,7 +2,7 @@
 //! installed on a connected TCP socket (IPPROTO_TCP TCP_TXTLS_ENABLE or TCP_RXTLS_ENABLE, a
 //! `struct tls_enable`), and a probe of what the running kernel takes. The control messages
 //! that carry record types (TLS_SET_RECORD_TYPE on send, TLS_GET_RECORD on every record
-//! received) are the caller's I/O, as are sendfile and counting records (design C9.1): the
+//! received) are the caller's I/O, as are sendfile and counting records: the
 //! kernel reads no count back, so the read direction counts one per `recvmsg` and the write
 //! direction reports `Keys.equivalentRecords` of the bytes it has handed over.
 //!

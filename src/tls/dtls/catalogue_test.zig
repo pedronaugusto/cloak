@@ -1,4 +1,4 @@
-//! The failure catalogue's DTLS rows (design section 17, F77-F82): each a named failure class of
+//! The failure catalogue's DTLS rows (docs/design.md, F77-F82): each a named failure class of
 //! the DTLS registers, run against cloak's datagram carrier.
 const std = @import("std");
 const expect = @import("shakedown").expect;

@@ -352,7 +352,7 @@ pub const KeyLogRelay = struct {
     }
 };
 
-/// The native verifier's verdict is reused for an hour at most (design 5.5).
+/// The native verifier's verdict is reused for an hour at most.
 pub const native_max_age: std.Io.Duration = .fromSeconds(60 * 60);
 
 fn resumptionFor(options: Options) ?Connection.Resumption {

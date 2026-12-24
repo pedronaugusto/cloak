@@ -1,4 +1,4 @@
-//! A connection's directions moved to a kernel record layer (design section 8.2), against a
+//! A connection's directions moved to a kernel record layer, against a
 //! kernel the tests play (testing/Kernel.zig): the clean boundary, the keys and record numbers
 //! handed over, control records both ways, key updates through the kernel and a kernel that
 //! refuses them, and the record budget kept from the kernel's counts. The server end moves; the

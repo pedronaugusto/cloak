@@ -181,7 +181,7 @@ pub const SendError = Error || error{ NotConnected, WriteClosed };
 pub const FinishError = SendError;
 
 const max_content = 1 << 14;
-/// Early data a server skips, in record bytes, before the client's real flight (design 5.5).
+/// Early data a server skips, in record bytes, before the client's real flight.
 pub const max_early_skip = 64 * 1024;
 const max_record = 5 + max_content + 256;
 /// The most a record adds around a plaintext fragment: header, TLS 1.3 inner content type or
@@ -1341,7 +1341,7 @@ pub fn offloadInterval(self: *const Connection, direction: Direction) u64 {
 /// next record's number, as the kernel's crypto state holds it), at least every
 /// `offloadInterval` records, read after the direction's last `offload`. A kernel that cannot
 /// count its records reports `Keys.equivalentRecords` of the bytes it has been handed under the
-/// current keys (design C9.1). With a quarter of the epoch's record limit left, a TLS 1.3
+/// current keys. With a quarter of the epoch's record limit left, a TLS 1.3
 /// connection updates its write keys or asks the peer to update its own; TLS 1.2, which has no
 /// key update, ends the connection there, before the limit, and so does a TLS 1.3 direction
 /// whose kernel takes its keys once (the write side with close_notify).

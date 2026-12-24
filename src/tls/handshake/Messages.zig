@@ -82,9 +82,10 @@ pub const Accept = struct {
 };
 
 /// Parses a Certificate message into `out`. An entry extension is accepted only where `accept`
-/// solicited it, and on the leaf alone (on another entry it is illegal_parameter): a delegated
-/// credential (RFC 9345 section 4.1.1: unsolicited is unexpected_message), SCTs (not empty) and
-/// an OCSP status (`statusResponse`). Every other extension is unsolicited.
+/// solicited it, and read from the leaf's entry alone: a delegated credential (RFC 9345 section
+/// 4.1.1: unsolicited is unexpected_message, on another entry illegal_parameter), SCTs (not
+/// empty) and an OCSP status (`statusResponse`), both ignored on another entry. Every other
+/// extension is unsolicited.
 pub fn certificate(message: []const u8, max_count: usize, max_bytes: usize, out: *[max_certificates][]const u8, accept: Accept) ParseError!Certificates {
     @setRuntimeSafety(true);
     const parsed = try body(message);
