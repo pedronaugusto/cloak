@@ -545,8 +545,6 @@ pub fn diagnostics(session: *const Session) Diagnostics {
     };
 }
 
-/// Names the `Io` later reads and writes use for entropy and the clock, for a session that
-/// outlives the task that opened it. The session itself stays where it is.
 /// Whether the peer ended its writing with close_notify. Under `eof = .allow` a bare transport
 /// end is also `EndOfStream`; this tells a caller whose framing cannot detect truncation (an
 /// HTTP body that runs to the close) whether the end was authenticated.
@@ -574,6 +572,8 @@ pub fn exportKeyingMaterial(session: *const Session, out: []u8, label: []const u
     return session.conn.exportKeyingMaterial(out, label, context);
 }
 
+/// Names the `Io` later reads and writes use for entropy and the clock, for a session that
+/// outlives the task that opened it. The session itself stays where it is.
 pub fn rebind(session: *Session, io: std.Io) void {
     session.io = io;
 }
@@ -814,8 +814,12 @@ fn pushOwed(session: *Session) OpenError!void {
 }
 
 /// Lets the write lock go, then takes it back for what the read half came to owe while it was
-/// held: the reader found it held and left it.
+/// held: the reader found it held and left it. A connection that failed under the lock sealed its
+/// alert there, the write's own failure or the reader's: the peer is given it first, best effort.
 fn releaseWrite(session: *Session, held: *@TypeOf(session.writing).Guard) void {
+    if (session.conn.phase() == .failed and !session.write_failed) {
+        session.pushOutput(held.value().*) catch |err| session.noteFailure(err);
+    }
     held.deinit(session.io);
     while (session.conn.owes()) {
         var again = session.writing.tryAcquire() orelse return;

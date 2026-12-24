@@ -120,6 +120,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - A peer's connection ID that leaves a datagram of `tls.dtls.Datagram`'s MTU no room for a record ends the association
   with `error.MtuTooSmall`: the handshake stood still with no error and no timer. `setMtu` refuses an MTU that small,
   and a spare connection ID that long is discarded.
+- A `tls.Session` whose write finds the connection failed, or fails it, hands the transport the alert it sealed: the
+  peer saw the transport end with none while `diagnostics` said it was sent.
 
 ## [0.25.3] - 2026-12-22
 

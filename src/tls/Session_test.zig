@@ -978,6 +978,44 @@ test "a transport write that is canceled is the session's last, and the peer's d
     }
 }
 
+test "the alert of a session that fails reaches the peer, though the task that finds the lock held left it to a write" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    // The next call seals a record of its own first: a write past the buffer, or a flush of it.
+    for ([_]bool{ false, true }) |buffered| {
+        var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{ .alpn = "h2" });
+        defer peer.deinit();
+        var transport: Loopback(@TypeOf(peer)) = undefined;
+        var transport_read: [4096]u8 = undefined;
+        transport.init(&peer, &transport_read, &.{});
+        var session: Session = undefined;
+        var read_buffer: [256]u8 = undefined;
+        var write_buffer: [256]u8 = undefined;
+        try session.open(gpa, io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &write_buffer, options(snapshot));
+        defer session.deinit();
+        if (buffered) try session.writer().writeAll("late");
+        try peer.send("damaged");
+        peer.out.items[peer.out.items.len - 1] ^= 1;
+        {
+            // A write in progress, as another task's: the read that fails cannot send its alert.
+            var writing = session.writing.tryAcquire().?;
+            defer writing.deinit(io);
+            var line: [8]u8 = undefined;
+            try expect.failure(error.ReadFailed, session.reader().readSliceShort(&line));
+        }
+        try std.testing.expect(peer.alert == null);
+        try expect.failure(error.WriteFailed, if (buffered) session.writer().flush() else session.writer().writeAll(&@as([300]u8, @splat('x'))));
+        try expect.equal(@as(?u8, @backingInt(Alert.bad_record_mac)), peer.alert);
+        try expect.equal(@as(?Alert, .bad_record_mac), session.diagnostics().alert_sent);
+        try expect.equal(@as(?anyerror, error.BadRecord), session.failure());
+    }
+}
+
 /// A transport that keeps what is written to it and ends its reads.
 const RecordingTransport = struct {
     reader: std.Io.Reader = .{ .vtable = &.{ .stream = stream }, .buffer = &.{}, .seek = 0, .end = 0 },
