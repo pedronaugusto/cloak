@@ -435,6 +435,8 @@ fn levelOf(e: Client.Epoch) Level {
 /// Takes the next queued output as the current event.
 fn advance(self: *Handshake) void {
     @setRuntimeSafety(true);
+    // The alert was the last event: what the handshake waited for ended with it.
+    if (self.failed) return;
     var emit: Emit = undefined;
     while (self.hs.pop(&emit)) switch (emit) {
         .message => |m| {

@@ -134,6 +134,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   records it takes.
 - `.ech = .grease` works with a `peer_schemes` list of TLS 1.2 schemes alone: every handshake ended with
   `error.InvalidOptions` before its first message.
+- `tls.quic.Handshake.next` gives nothing after the alert of a handshake that failed: a `peer_parameters` event with no
+  bytes could follow it.
 
 ## [0.25.3] - 2026-12-22
 

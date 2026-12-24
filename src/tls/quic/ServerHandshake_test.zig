@@ -57,6 +57,20 @@ test "C3 quic server events install a level before data is sent at it" {
     try expect.equalSlices(u8, "pdwrddddwra", pair.server.events.items);
 }
 
+test "a quic handshake that failed gives its alert and nothing after it" {
+    // The client's transport parameters wait for a verdict when the failure comes.
+    const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{});
+    defer pair.deinit();
+    _ = try pair.service(&pair.client);
+    _ = try pair.drain(&pair.client, &pair.server);
+    const hello = pair.server.inbox[0].items;
+    try expect.equal(hello.len, try pair.server.hs.receive(.initial, hello));
+    try expect.failure(error.LevelClosed, pair.server.hs.receive(.initial, "\x01"));
+    try std.testing.expect(pair.server.hs.next().? == .alert);
+    pair.server.hs.ack(0);
+    try std.testing.expect(pair.server.hs.next() == null);
+}
+
 /// Runs the server of `pair`, whose key is held elsewhere, until its flight waits for the
 /// signature, none of it taken: the signing request.
 fn untilSign(pair: *QuicLoop(.aes_128_gcm_sha256)) !Handshake.Request {
