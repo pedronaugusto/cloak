@@ -353,7 +353,7 @@ pub const KeyLogRelay = struct {
 };
 
 /// The native verifier's verdict is reused for an hour at most.
-pub const native_max_age: std.Io.Duration = .fromSeconds(60 * 60);
+pub const native_max_age: std.Io.Duration = aegis.units.Duration(.second, i64).fromRaw(60 * 60).toIoDuration();
 
 fn resumptionFor(options: Options) ?Connection.Resumption {
     var resumption = options.resumption orelse return null;
@@ -361,7 +361,9 @@ fn resumptionFor(options: Options) ?Connection.Resumption {
         .snapshot => |snapshot| snapshot.systemPolicy() != .portable,
         else => false,
     };
-    if (native and resumption.max_age.nanoseconds > native_max_age.nanoseconds) resumption.max_age = native_max_age;
+    const Span = aegis.units.Duration(.nanosecond, i96);
+    const longest: Span = .fromIoDuration(native_max_age, .exact);
+    if (native and Span.fromIoDuration(resumption.max_age, .exact).compare(longest) == .gt) resumption.max_age = native_max_age;
     return resumption;
 }
 

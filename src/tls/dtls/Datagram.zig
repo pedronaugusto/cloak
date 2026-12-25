@@ -1259,7 +1259,7 @@ fn readEpoch(self: *Datagram, bits: u2) ?*Record.Epoch {
 /// How long the read epochs before a newer one stay: two maximum segment lifetimes (RFC 9293's
 /// two minutes each), after which no delayed copy of their records remains; BoringSSL keeps the
 /// same.
-const old_epoch_kept: std.Io.Duration = .fromSeconds(4 * 60);
+const old_epoch_kept: std.Io.Duration = aegis.units.Duration(.second, i64).fromRaw(4 * 60).toIoDuration();
 
 /// Erases the read epochs whose keeping time passed, at the association's next receive or send:
 /// no timer of its own wakes the caller for it.
