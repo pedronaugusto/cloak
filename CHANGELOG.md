@@ -8,32 +8,45 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 - `services.Job.Options.timeout` is gone, with `error.ServiceExecutorRequired` in `services.Job.InitError` and
   `services.Job.init` (the same as `NativeVerification.InitOptions.timeout`, `NativeVerification.InitError` and
-  `NativeVerification.init`, and each under `certificates`): a deadline is the caller's. Keep it around your own
-  executor, and `abandon` the job when it passes.
-- `tls.TicketKeys.init` refuses, with `error.InvalidOptions`, a `tls.TicketKeys.Options` lifetime and rotation that
-  need more than `tls.TicketKeys.max_keys` keys, 32 of them: one for each rotation of the lifetime and the one issuing
-  (also as `TicketKeys` of `tls.Connection`, `tls.Session` and `tls.dtls.Datagram`). Rotate less often: a lifetime of
-  seven days takes a rotation of 19510 seconds or longer.
+  `NativeVerification.init`): a deadline is the caller's. Keep it around your own executor, and `abandon` the job when
+  it passes. (Each under `certificates` too: `certificates.services.Job.Options.timeout`,
+  `certificates.services.Job.InitError`, `certificates.services.Job.init`,
+  `certificates.NativeVerification.InitOptions.timeout`, `certificates.NativeVerification.InitError`,
+  `certificates.NativeVerification.init`.)
+- `tls.TicketKeys.init` refuses, with `error.InvalidOptions`, a `tls.TicketKeys.Options` lifetime and rotation that need
+  more than `tls.TicketKeys.max_keys` keys, 32 of them: one for each rotation of the lifetime and the one issuing (also
+  as `TicketKeys` of `tls.Connection`, `tls.Session` and `tls.dtls.Datagram`). Rotate less often: a lifetime of seven
+  days takes a rotation of 19510 seconds or longer. A ring has room for that many, where it had it for 8
+  (`tls.TicketKeys.Ring.keys`, `tls.Connection.TicketKeys.Ring.keys`, `tls.Session.TicketKeys.Ring.keys`,
+  `tls.dtls.Datagram.TicketKeys.Ring.keys`).
 - `types.seconds`, `types.milliseconds`, `types.spanSeconds`, `types.instant`, `types.secondsSpan`, `types.sameInstant`,
-  `types.before`, `types.longer` and `types.positive` are gone (also as `certificates.types`): aegis converts with a
-  clamp. Write `types.RealSeconds.fromTimestampClamped(time, .down).raw()` for `seconds(time)`, the same of
-  `types.RealMilliseconds` for `milliseconds`, `types.Seconds.fromIoDurationClamped(span, .down).raw()` for
-  `spanSeconds(span)`, `types.RealSeconds.fromRaw(s).toTimestamp()` for `instant(s)`, std's `.fromSeconds(s)` for
-  `secondsSpan(s)`, std's `Timestamp.compare` for `before` and `sameInstant`,
-  `types.Nanoseconds.fromIoDuration(span, .exact).isPositive()` for `positive(span)`, and a comparison of the two
-  spans' `nanoseconds` for `longer`.
+  `types.before`, `types.longer` and `types.positive` are gone: aegis converts with a clamp. Write
+  `types.RealSeconds.fromTimestampClamped(time, .down).raw()` for `seconds(time)`, the same of `types.RealMilliseconds`
+  for `milliseconds`, `types.Seconds.fromIoDurationClamped(span, .down).raw()` for `spanSeconds(span)`,
+  `types.RealSeconds.fromRaw(s).toTimestamp()` for `instant(s)`, std's `.fromSeconds(s)` for `secondsSpan(s)`, std's
+  `Timestamp.compare` for `before` and `sameInstant`, `types.Nanoseconds.fromIoDuration(span, .exact).isPositive()` for
+  `positive(span)`, and a comparison of the two spans' `nanoseconds` for `longer`. (Also under `certificates`:
+  `certificates.types.seconds`, `certificates.types.milliseconds`, `certificates.types.spanSeconds`,
+  `certificates.types.instant`, `certificates.types.secondsSpan`, `certificates.types.sameInstant`,
+  `certificates.types.before`, `certificates.types.longer`, `certificates.types.positive`.)
 - `tls.ech.Key` is made with `tls.ech.Key.init(gpa, config, secret)`, once for all the connections of a server, and
   released with `deinit`: it copies the ECHConfig and the secret, checks them against each other there
-  (`error.InvalidConfig`), and its last handle erases the secret (`retain` makes another). Its fields `config` and
-  `secret` are gone: read the config with `wire()`. `retry` stays a field, set after `init` for a key that is not to
-  be offered. A mismatched pair is no longer `error.InvalidOptions` from a server's `init`, which worked out every
-  key's public half again for each connection.
+  (`error.InvalidConfig`), and its last handle erases the secret (`retain` makes another). Its fields
+  `tls.ech.Key.config` and `tls.ech.Key.secret` are gone: read the config with `wire()`. `retry` stays a field, set
+  after `init` for a key that is not to be offered. A mismatched pair is no longer `error.InvalidOptions` from a
+  server's `init`, which worked out every key's public half again for each connection.
 - `certificates.template.NameConstraints.critical` is gone: the extension is always written critical, as every verifier
   asks, cloak's among them. Drop the field; with `false`, `certificates.issue` returned `error.InvalidCertificate`.
 - `tls.dtls.Datagram.write` takes at most what a datagram of `mtu` holds, as `writeLimit` now says, and refuses more
   with `error.InvalidLength`: both ignored the MTU they are documented to keep to. Split what you send, or raise the
   MTU with `setMtu` to what your path carries, up to 16 KiB.
-- `tls.dtls.Datagram.Error` has `MtuTooSmall`.
+- `tls.dtls.Datagram.Error` has `MtuTooSmall`, and `tls.dtls.Datagram.ProvideError` with it: a `switch` that names each
+  error needs one more case. `tls.dtls.Datagram.receive`, `tls.dtls.Datagram.send`, `tls.dtls.Datagram.write`,
+  `tls.dtls.Datagram.provide`, `tls.dtls.Datagram.keyUpdate`, `tls.dtls.Datagram.newConnectionIds` and
+  `tls.dtls.Datagram.requestConnectionIds` return these sets, and `tls.dtls.Datagram.failure` reads the private field
+  `tls.dtls.Datagram.failure_now`, which is of the first.
+- `tls.Session.native_max_age` is written with its type, `std.Io.Duration`: the same hour, and every use compiles as
+  before.
 
 ### Added
 
