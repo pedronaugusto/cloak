@@ -4,6 +4,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-25
+
 ### Breaking
 
 - `services.Job.Options.timeout` is gone, with `error.ServiceExecutorRequired` in `services.Job.InitError` and
@@ -60,6 +62,7 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Changed
 
+- Pins aegis 0.6.0, almanac 0.2.0 and ladar 0.1.3.
 - A `Session` opens the records its transport's buffer already holds in one record buffer, given back and erased
   before it waits for more, where each record allocated, cleared and freed one.
 - A write of many records to a `Session` or a `Connection` allocates its output buffer once, for all of them within
