@@ -55,13 +55,13 @@ fn remainder(modulus: []const u8, m: u32) u32 {
     @setRuntimeSafety(true);
     const head = modulus.len % 4;
     var r: u64 = 0;
-    for (modulus[0..head]) |byte| r = r << 8 | byte;
+    for (modulus[0..head]) |byte| r = (r << 8) | byte;
     r %= m;
     var rest = modulus[head..];
     work.add(.roca_divisions, rest.len / 4);
     while (rest.len != 0) : (rest = rest[4..]) {
         // The remainder is below a 32-bit modulus, so with the next word it fits 64 bits.
-        r = (r << 32 | std.mem.readInt(u32, rest[0..4], .big)) % m;
+        r = ((r << 32) | std.mem.readInt(u32, rest[0..4], .big)) % m;
     }
     return @intCast(r); // below m
 }
