@@ -10,7 +10,7 @@ const Context = struct {
     bytes: []const u8,
     fn parse(context: *Context, units: u64) !void {
         @setRuntimeSafety(true);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             const p12 = try cloak.Pkcs12.parse(context.gpa, context.bytes, .{ .passphrase = "correct-horse" });
             if (p12.key == null or p12.chain().len != 3) return error.WrongContents;
             p12.deinit();

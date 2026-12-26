@@ -1,4 +1,9 @@
 {
+  "profile": "strict",
+  "rules": [
+    {"id": "A004", "level": "gate"},
+    {"id": "P003", "level": "gate"}
+  ],
   "seams": [
     {
       "file": "src/tls/offload/linux.zig",
@@ -78,5 +83,12 @@
       "reason": "the caller owns asynchronous work",
       "replacement": "return the work and let the caller start it"
     }
+  ],
+  "test_support": ["src/testing.zig", "src/testing/**"],
+  "vendored": [
+    {"path": "src/crypto/vendor/fiat/p521_64.zig", "upstream": "fiat-crypto 1e721c6f18c4 fiat-zig/src/p521_64.zig", "verification": "fiat-crypto's CI regenerates the committed file from the Rocq-verified generator and fails on any difference; here, the P-521 field tests against integers and s2n-bignum", "sha256": "cffc59be1320b1070ac5fc3230f35a15b92d6b6e64b5989c07393772d0950b5e"},
+    {"path": "src/crypto/vendor/fiat/p256_64.zig", "upstream": "fiat-crypto 1e721c6f18c4 fiat-zig/src/p256_64.zig", "verification": "fiat-crypto's CI regenerates the committed file from the Rocq-verified generator and fails on any difference; here, the P-256 and P-384 field tests against integers and s2n-bignum", "sha256": "302d5b040a93fb608bc85521ee63079eaf4c2e68ae457c360f1f9c0f2d3abffb"},
+    {"path": "src/crypto/vendor/fiat/p384_64.zig", "upstream": "fiat-crypto 1e721c6f18c4 fiat-zig/src/p384_64.zig", "verification": "fiat-crypto's CI regenerates the committed file from the Rocq-verified generator and fails on any difference; here, the P-256 and P-384 field tests against integers and s2n-bignum", "sha256": "90705a96ff05b0b6a0e5dcb82ba3721cf8a6fe22ad72cab9cb523af2ba96fdc3"},
+    {"path": "src/crypto/vendor/fiat/curve25519_64.zig", "upstream": "fiat-crypto 1e721c6f18c4 fiat-zig/src/curve25519_64.zig", "verification": "fiat-crypto's CI regenerates the committed file from the Rocq-verified generator and fails on any difference; here, the X25519 tests (RFC 7748 vectors, std, s2n-bignum)", "sha256": "516dcf3b161ecf3de43ebdf599625824b469c7e5c1c5e0c444217715c58c4c61"}
   ]
 }

@@ -7,7 +7,7 @@ const Context = struct {
     request: cloak.types.Request,
     fn verify(context: *Context, units: u64) !void {
         @setRuntimeSafety(true);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var receipt = try cloak.verify.verify(context.gpa, context.request, &.{@embedFile("data/work-root.der")});
             defer receipt.deinit();
             try receipt.check(context.request);

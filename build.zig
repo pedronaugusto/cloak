@@ -84,12 +84,6 @@ pub fn dev(b: *std.Build, tools: type) void {
         check.dependOn(&checked.step);
     }
     const host = b.graph.host;
-    preflight.addCi(b, p, .{ .tests = test_step, .hardened = if (freestanding) null else .{ .fuzz_step = "parser-fuzz", .tsan_step = "concurrent", .fuzz_iterations = 1000 }, .bench = .{
-        .programs = &.{ .{ .name = "trust", .source = "bench/trust.zig" }, .{ .name = "credentials", .source = "bench/credentials.zig" }, .{ .name = "verification", .source = "bench/verification.zig" }, .{ .name = "constraints", .source = "bench/constraints.zig" }, .{ .name = "armor", .source = "bench/armor.zig" }, .{ .name = "services", .source = "bench/services.zig" }, .{ .name = "records", .source = "bench/records.zig" }, .{ .name = "handshake", .source = "bench/handshake.zig" }, .{ .name = "ecdh", .source = "bench/ecdh.zig" }, .{ .name = "speed", .source = "bench/speed.zig" }, .{ .name = "pkcs12", .source = "bench/pkcs12.zig" }, .{ .name = "field", .source = "bench/field.zig" }, .{ .name = "jose", .source = "bench/jose.zig" } },
-        .imports = tools.preflight.Bench.importsFrom(benchImports),
-        .target = if (freestanding) host else target,
-        .optimize = optimize,
-    } });
     // A consumer that turns std's side-channel mitigations off does not compile: cloak's guard
     // refuses it at private-key construction. A module of the build graph, so every reader of
     // the graph (preflight's lint) sees ci/weak_options.zig with `cloak` bound.
@@ -146,6 +140,12 @@ pub fn dev(b: *std.Build, tools: type) void {
     const session_example = b.addTest(.{ .name = "cloak-readme-session", .root_module = session_module });
     b.step("check-session", "Compile the documented session example against the public surface").dependOn(&b.addRunArtifact(session_example).step);
     preflight.addConsumerCheck(b, p, .{ .package = "cloak", .modules = &.{"cloak"}, .program = p.path("ci/consumer.zig") });
+    preflight.addCi(b, p, .{ .tests = test_step, .hardened = if (freestanding) null else .{ .fuzz_step = "parser-fuzz", .tsan_step = "concurrent", .fuzz_iterations = 1000 }, .bench = .{
+        .programs = &.{ .{ .name = "trust", .source = "bench/trust.zig" }, .{ .name = "credentials", .source = "bench/credentials.zig" }, .{ .name = "verification", .source = "bench/verification.zig" }, .{ .name = "constraints", .source = "bench/constraints.zig" }, .{ .name = "armor", .source = "bench/armor.zig" }, .{ .name = "services", .source = "bench/services.zig" }, .{ .name = "records", .source = "bench/records.zig" }, .{ .name = "handshake", .source = "bench/handshake.zig" }, .{ .name = "ecdh", .source = "bench/ecdh.zig" }, .{ .name = "speed", .source = "bench/speed.zig" }, .{ .name = "pkcs12", .source = "bench/pkcs12.zig" }, .{ .name = "field", .source = "bench/field.zig" }, .{ .name = "jose", .source = "bench/jose.zig" } },
+        .imports = tools.preflight.Bench.importsFrom(benchImports),
+        .target = if (freestanding) host else target,
+        .optimize = optimize,
+    } });
 }
 
 /// One module: certificates and TLS are namespaces of the root. TLS builds on certificates, which

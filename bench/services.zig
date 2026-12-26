@@ -7,7 +7,7 @@ const Context = struct {
     budget: cloak.services.Budget = .init(.{}),
     fn admission(c: *Context, units: u64) !void {
         @setRuntimeSafety(true);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var charge = try c.budget.reserve(1024);
             charge.release();
         }
@@ -15,7 +15,7 @@ const Context = struct {
     }
     fn encrypted(c: *Context, units: u64) !void {
         @setRuntimeSafety(true);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             const key = try cloak.PrivateKey.parse(c.gpa, @embedFile("data/p256.legacy-aes128.pem"), .{ .passphrase = "correct-horse" });
             key.deinit();
         }

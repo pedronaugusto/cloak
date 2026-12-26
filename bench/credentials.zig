@@ -8,7 +8,7 @@ const Context = struct {
     options: cloak.PrivateKey.ParseOptions,
     fn parse(context: *Context, units: u64) !void {
         @setRuntimeSafety(true);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             const key = try cloak.PrivateKey.parse(context.gpa, context.pem, context.options);
             key.deinit();
         }

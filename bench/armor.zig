@@ -7,7 +7,7 @@ const Context = struct {
     expected: [32]u8,
     fn parse(context: *Context, units: u64) !void {
         @setRuntimeSafety(true);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var pem = Pem.init(@embedFile("data/p256.pem"));
             var block = (try pem.next(context.gpa, 65536)) orelse return error.MissingBlock;
             defer block.deinit(context.gpa);

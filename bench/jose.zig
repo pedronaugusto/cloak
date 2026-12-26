@@ -31,43 +31,43 @@ const Context = struct {
     tag: [16]u8 = undefined,
 
     fn decrypt(c: *Context, units: u64) !void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var out: [cloak.PrivateKey.max_plaintext]u8 = undefined;
             const plain = try c.rsa.decrypt(oaep, c.ciphertext[0..c.ciphertext_len], c.noise[0..c.rsa.noiseLength()], &out);
             std.mem.doNotOptimizeAway(plain);
         }
     }
     fn encrypt(c: *Context, units: u64) !void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var out: [certificates.encryption.max_ciphertext]u8 = undefined;
             const sealed = try certificates.encryption.encrypt(c.rsa_public, oaep, &c.cek, c.noise[0..32], &out);
             std.mem.doNotOptimizeAway(sealed);
         }
     }
     fn agreeP256(c: *Context, units: u64) !void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var out: [cloak.PrivateKey.max_shared]u8 = undefined;
             std.mem.doNotOptimizeAway(try c.p256.agree(&c.p256_peer, &out));
         }
     }
     fn agreeX25519(c: *Context, units: u64) !void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var out: [cloak.PrivateKey.max_shared]u8 = undefined;
             std.mem.doNotOptimizeAway(try c.x25519.agree(&c.x25519_peer, &out));
         }
     }
     fn stdX25519(c: *Context, units: u64) !void {
         const secret: [32]u8 = @splat(0x58);
-        for (0..units) |_| std.mem.doNotOptimizeAway(try std.crypto.dh.X25519.scalarmult(secret, c.x25519_peer));
+        for (0..@intCast(units)) |_| std.mem.doNotOptimizeAway(try std.crypto.dh.X25519.scalarmult(secret, c.x25519_peer));
     }
     fn wrap(c: *Context, units: u64) !void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             try cipher.keyWrap.wrap(&c.kek, &c.cek, &c.wrapped);
             std.mem.doNotOptimizeAway(&c.wrapped);
         }
     }
     fn unwrap(c: *Context, units: u64) !void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var key: [16]u8 = undefined;
             try cipher.keyWrap.unwrap(&c.kek, &c.wrapped, &key);
             std.mem.doNotOptimizeAway(&key);
@@ -75,28 +75,28 @@ const Context = struct {
     }
     fn compositeSeal(c: *Context, units: u64) !void {
         const C = cipher.CbcHmac(.a128cbc_hs256);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             C.seal(c.sealed[0..C.ciphertextLength(c.message.len)], &c.tag, &c.message, "aad", &c.iv, &c.composite_key);
             std.mem.doNotOptimizeAway(&c.sealed);
         }
     }
     fn compositeOpen(c: *Context, units: u64) !void {
         const C = cipher.CbcHmac(.a128cbc_hs256);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var out: [1040]u8 = undefined;
             std.mem.doNotOptimizeAway(try C.open(&out, c.sealed[0..C.ciphertextLength(c.message.len)], &c.tag, "aad", &c.iv, &c.composite_key));
         }
     }
     fn gcmSeal(c: *Context, units: u64) !void {
         const G = cipher.AesGcm(256);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             G.seal(c.sealed[0..c.message.len], &c.tag, &c.message, "aad", c.iv[0..12], &c.gcm_key);
             std.mem.doNotOptimizeAway(&c.sealed);
         }
     }
     fn stdGcmSeal(c: *Context, units: u64) !void {
         const G = std.crypto.aead.aes_gcm.Aes256Gcm;
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             G.encrypt(c.sealed[0..c.message.len], &c.tag, &c.message, "aad", c.iv[0..12].*, c.gcm_key);
             std.mem.doNotOptimizeAway(&c.sealed);
         }

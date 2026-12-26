@@ -6,7 +6,7 @@ const Context = struct {
     trust: *cloak.Trust,
     fn publish(context: *Context, units: u64) !void {
         @setRuntimeSafety(true);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             const snapshot = try context.trust.freeze();
             defer snapshot.deinit();
             const held = snapshot.retain();

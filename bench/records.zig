@@ -22,7 +22,7 @@ fn Context(comptime suite: Suite13, comptime size: usize) type {
             self.rx.deinit();
         }
         fn run(self: *Self, units: u64) WorkError!void {
-            for (0..units) |_| {
+            for (0..@intCast(units)) |_| {
                 const plain = try self.rx.open(try self.tx.seal(.application, &self.input, 0, &self.wire), &self.out);
                 if (!std.mem.eql(u8, &self.input, plain.bytes)) return error.WrongPlaintext;
             }

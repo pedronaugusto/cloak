@@ -8,7 +8,7 @@ const Context = struct {
     request: cloak.types.Request,
     fn portable(context: *Context, units: u64) !void {
         @setRuntimeSafety(true);
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var receipt = try cloak.verify.verify(context.gpa, context.request, &.{@embedFile("data/anchor.der")});
             defer receipt.deinit();
             try receipt.check(context.request);
@@ -17,7 +17,7 @@ const Context = struct {
     fn native(context: *Context, units: u64) !void {
         @setRuntimeSafety(true);
         var budget: cloak.services.Budget = .init(.{});
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             const job = try cloak.NativeVerification.init(context.gpa, &budget, context.request, .{ .anchors = &.{@embedFile("data/anchor.der")} });
             defer job.deinit();
             var receipt = try job.take(context.gpa, context.request, context.request.time);
