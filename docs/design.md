@@ -77,7 +77,7 @@ BoringSSL for full handshakes and bulk sealing at 16 KiB, at least 1.10x for res
 small-record p99 within BoringSSL + 10%, and flash, peak RAM and per-connection state no larger
 than a matched mbedTLS embedded profile. A miss is reported and fixed in cloak, never waived by
 an arithmetic estimate or by a feature-disabled or unauthenticated profile. Benchmarks are
-cloak's own rows in `bench/` (`zig build bench`; CI compiles them, wall-clock speed never gates);
+cloak's own rows in `bench/` (`bay bench`; CI compiles them, wall-clock speed never gates);
 rival harnesses and results live outside the repository, which carries no rival dependency, name
 in code or driver.
 
