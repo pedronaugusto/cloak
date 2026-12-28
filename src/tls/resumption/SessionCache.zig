@@ -443,7 +443,7 @@ pub fn load(self: *SessionCache, bytes: []const u8, now: std.Io.Timestamp, optio
     aegis.secret.scrubbed(Kernels.depth, digestInto, .{ content, &digest });
     if (!aegis.secret.equal(digest_length, &digest, bytes[content.len..][0..digest_length]).declassify("whether saved sessions are unaltered")) return error.InvalidSessions;
     const written = whole(reader.int(i64));
-    if (written > at or at -| written > types.Seconds.fromIoDurationClamped(options.max_age, .down).raw()) return error.StaleSessions;
+    if (written > at or types.Seconds.fromRaw(at -| written).compare(.fromIoDurationClamped(options.max_age, .down)) == .gt) return error.StaleSessions;
     const entries = whole(reader.int(u32));
     if (entries > (content.len - header_length) / record_length) return error.InvalidSessions;
     const saved = try self.gpa.alloc(Saved, entries);
