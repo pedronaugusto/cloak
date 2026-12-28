@@ -17,7 +17,7 @@ pub const encryption = @import("verify/encryption.zig");
 pub const types = @import("types.zig");
 pub const NativeVerification = @import("NativeVerification.zig");
 pub const services = @import("services.zig");
-/// Certificates and certification requests, written: what a template says, signed.
+/// Certificates, certification requests and revocation lists, written: what a template says, signed.
 pub const Template = @import("certificate/Template.zig").Certificate;
 pub const RequestTemplate = @import("certificate/Template.zig").Request;
 pub const template = @import("certificate/Template.zig");
@@ -25,6 +25,8 @@ pub const Request = @import("certificate/Request.zig");
 pub const Issuer = @import("Issue.zig").Issuer;
 pub const issue = @import("Issue.zig").issue;
 pub const request = @import("Issue.zig").request;
+/// A certificate revocation list, from a `template.Crl`.
+pub const issueCrl = @import("Issue.zig").issueCrl;
 pub const verifyRequest = @import("Issue.zig").verifyRequest;
 /// PEM armour (RFC 7468) for any DER, read and written: certificates, requests, CRLs, keys.
 /// `pem.all` reads a chain, `pem.one` the only block of a kind, `pem.Reader` every block in turn.

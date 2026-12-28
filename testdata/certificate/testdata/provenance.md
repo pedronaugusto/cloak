@@ -12,3 +12,9 @@ DNS:api.example.com. Public test data.
 
 The writers are trials `cloak/issue` (`go/main.go`'s `write`, and the OpenSSL commands in `src/main.zig`), which
 also checks every kind of both: 22 requests read, verified and issued from.
+
+`crl/` was made by Go 1.27.4 crypto/x509 on 2026-12-28, for a disposable key that is public test data: `key.pkcs8.der`,
+Ed25519 from the seed of 32 bytes 0x42; `ca.der`, its self-signed CA (`CreateCertificate`, serial 7, "O=cloak tests,
+CN=cloak CRL issuer", keyCertSign and cRLSign, ten years from 2026-01-01); `list.crl` (`CreateRevocationList`, number
+0x1234, 2026-02-01 to 2026-02-08), which revokes 0x9a on 2026-01-04 and 0x0102 on 2026-01-05 for keyCompromise with an
+invalidityDate of 2026-01-03; and `empty.crl`, number 0, 2026-01-01 to 2050-01-01, which revokes nothing.

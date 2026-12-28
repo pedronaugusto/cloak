@@ -45,6 +45,10 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   session is found again by the same server name, settings and trust, which `Trust.Snapshot.digest` names in any process:
   `tls.Session` passes it for a snapshot, and `tls.Connection.Verify.Full.trust_digest` and `tls.Session.Custom.digest`
   take one from a caller. A session under a trust with only a generation is not written.
+- `certificates.issueCrl` writes and signs a certificate revocation list from a `certificates.template.Crl`: its number,
+  this and the next update, and the serials revoked, each with its date and, when given, a reason and the date it became
+  invalid. It is a full version 2 list, checked under the issuer's key before it is returned. An issuer that is no CA or
+  may not sign lists, a serial listed twice and dates out of order are refused.
 
 ### Changed
 

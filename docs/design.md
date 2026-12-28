@@ -431,14 +431,15 @@ PKCS#10 request; `Request.parse` reads one as hostile input and `verifyRequest` 
 requester holds the key.
 
 `certificates.issueCrl` writes and signs a CRL (RFC 5280 section 5) from a `template.Crl`: the
-issuer's Name and key identifier from its certificate, thisUpdate and nextUpdate (required: a list
+issuer's Name and key identifier from its certificate (or that certificate's issuer and serial, when it
+has no identifier), thisUpdate and nextUpdate (required: a list
 with no end is one a verifier cannot call stale), the CRL number, and the revoked serials, each with
 its date and optionally a reason and an invalidity date. It is a full, direct, version 2 list, the
 one form cloak's own verifier takes. An issuer whose certificate states key usage without cRLSign,
-a serial that is zero, negative, longer than 20 bytes or listed twice, dates out of order and
-`removeFromCRL`, which only a delta list has, are refused before anything is written. The serials
-keep the caller's order; the number of them is bounded by the caller's memory, and the 4,096 a
-verifier here reads is said in the doc. The list is parsed again and its signature checked under the
+a serial that is zero, longer than 20 octets or listed twice and dates out of order are refused before
+anything is written; `removeFromCRL`, which only a delta list has, cannot be asked for. The serials
+keep the caller's order; the number of them is bounded by the caller's memory, and what the verifier
+here reads of one (64 KiB, 4,096 elements) is said in the doc. The list is parsed again and its signature checked under the
 issuer's key before it is returned.
 
 ## Verified field arithmetic

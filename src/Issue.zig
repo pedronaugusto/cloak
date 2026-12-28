@@ -1,4 +1,4 @@
-//! Certificates and certification requests, written and signed: a `Template` through the
+//! Certificates, certification requests and revocation lists, written and signed: a `Template` through the
 //! certificate layer's encoder, a key's signature, and before anything is returned, cloak's own
 //! parser and a verification of the signature under the issuer's public key. See docs/design.md
 //! "Issuing certificates".
@@ -60,12 +60,8 @@ pub fn issue(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Certi
     var name_builder = Builder.init(gpa);
     defer name_builder.deinit();
     if (issuer.certificate) |der| {
-        const cert = try certificate.parse(der, .{});
-        if (!issuer.key.matchesKey(cert.public_key)) return error.KeyMismatch;
-        // A CA, with keyCertSign when it states key usage (RFC 5280 4.2.1.9, 4.2.1.3).
-        const basic = cert.x509(19) orelse return error.IssuerNotCa;
-        if (!(try Extensions.basic(basic.value)).ca) return error.IssuerNotCa;
-        if (cert.x509(15)) |usage| if (try Extensions.keyUsage(usage.value) & (1 << 5) == 0) return error.IssuerNotCa;
+        const cert = try authority(issuer.key, der);
+        if (!try permits(&cert, .key_cert_sign)) return error.IssuerNotCa;
         issuer_name = cert.subject;
         issuer_spki = cert.spki;
         if (cert.x509(14)) |ski| {
@@ -104,7 +100,7 @@ pub fn issue(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Certi
         serial_buffer[0] = (serial_buffer[0] & 0x7f) | 0x40;
         break :blk &serial_buffer;
     };
-    if (serial.len == 0 or serial.len > 20 or std.mem.allEqual(u8, serial, 0) or (serial.len == 20 and serial[0] & 0x80 != 0)) return error.InvalidSerial;
+    if (!Template.validSerial(serial)) return error.InvalidSerial;
     var b = Builder.init(gpa);
     defer b.deinit();
     const outer = try b.open(0x30);
@@ -125,6 +121,82 @@ pub fn issue(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Certi
     const made = try certificate.parse(der, .{});
     signature.verify(try certificate.parsePublicKey(issuer_spki), made.signature_algorithm, made.tbs, made.signature) catch return error.SigningFailed;
     return der;
+}
+
+/// The certificate `der` of an issuer whose key is `key`: a CA's (RFC 5280 4.2.1.9).
+fn authority(key: PrivateKey, der: []const u8) Error!certificate.Certificate {
+    @setRuntimeSafety(true);
+    const cert = try certificate.parse(der, .{});
+    if (!key.matchesKey(cert.public_key)) return error.KeyMismatch;
+    const basic = cert.x509(19) orelse return error.IssuerNotCa;
+    if (!(try Extensions.basic(basic.value)).ca) return error.IssuerNotCa;
+    return cert;
+}
+
+/// Whether a certificate lets its key do this: it says so, or states no key usage (RFC 5280 4.2.1.3).
+fn permits(cert: *const certificate.Certificate, use: enum(u4) { key_cert_sign = 5, crl_sign = 6 }) certificate.ParseError!bool {
+    @setRuntimeSafety(true);
+    const usage = cert.x509(15) orelse return true;
+    return try Extensions.keyUsage(usage.value) & (@as(u16, 1) << @backingInt(use)) != 0;
+}
+
+/// Why no revocation list was written: `Error`, or an issuer without a certificate, or whose
+/// certificate states key usage without cRLSign.
+pub const CrlError = Error || error{ IssuerRequired, IssuerCannotSignCrls };
+
+/// Writes and signs a certificate revocation list (RFC 5280 section 5) saying `template`: a full,
+/// version 2 list of the certificates `issuer` issued, under the key they were signed with. The
+/// issuer's `certificate` is required: it gives the Name and the key's identifier. The DER is the
+/// caller's.
+///
+/// A serial listed twice is `InvalidSerial`; one that is zero or longer than 20 octets too. The list
+/// may be as long as memory allows; cloak's own verifier (`types.Evidence.crls`) reads one of up to 64
+/// KiB and 4,096 DER elements, about 1,300 certificates revoked without a reason.
+pub fn issueCrl(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Crl, issuer: Issuer) CrlError![]u8 {
+    @setRuntimeSafety(true);
+    const cert = try authority(issuer.key, issuer.certificate orelse return error.IssuerRequired);
+    if (!try permits(&cert, .crl_sign)) return error.IssuerCannotSignCrls;
+    try refuseRepeated(gpa, template.revoked);
+    const algorithm = issuer.algorithm orelse defaultAlgorithm(issuer.key);
+    const algorithm_der = Template.signatureAlgorithm(algorithm) catch return error.UnsupportedAlgorithm;
+    const named: Template.Authority = if (cert.x509(14)) |ski|
+        .{ .key = (try Der.single(ski.value, 0x04)).value }
+    else
+        .{ .certificate = .{ .issuer = cert.issuer, .serial = cert.serial } };
+    var b = Builder.init(gpa);
+    defer b.deinit();
+    const outer = try b.open(0x30);
+    const list_at = b.written().len;
+    try Template.revocationList(&b, template, cert.subject, named, algorithm_der);
+    // The signature is over the list, copied out: the builder may grow under it.
+    const list = try gpa.dupe(u8, b.written()[list_at..]);
+    defer gpa.free(list);
+    try b.raw(algorithm_der);
+    var signature_buffer: [PrivateKey.max_signature]u8 = undefined;
+    const signed = try sign(io, issuer.key, algorithm, list, &signature_buffer);
+    try b.bits(signed);
+    try b.close(outer);
+    const der = try b.toOwnedSlice();
+    errdefer gpa.free(der);
+    // What leaves is strict DER, signed by the issuer's key. An element has a byte at least.
+    try Der.validate(der, .{ .bytes = der.len, .elements = der.len });
+    signature.verify(cert.public_key, try Algorithm.signature(algorithm_der), list, signed) catch return error.SigningFailed;
+    return der;
+}
+
+/// Refuses a list that names a certificate twice, whose entries could say two things of it.
+fn refuseRepeated(gpa: std.mem.Allocator, revoked: []const Template.Revoked) (std.mem.Allocator.Error || error{InvalidSerial})!void {
+    @setRuntimeSafety(true);
+    const serials = try gpa.alloc([]const u8, revoked.len);
+    defer gpa.free(serials);
+    for (revoked, serials) |*entry, *serial| serial.* = std.mem.trimStart(u8, entry.serial, "\x00");
+    std.mem.sortUnstable([]const u8, serials, {}, struct {
+        fn less(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.less);
+    if (serials.len < 2) return;
+    for (serials[0 .. serials.len - 1], serials[1..]) |a, b| if (std.mem.eql(u8, a, b)) return error.InvalidSerial;
 }
 
 /// Writes and signs a PKCS#10 certification request for `key`'s public half saying `template`.

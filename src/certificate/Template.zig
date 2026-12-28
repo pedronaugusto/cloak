@@ -1,6 +1,6 @@
-//! What a certificate or a certification request says, and its DER: the TBSCertificate (RFC
-//! 5280 section 4.1) and the CertificationRequestInfo (RFC 2986 section 4.1). No key and no
-//! signature here: `issue` signs. The bytes follow Go's crypto/x509 (extension order, string
+//! What a certificate, a certification request or a certificate revocation list says, and its DER:
+//! the TBSCertificate (RFC 5280 section 4.1), the CertificationRequestInfo (RFC 2986 section 4.1)
+//! and the TBSCertList (RFC 5280 section 5.1). No key and no signature here: `issue` signs. The bytes follow Go's crypto/x509 (extension order, string
 //! types), so a template both write is byte-equal. Everything a verifier would refuse is
 //! refused here first.
 const std = @import("std");
@@ -125,6 +125,42 @@ pub const Request = struct {
     extensions: []const Extension = &.{},
 };
 
+/// Why a certificate was revoked (RFC 5280 section 5.3.1). `unspecified` is said by giving none, and
+/// `removeFromCRL` belongs to delta lists, which are not written.
+pub const Reason = enum(u8) {
+    key_compromise = 1,
+    ca_compromise = 2,
+    affiliation_changed = 3,
+    superseded = 4,
+    cessation_of_operation = 5,
+    certificate_hold = 6,
+    privilege_withdrawn = 9,
+    aa_compromise = 10,
+};
+
+/// One certificate a list revokes.
+pub const Revoked = struct {
+    /// Its serial number's big-endian magnitude, as `Certificate.serial` gives it.
+    serial: []const u8,
+    /// When it was revoked: no later than the list's `this_update`.
+    at: std.Io.Timestamp,
+    reason: ?Reason = null,
+    /// When its key is known or suspected to have been compromised, or it became invalid otherwise.
+    invalid_since: ?std.Io.Timestamp = null,
+};
+
+/// A certificate revocation list's contents, apart from its issuer and signature: a full list, which
+/// names every certificate of the issuer's that is revoked and not expired.
+pub const Crl = struct {
+    /// The list's number, a big-endian magnitude of at most 20 bytes: higher than the issuer's last.
+    number: []const u8,
+    this_update: std.Io.Timestamp,
+    /// By when the next list is out: after it a verifier takes this one for stale.
+    next_update: std.Io.Timestamp,
+    /// Each serial once, written in this order.
+    revoked: []const Revoked = &.{},
+};
+
 pub const Error = Builder.Error || error{ InvalidName, InvalidSerial, InvalidValidity, InvalidTemplate };
 
 const oid_attribute = "\x55\x04";
@@ -141,6 +177,9 @@ const oid_san = "\x55\x1d\x11";
 const oid_policies = "\x55\x1d\x20";
 const oid_name_constraints = "\x55\x1d\x1e";
 const oid_crl_dp = "\x55\x1d\x1f";
+const oid_crl_number = "\x55\x1d\x14";
+const oid_reason_code = "\x55\x1d\x15";
+const oid_invalidity_date = "\x55\x1d\x18";
 const oid_ocsp = "\x2b\x06\x01\x05\x05\x07\x30\x01";
 const oid_ca_issuers = "\x2b\x06\x01\x05\x05\x07\x30\x02";
 const oid_purpose_prefix = "\x2b\x06\x01\x05\x05\x07\x03";
@@ -266,6 +305,120 @@ pub fn requestInfo(b: *Builder, template: *const Request, spki: []const u8) Erro
     }
     try b.close(attributes);
     try b.close(sequence);
+}
+
+/// How a list names the key that signs it (authorityKeyIdentifier, which RFC 5280 section 5.2.1 asks
+/// of every list).
+pub const Authority = union(enum) {
+    /// The issuer certificate's subject key identifier.
+    key: []const u8,
+    /// A certificate without one is named by its own issuer's Name, DER, and its serial's magnitude,
+    /// at most 20 bytes.
+    certificate: struct { issuer: []const u8, serial: []const u8 },
+};
+
+/// Writes a TBSCertList, version 2: `issuer` the issuer's Name DER, `algorithm` the signature
+/// AlgorithmIdentifier DER. The caller has checked that no serial is there twice.
+pub fn revocationList(b: *Builder, template: *const Crl, issuer: []const u8, authority: Authority, algorithm: []const u8) Error!void {
+    @setRuntimeSafety(true);
+    try checkCrl(template);
+    const sequence = try b.open(0x30);
+    try b.small(1);
+    try b.raw(algorithm);
+    try b.raw(issuer);
+    try time(b, template.this_update);
+    try time(b, template.next_update);
+    // Absent when nothing is revoked (section 5.1.2.6).
+    if (template.revoked.len != 0) {
+        const list = try b.open(0x30);
+        for (template.revoked) |*entry| try revokedEntry(b, entry);
+        try b.close(list);
+    }
+    const wrapper = try b.open(0xa0);
+    const list = try b.open(0x30);
+    {
+        const e = try begin(b, oid_aki, false);
+        const value = try b.open(0x30);
+        switch (authority) {
+            .key => |id| try b.element(0x80, id),
+            .certificate => |certificate| {
+                // GeneralNames of one directoryName, whose Name is a CHOICE and so tagged explicitly.
+                const names = try b.open(0xa1);
+                const directory = try b.open(0xa4);
+                try b.raw(certificate.issuer);
+                try b.close(directory);
+                try b.close(names);
+                // The INTEGER's contents: a zero byte first keeps it positive.
+                var content: [21]u8 = @splat(0);
+                if (certificate.serial.len == 0 or certificate.serial.len > 20) return error.InvalidSerial;
+                @memcpy(content[1..][0..certificate.serial.len], certificate.serial);
+                const first: usize = if (certificate.serial[0] & 0x80 == 0) 1 else 0;
+                try b.element(0x82, content[first .. 1 + certificate.serial.len]);
+            },
+        }
+        try b.close(value);
+        try end(b, e);
+    }
+    {
+        const e = try begin(b, oid_crl_number, false);
+        try b.unsigned(template.number);
+        try end(b, e);
+    }
+    try b.close(list);
+    try b.close(wrapper);
+    try b.close(sequence);
+}
+
+fn revokedEntry(b: *Builder, entry: *const Revoked) Error!void {
+    @setRuntimeSafety(true);
+    const item = try b.open(0x30);
+    try b.unsigned(entry.serial);
+    try time(b, entry.at);
+    if (entry.reason != null or entry.invalid_since != null) {
+        const list = try b.open(0x30);
+        if (entry.invalid_since) |since| {
+            const e = try begin(b, oid_invalidity_date, false);
+            // GeneralizedTime in every year (section 5.3.2).
+            try dateTime(b, since, .generalized);
+            try end(b, e);
+        }
+        if (entry.reason) |reason| {
+            const e = try begin(b, oid_reason_code, false);
+            try b.element(0x0a, &.{@backingInt(reason)});
+            try end(b, e);
+        }
+        try b.close(list);
+    }
+    try b.close(item);
+}
+
+/// What a verifier would refuse of a list, before anything is written.
+fn checkCrl(template: *const Crl) Error!void {
+    @setRuntimeSafety(true);
+    const this_update = seconds(template.this_update);
+    if (this_update < 0 or seconds(template.next_update) <= this_update) return error.InvalidValidity;
+    // Zero numbers a list; a serial is positive.
+    if (template.number.len == 0 or !fitsInteger(template.number)) return error.InvalidTemplate;
+    for (template.revoked) |*entry| {
+        if (!validSerial(entry.serial)) return error.InvalidSerial;
+        if (seconds(entry.at) > this_update) return error.InvalidValidity;
+    }
+}
+
+/// Whether a positive serial number of this magnitude is one a certificate may have: an INTEGER of at
+/// most 20 octets (RFC 5280 4.1.2.2).
+pub fn validSerial(magnitude: []const u8) bool {
+    @setRuntimeSafety(true);
+    return !std.mem.allEqual(u8, magnitude, 0) and fitsInteger(magnitude);
+}
+
+/// Whether a magnitude is at most 20 octets as an INTEGER, whose top bit is the sign.
+fn fitsInteger(magnitude: []const u8) bool {
+    return magnitude.len < 20 or (magnitude.len == 20 and magnitude[0] & 0x80 == 0);
+}
+
+fn seconds(at: std.Io.Timestamp) i64 {
+    return types.RealSeconds.fromTimestampClamped(at, .down).raw();
 }
 
 /// The extensions, in Go's order, then the template's own.
@@ -423,16 +576,20 @@ fn end(b: *Builder, open: Open) Error!void {
 
 /// UTCTime through 2049, GeneralizedTime from 2050 (RFC 5280 4.1.2.5), whole seconds, Z.
 fn time(b: *Builder, at: std.Io.Timestamp) Error!void {
+    return dateTime(b, at, .by_year);
+}
+
+fn dateTime(b: *Builder, at: std.Io.Timestamp, form: enum { by_year, generalized }) Error!void {
     @setRuntimeSafety(true);
-    const seconds = std.math.cast(u64, types.RealSeconds.fromTimestampClamped(at, .down).raw()) orelse return error.InvalidValidity;
+    const since_epoch = std.math.cast(u64, seconds(at)) orelse return error.InvalidValidity;
     // The instant's civil date by almanac's calendar, which ends at 9999-12-31, and its second of
     // that day.
-    const date = almanac.Date.fromDays(std.math.cast(i32, seconds / 86400) orelse return error.InvalidValidity) catch return error.InvalidValidity;
-    const of_day: u32 = @intCast(seconds % 86400); // safe: below a day's 86400 seconds
+    const date = almanac.Date.fromDays(std.math.cast(i32, since_epoch / 86400) orelse return error.InvalidValidity) catch return error.InvalidValidity;
+    const of_day: u32 = @intCast(since_epoch % 86400); // safe: below a day's 86400 seconds
     // On or after 1970, the instant is not negative: the checked cast never fails here.
     const year = aegis.int.cast(u32, date.year.raw()) catch return error.InvalidValidity;
     // YYMMDDHHMMSSZ (13 bytes) or YYYYMMDDHHMMSSZ (15), each field zero-padded decimal.
-    const generalized = year >= 2050;
+    const generalized = form == .generalized or year >= 2050;
     var buffer: [15]u8 = undefined;
     var written: usize = if (generalized) 4 else 2;
     decimal(buffer[0..written], if (generalized) year else year % 100);
@@ -466,8 +623,8 @@ fn subjectEmpty(subject: Subject) bool {
 /// The checks a verifier would make of what the template says, before anything is written.
 pub fn checkCertificate(template: *const Certificate) Error!void {
     @setRuntimeSafety(true);
-    const not_before = types.RealSeconds.fromTimestampClamped(template.not_before, .down).raw();
-    if (types.RealSeconds.fromTimestampClamped(template.not_after, .down).raw() <= not_before or not_before < 0) return error.InvalidValidity;
+    const not_before = seconds(template.not_before);
+    if (seconds(template.not_after) <= not_before or not_before < 0) return error.InvalidValidity;
     try checkNames(template.names);
     try checkSubject(template.subject, template.names);
     if (template.key_usage) |usage| {

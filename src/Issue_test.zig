@@ -8,7 +8,9 @@ const certificate = @import("certificate.zig");
 const Template = @import("certificate/Template.zig");
 const Request = @import("certificate/Request.zig");
 const Verifier = @import("verify/Verifier.zig");
+const revocation = @import("verify/revocation.zig");
 const T = @import("types.zig");
+const testdata = @import("testdata");
 
 const gpa = std.testing.allocator;
 const io = std.testing.io;
@@ -242,4 +244,139 @@ test "an issuer refuses a key not its certificate's, a certificate that is no CA
     defer agree.deinit();
     var own: [PrivateKey.max_public_key_info]u8 = undefined;
     try expect.failure(error.UnsupportedAlgorithm, Issue.issue(gpa, io, &plain, spki(agree, &own), .{ .key = agree }));
+}
+
+fn at(seconds: i64) std.Io.Timestamp {
+    return .fromNanoseconds(@as(i96, seconds) * std.time.ns_per_s);
+}
+
+/// The bytes of a signed structure through its signature's algorithm, which no signature changes.
+fn unsigned(der: []const u8, signature_length: usize) []const u8 {
+    return der[0 .. der.len - signature_length];
+}
+
+test "a revocation list is byte for byte the one Go writes" {
+    const day = 86400;
+    const key = try PrivateKey.parse(gpa, testdata.file("certificate/testdata/crl/key.pkcs8.der"), .{});
+    defer key.deinit();
+    const issuer: Issue.Issuer = .{ .key = key, .certificate = testdata.file("certificate/testdata/crl/ca.der") };
+    const list = try Issue.issueCrl(gpa, io, &.{
+        .number = &.{ 0x12, 0x34 },
+        .this_update = at(now_s + 31 * day),
+        .next_update = at(now_s + 38 * day),
+        .revoked = &.{
+            .{ .serial = &.{0x9a}, .at = at(now_s + 3 * day) },
+            .{ .serial = &.{ 1, 2 }, .at = at(now_s + 4 * day), .reason = .key_compromise, .invalid_since = at(now_s + 2 * day) },
+        },
+    }, issuer);
+    defer gpa.free(list);
+    // Ed25519's 64 bytes end both; they are the signer's own.
+    try expect.equalSlices(u8, unsigned(testdata.file("certificate/testdata/crl/list.crl"), 64), unsigned(list, 64));
+    // Nothing revoked, the number zero, and a date from 2050.
+    const empty = try Issue.issueCrl(gpa, io, &.{ .number = &.{0}, .this_update = now, .next_update = at(2_524_608_000) }, issuer);
+    defer gpa.free(empty);
+    try expect.equalSlices(u8, unsigned(testdata.file("certificate/testdata/crl/empty.crl"), 64), unsigned(empty, 64));
+}
+
+test "a revocation list signed by each kind of key says of a certificate what it lists" {
+    for ([_]PrivateKey.Kind{ .p256, .p384, .p521, .ed25519, .mldsa65 }) |kind| {
+        var c = try chain(kind, .p256);
+        defer c.deinit();
+        const middle = try certificate.parse(c.middle, .{});
+        const path = [_]certificate.Certificate{ middle, try certificate.parse(c.root, .{}) };
+        const policy: T.RevocationPolicy = .{ .mode = .required };
+        const issuer: Issue.Issuer = .{ .key = c.root_key, .certificate = c.root };
+        const other = try Issue.issueCrl(gpa, io, &.{ .number = &.{1}, .this_update = year_before, .next_update = year_after, .revoked = &.{.{ .serial = &.{ 0x7f, 1 }, .at = year_before, .reason = .superseded }} }, issuer);
+        defer gpa.free(other);
+        try expect.equal(.good, (try revocation.check(&path, now_s, policy, .{ .crls = &.{other} })).status);
+        const listed = try Issue.issueCrl(gpa, io, &.{ .number = &.{2}, .this_update = year_before, .next_update = year_after, .revoked = &.{ .{ .serial = &.{0x80}, .at = year_before }, .{ .serial = middle.serial, .at = year_before, .reason = .certificate_hold } } }, issuer);
+        defer gpa.free(listed);
+        try expect.failure(error.Revoked, revocation.check(&path, now_s, policy, .{ .crls = &.{listed} }));
+        // Past the next update it says nothing.
+        try expect.failure(error.StaleRevocation, revocation.check(&path, now_s + 366 * 86400, .{ .mode = .required, .clock_skew = .zero }, .{ .crls = &.{other} }));
+    }
+}
+
+test "a revocation list names an issuer without a key identifier by its certificate" {
+    const key = try PrivateKey.generate(gpa, io, .p256);
+    defer key.deinit();
+    var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+    const root = try Issue.issue(gpa, io, &.{ .serial = &.{ 0x9b, 2 }, .subject = .{ .attributes = &.{.{ .common_name = "plain" }} }, .not_before = year_before, .not_after = year_after, .ca = .{}, .subject_key_identifier = .none }, spki(key, &buffer), .{ .key = key });
+    defer gpa.free(root);
+    const issuer: Issue.Issuer = .{ .key = key, .certificate = root };
+    const leaf = try Issue.issue(gpa, io, &.{ .subject = .{ .attributes = &.{.{ .common_name = "leaf" }} }, .not_before = year_before, .not_after = year_after }, spki(key, &buffer), issuer);
+    defer gpa.free(leaf);
+    const list = try Issue.issueCrl(gpa, io, &.{ .number = &.{1}, .this_update = year_before, .next_update = year_after }, issuer);
+    defer gpa.free(list);
+    // authorityCertIssuer [1] { [4] { Name } } and authorityCertSerialNumber [2], positive: a Name of
+    // "plain" is 18 bytes.
+    const parsed = try certificate.parse(root, .{});
+    try expect.equal(@as(usize, 18), parsed.issuer.len);
+    const wanted = try std.mem.concat(gpa, u8, &.{ "\x30\x1b\xa1\x14\xa4\x12", parsed.issuer, "\x82\x03\x00\x9b\x02" });
+    defer gpa.free(wanted);
+    try std.testing.expect(std.mem.find(u8, list, wanted) != null);
+    const path = [_]certificate.Certificate{ try certificate.parse(leaf, .{}), parsed };
+    try expect.equal(.good, (try revocation.check(&path, now_s, .{ .mode = .required }, .{ .crls = &.{list} })).status);
+}
+
+test "a revocation list a verifier would refuse is refused before anything is signed" {
+    var c = try chain(.p256, .p256);
+    defer c.deinit();
+    const issuer: Issue.Issuer = .{ .key = c.root_key, .certificate = c.root };
+    const good: Template.Crl = .{ .number = &.{1}, .this_update = now, .next_update = year_after };
+    // Who signs: a certificate is needed, the key's own, a CA's, and one that may sign lists.
+    try expect.failure(error.IssuerRequired, Issue.issueCrl(gpa, io, &good, .{ .key = c.root_key }));
+    try expect.failure(error.KeyMismatch, Issue.issueCrl(gpa, io, &good, .{ .key = c.middle_key, .certificate = c.root }));
+    try expect.failure(error.IssuerNotCa, Issue.issueCrl(gpa, io, &good, .{ .key = c.leaf_key, .certificate = c.leaf }));
+    var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+    const certs_only = try Issue.issue(gpa, io, &.{ .subject = .{ .attributes = &.{.{ .common_name = "x" }} }, .not_before = year_before, .not_after = year_after, .ca = .{}, .key_usage = .{ .key_cert_sign = true } }, spki(c.root_key, &buffer), .{ .key = c.root_key });
+    defer gpa.free(certs_only);
+    try expect.failure(error.IssuerCannotSignCrls, Issue.issueCrl(gpa, io, &good, .{ .key = c.root_key, .certificate = certs_only }));
+    try expect.failure(error.UnsupportedAlgorithm, Issue.issueCrl(gpa, io, &good, .{ .key = c.root_key, .certificate = c.root, .algorithm = .ed25519 }));
+    // The dates: the next update after this one, neither before 1970, and no revocation still to come.
+    for ([_][2]std.Io.Timestamp{ .{ now, now }, .{ now, year_before }, .{ at(-1), now } }) |dates| {
+        try expect.failure(error.InvalidValidity, Issue.issueCrl(gpa, io, &.{ .number = &.{1}, .this_update = dates[0], .next_update = dates[1] }, issuer));
+    }
+    try expect.failure(error.InvalidValidity, Issue.issueCrl(gpa, io, &.{ .number = &.{1}, .this_update = now, .next_update = year_after, .revoked = &.{.{ .serial = &.{1}, .at = at(now_s + 1) }} }, issuer));
+    // The numbers: at most 20 octets as an INTEGER, and a list's is there.
+    const long: [21]u8 = @splat(1);
+    var high: [20]u8 = @splat(0);
+    high[0] = 0x80;
+    for ([_][]const u8{ "", &long, &high }) |number| {
+        try expect.failure(error.InvalidTemplate, Issue.issueCrl(gpa, io, &.{ .number = number, .this_update = now, .next_update = year_after }, issuer));
+    }
+    for ([_][]const u8{ "", "\x00", &long, &high }) |serial| {
+        try expect.failure(error.InvalidSerial, Issue.issueCrl(gpa, io, &.{ .number = &.{1}, .this_update = now, .next_update = year_after, .revoked = &.{.{ .serial = serial, .at = now }} }, issuer));
+    }
+    // One certificate twice, a leading zero apart.
+    try expect.failure(error.InvalidSerial, Issue.issueCrl(gpa, io, &.{ .number = &.{1}, .this_update = now, .next_update = year_after, .revoked = &.{ .{ .serial = &.{5}, .at = now }, .{ .serial = &.{6}, .at = now }, .{ .serial = &.{ 0, 5 }, .at = now } } }, issuer));
+}
+
+test "a revocation list may be longer than the default limits of a parser" {
+    const key = try PrivateKey.parse(gpa, testdata.file("certificate/testdata/crl/key.pkcs8.der"), .{});
+    defer key.deinit();
+    const revoked = try gpa.alloc(Template.Revoked, 5000);
+    defer gpa.free(revoked);
+    const serials = try gpa.alloc([4]u8, revoked.len);
+    defer gpa.free(serials);
+    for (revoked, serials, 1..) |*entry, *serial, i| {
+        std.mem.writeInt(u32, serial, @intCast(i), .big);
+        entry.* = .{ .serial = serial, .at = now };
+    }
+    const list = try Issue.issueCrl(gpa, io, &.{ .number = &.{1}, .this_update = now, .next_update = year_after, .revoked = revoked }, .{ .key = key, .certificate = testdata.file("certificate/testdata/crl/ca.der") });
+    defer gpa.free(list);
+    // Each entry is at least a SEQUENCE of a one-byte INTEGER and a UTCTime.
+    try std.testing.expect(list.len > 5000 * 20);
+}
+
+test "writing a revocation list releases what it took, whichever allocation fails" {
+    const issuer_key = try PrivateKey.parse(gpa, testdata.file("certificate/testdata/crl/key.pkcs8.der"), .{});
+    defer issuer_key.deinit();
+    var no_resize = @import("shakedown").alloc.NoResize.init(gpa);
+    try std.testing.checkAllAllocationFailures(no_resize.allocator(), struct {
+        fn run(allocator: std.mem.Allocator, key: PrivateKey) !void {
+            const list = try Issue.issueCrl(allocator, io, &.{ .number = &.{1}, .this_update = now, .next_update = year_after, .revoked = &.{ .{ .serial = &.{5}, .at = now, .reason = .superseded }, .{ .serial = &.{6}, .at = now } } }, .{ .key = key, .certificate = testdata.file("certificate/testdata/crl/ca.der") });
+            allocator.free(list);
+        }
+    }.run, .{issuer_key});
 }
