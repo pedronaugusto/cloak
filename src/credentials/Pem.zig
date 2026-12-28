@@ -33,11 +33,14 @@ pub const Frame = struct { label: []const u8, body: []const u8 };
 /// the last block.
 pub fn frame(it: *Pem) error{InvalidPem}!?Frame {
     @setRuntimeSafety(true);
-    // Text before a block is permitted and skipped (RFC 7468 section 5.2), as the
-    // attributes a PKCS #12 export writes and a bundle's comments are; text after the last
-    // block is not. An END line in it is a block that lost its BEGIN, and no comment.
+    // Text before a block and after the last is permitted and skipped (RFC 7468 section 5.2), as
+    // the attributes a PKCS #12 export writes, a bundle's comments and what `openssl s_client`
+    // says around a chain are. An END line in it is a block that lost its BEGIN, and no comment.
     const start = boundary(it.text, it.offset) orelse {
-        if (std.mem.trim(u8, it.text[it.offset..], " \t\r\n").len != 0) return error.InvalidPem;
+        const rest = it.text[it.offset..];
+        // Text with no block at all is not PEM.
+        if (it.offset == 0 and std.mem.trim(u8, rest, " \t\r\n").len != 0) return error.InvalidPem;
+        if (damaged(rest)) return error.InvalidPem;
         it.offset = it.text.len;
         return null;
     };
@@ -58,6 +61,16 @@ pub fn frame(it: *Pem) error{InvalidPem}!?Frame {
     if (std.mem.find(u8, body, "-----") != null) return error.InvalidPem;
     it.offset = end + end_marker.len + after;
     return .{ .label = label, .body = body };
+}
+
+/// Whether text after the last block is what is left of another one: an END line, or a BEGIN marker
+/// the text ends inside of. Cut among the marker's first hyphens it is as if cut before them, which
+/// no text shows.
+fn damaged(text: []const u8) bool {
+    if (marker(text, 0, end_marker) != null) return true;
+    const from = if (std.mem.findLastAny(u8, text, "\r\n")) |at| at + 1 else 0;
+    const line = std.mem.trimStart(u8, text[from..], " \t");
+    return line.len > "-----".len and std.mem.startsWith(u8, begin_marker, line);
 }
 
 /// The next block, decoded; null after the last.

@@ -60,7 +60,8 @@ test "trust byte identical dedup transactional PEM and immutable input ownership
     try trust.addDer(&der, .{});
     try trust.addPem(pem, .{});
     try expect.equal(@as(usize, 1), trust.roots.items.len);
-    try expect.failure(error.InvalidPem, trust.addPem(pem ++ "junk", .{}));
+    try trust.addPem(pem ++ "the only root\n", .{});
+    try expect.failure(error.InvalidPem, trust.addPem(pem ++ "-----BEGIN CERT", .{}));
     try expect.equal(@as(usize, 1), trust.roots.items.len);
     @memset(&der, 0);
     const snapshot = try trust.freeze();

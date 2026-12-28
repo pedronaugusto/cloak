@@ -87,8 +87,8 @@ fn importPem(comptime system_bundle: bool, t: *Trust, pem: []const u8, limits: L
     errdefer t.rollback(count, bytes);
     var blocks: usize = 0;
     var certificates: usize = 0;
-    // Text before a block is skipped (RFC 7468 section 5.2): bundles name each root in a
-    // comment before it. Text after the last block is not.
+    // Text around the blocks is skipped (RFC 7468 section 5.2): bundles name each root in a
+    // comment before it.
     var armor = Pem.init(pem);
     while (try armor.frame()) |block| {
         if (system_bundle) {

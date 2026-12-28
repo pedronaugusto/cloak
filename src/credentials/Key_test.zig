@@ -73,7 +73,9 @@ test "credential PEM complete input and declared key format are strict" {
     @setRuntimeSafety(true);
     const pem = testdata.file("credentials/testdata/ed25519.pkcs8.pem");
     try rejectKey(error.InvalidKey, PrivateKey.parse(std.testing.allocator, pem ++ pem, .{}));
-    try rejectKey(error.InvalidPem, PrivateKey.parse(std.testing.allocator, pem ++ "junk", .{}));
+    try rejectKey(error.InvalidPem, PrivateKey.parse(std.testing.allocator, pem ++ "-----BEGIN PRIV", .{}));
+    const key = try PrivateKey.parse(std.testing.allocator, pem ++ "the server's key\n", .{});
+    key.deinit();
     const rsa_label = "-----BEGIN RSA PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n-----END RSA PRIVATE KEY-----";
     try rejectKey(error.InvalidKey, PrivateKey.parse(std.testing.allocator, rsa_label, .{}));
 }

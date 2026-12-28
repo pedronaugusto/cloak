@@ -138,8 +138,10 @@ test "credential PEM refuses what RFC 7468 does not allow" {
         "-----BEGIN X-----\nZg==Zg==\n-----END X-----\n",
         "-----BEGIN X-----\nZh==\n-----END X-----\n",
         "-----BEGIN X-----\n_-8=\n-----END X-----\n",
-        // Text after the last block.
-        "-----BEGIN X-----\nZg==\n-----END X-----\nmore\n",
+        // After a sound block, an END line and a BEGIN marker cut short; text with no block.
+        "-----BEGIN X-----\nZg==\n-----END X-----\nZg==\n-----END X-----\n",
+        "-----BEGIN X-----\nZg==\n-----END X-----\n-----BEGI",
+        "more\n",
     }) |text| {
         errdefer std.debug.print("taken: {s}\n", .{text});
         try expect.failure(error.InvalidPem, Blocks.all(gpa, text, .other, .{}));
@@ -165,6 +167,18 @@ test "credential PEM takes blanks around its lines, any line length and any line
         defer block.deinit(gpa);
         try expect.equalSlices(u8, label, block.label);
     }
+}
+
+test "credential PEM: a chain is read out of the text openssl s_client writes around it" {
+    const gpa = std.testing.allocator;
+    const text = "CONNECTED(00000003)\n---\nCertificate chain\n 0 s:CN=example.com\n   i:CN=Example CA\n" ++
+        "-----BEGIN CERTIFICATE-----\nZm9vYmFy\n-----END CERTIFICATE-----\n 1 s:CN=Example CA\n   i:CN=Example Root\n" ++
+        "-----BEGIN CERTIFICATE-----\nZg==\n-----END CERTIFICATE-----\n---\nServer certificate\nsubject=CN=example.com\n---\n";
+    var chain = try Blocks.all(gpa, text, .certificate, .{});
+    defer chain.deinit();
+    try expect.equal(@as(usize, 2), chain.items.len);
+    try expect.equalSlices(u8, "foobar", chain.items[0]);
+    try expect.equalSlices(u8, "f", chain.items[1]);
 }
 
 test "credential PEM holds a text to its limits, each at its last value" {

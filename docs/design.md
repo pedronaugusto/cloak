@@ -253,9 +253,10 @@ What it takes is the standard form (RFC 7468 section 3's `textualmsg`), read str
 - A marker is alone on its line. Base64 is in lines with blanks at their ends only; a blank inside
   a line, a character outside the alphabet, missing padding or bits set past the last byte is
   `InvalidPem`. A line's length is the writer's.
-- Text before a block is skipped (section 5.2, a bundle's comments and a PKCS#12 export's
-  attributes), unless it holds an END line: a block that lost its BEGIN is damage and no comment.
-  Text after the last block is refused, so a file cut inside a marker is no shorter chain.
+- Text around the blocks is skipped (section 5.2: a bundle's comments, a PKCS#12 export's
+  attributes, what `openssl s_client` says around a chain), unless it holds an END line: a block
+  that lost its BEGIN is damage and no comment. A file that ends inside a BEGIN marker is refused,
+  so that cut is no shorter chain, and so is text with no block at all.
 - The whole text, each block and the number of blocks have limits, checked before anything is
   allocated for them; the base64 is decoded in constant time over the characters, as before.
 

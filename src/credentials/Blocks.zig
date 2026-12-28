@@ -68,8 +68,8 @@ pub const Limits = struct {
     blocks: types.Limit(.pem_blocks) = .fromRaw(256),
 };
 
-/// `InvalidPem`: a marker, label or base64 that RFC 7468 does not allow, text after the last block,
-/// or a block without its BEGIN or END line. `InputLimit`: past a limit, or a block of no bytes.
+/// `InvalidPem`: a marker, label or base64 that RFC 7468 does not allow, a block without its BEGIN or
+/// END line, or text with no block. `InputLimit`: past a limit, or a block of no bytes.
 pub const ReadError = Pem.Error;
 
 /// `NoBlock`: the text has no block of the kind asked for. `SeveralBlocks`: it has two or more where

@@ -13,7 +13,7 @@ test "credential PEM strict armor and bounded inputs" {
     try expect.equalSlices(u8, &.{0}, block.der);
     try expect.equal(@as(?Pem.Block, null), try pem.next(std.testing.allocator, 1024));
 }
-test "credential PEM skips text before a block and refuses text after the last" {
+test "credential PEM skips text before a block and after the last" {
     @setRuntimeSafety(true);
     const gpa = std.testing.allocator;
     // Attributes before the first block, as a PKCS #12 export writes them, a comment before
@@ -28,9 +28,28 @@ test "credential PEM skips text before a block and refuses text after the last" 
     try std.testing.expectEqualStrings("CERTIFICATE", second.label);
     try expect.equalSlices(u8, &.{1}, second.der);
     try expect.equal(@as(?Pem.Block, null), try pem.next(gpa, 1024));
-    pem = Pem.init("-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----\njunk\n");
-    var only = (try pem.next(gpa, 1024)).?;
-    defer only.deinit(gpa);
+    const block = "-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----\n";
+    // Text a reader skips, a line of hyphens and a last line without its break among it.
+    for ([_][]const u8{ "note\n", "note", "---\nServer certificate\nsubject=CN=x\n---\n", "---", "-----", "see -----END X-----\n" }) |text| {
+        const annotated = try std.mem.concat(gpa, u8, &.{ block, text });
+        defer gpa.free(annotated);
+        pem = Pem.init(annotated);
+        var only = (try pem.next(gpa, 1024)).?;
+        defer only.deinit(gpa);
+        try expect.equal(@as(?Pem.Block, null), try pem.next(gpa, 1024));
+        try expect.equal(@as(?Pem.Block, null), try pem.next(gpa, 1024));
+    }
+    // What is left of another block: its END line, or a BEGIN marker the text ends inside of.
+    for ([_][]const u8{ "Zg==\n-----END X-----\n", "-----B", "note\n  -----BEGIN", "-----BEGIN ", "-----BEGIN X-----\n" }) |text| {
+        const cut = try std.mem.concat(gpa, u8, &.{ block, text });
+        defer gpa.free(cut);
+        pem = Pem.init(cut);
+        var only = (try pem.next(gpa, 1024)).?;
+        defer only.deinit(gpa);
+        try expect.failure(error.InvalidPem, pem.next(gpa, 1024));
+    }
+    // Text without a block is not PEM.
+    pem = Pem.init("note\n");
     try expect.failure(error.InvalidPem, pem.next(gpa, 1024));
 }
 test "credential PEM allocation failures" {
