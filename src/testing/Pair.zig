@@ -163,6 +163,7 @@ pub fn Pair(comptime suite: Suite13) type {
                             try self.conn.provide(request.token, .{ .verification_failed = failure(err) });
                         }
                     },
+                    .choose => return error.UnexpectedChoice,
                     .sign => |signing| {
                         const signature = try self.sign(signing.content);
                         self.signed += 1;

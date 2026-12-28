@@ -114,6 +114,7 @@ pub fn QuicPair(comptime suite: Suite13) type {
                         defer receipt.deinit();
                         try self.hs.provide(request.token, .{ .verified = &receipt });
                     },
+                    .choose => return error.UnexpectedChoice,
                     .sign => |signing| {
                         const Ecdsa = std.crypto.sign.ecdsa.EcdsaP256Sha256;
                         const kp = try Ecdsa.KeyPair.fromSecretKey(try Ecdsa.SecretKey.fromBytes(pki.client_secret[0..32].*));

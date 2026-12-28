@@ -123,6 +123,7 @@ fn serve(self: *Pair, side: *Side) !bool {
                 try side.services.answer(side.machine, request.token, .{ .verified = &receipt });
             },
             .sign => return error.UnexpectedSign,
+            .choose => return error.UnexpectedChoice,
         }
     }
     return answered;

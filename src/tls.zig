@@ -18,6 +18,12 @@ pub const Credential = @import("tls/handshake/Server.zig").Credential;
 pub const ClientCredential = @import("tls/handshake/Client.zig").Credential;
 /// certificate_authorities (RFC 8446 section 4.2.4): the most bytes a list of names takes.
 pub const max_authorities_bytes = @import("tls/handshake/Authorities.zig").max_bytes;
+/// What a ClientHello offers a server that chooses by it (`ServerOptions.choose`): the server name,
+/// the protocols, the signature schemes, suites, groups and versions.
+pub const ClientOffer = @import("tls/handshake/Server.zig").Offer;
+/// What such a server answers with: the options it was made with, settings in their place, or an
+/// alert.
+pub const Choice = @import("tls/handshake/Server.zig").Choice;
 /// Whether a server asks for a client certificate.
 pub const ClientCertificate = @import("tls/handshake/Server.zig").Auth;
 /// A sans-I/O connection, client or server.
@@ -136,6 +142,7 @@ test {
     _ = @import("tls/Transparency_test.zig");
     _ = @import("tls/Stapling_test.zig");
     _ = @import("tls/Schemes_test.zig");
+    _ = @import("tls/Choice_test.zig");
     _ = @import("tls/PskImport_test.zig");
     _ = @import("tls/PostAuth_test.zig");
     _ = @import("tls/CodePoints_test.zig");

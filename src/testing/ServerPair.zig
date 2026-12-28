@@ -244,6 +244,7 @@ pub fn ServerPair(comptime suite: Suite13) type {
                             } });
                         }
                     },
+                    .choose => return error.UnexpectedChoice,
                     .sign => |signing| {
                         var sig: [128]u8 = undefined;
                         const cert = self.credentialCert(@backingInt(signing.scheme));

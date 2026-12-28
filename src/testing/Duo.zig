@@ -170,6 +170,10 @@ pub const Options = struct {
     /// certificate_authorities (RFC 8446 section 4.2.4): the names each end sends.
     client_authorities: []const []const u8 = &.{},
     server_authorities: []const []const u8 = &.{},
+    /// Asked for the server's choice once it read the client's offer (`ServerOptions.choose`).
+    server_choose: ?*const fn (duo: *Duo, offer: *const Server.Offer) anyerror!Server.Choice = null,
+    /// The server is made with no credentials: `server_choose` gives them.
+    server_unmade: bool = false,
     /// The entropy request (counted from 0 at that end) the harness answers with a failure.
     entropy_fails: ?struct { end: enum { client, server }, at: usize } = null,
 };
@@ -209,6 +213,8 @@ rng: std.Random.DefaultPrng,
 options: Options,
 /// Entropy requests answered so far, client and server.
 entropy_drawn: [2]usize = .{ 0, 0 },
+/// Choices the server asked for.
+choices: usize = 0,
 /// The longest protected record body (content type 23) each end has sent, client first: what
 /// the peer's record_size_limit bounds (RFC 8449).
 longest_protected: [2]usize = .{ 0, 0 },
@@ -223,6 +229,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Duo {
     self.options = options;
     self.rng = .init(options.seed);
     self.entropy_drawn = .{ 0, 0 };
+    self.choices = 0;
     self.longest_protected = .{ 0, 0 };
     self.longest_record = .{ 0, 0 };
     self.trust = certificates.Trust.init(gpa);
@@ -304,7 +311,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Duo {
     });
     errdefer self.client.deinit();
     self.server = try Connection.server(options.server_gpa orelse gpa, .{
-        .credentials = if (options.server_psk_only) &.{} else switch (options.server_raw) {
+        .credentials = if (options.server_psk_only or options.server_unmade) &.{} else switch (options.server_raw) {
             .none => self.credentials(),
             .only => &.{.{ .identity = self.raw_identity.?, .scts = options.server_scts }},
             .both => &.{ .{ .identity = self.raw_identity.? }, .{ .identity = self.identity } },
@@ -331,6 +338,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Duo {
         .accept_delegated = options.server_accept_delegated,
         .post_handshake_auth = options.server_post_auth,
         .key_log = options.server_key_log,
+        .choose = options.server_choose != null,
         .keep_peer_leaf = options.keep_peer_leaf,
     });
     return self;
@@ -367,7 +375,7 @@ fn clientCredentials(self: *Duo) []const Client.Credential {
 }
 
 /// The server's credentials: its identity (with its delegation and SCTs), then `server_also`'s.
-fn credentials(self: *Duo) []const Server.Credential {
+pub fn credentials(self: *Duo) []const Server.Credential {
     self.credential_list[0] = .{ .identity = self.identity, .delegated = self.server_dc, .delegated_only = self.options.server_delegated_only, .scts = self.options.server_scts, .ocsp = self.options.server_ocsp, .schemes = self.options.server_schemes, .must_match_issuer = self.options.server_must_match };
     for (self.also[0..self.also_count], 1..) |identity, i| self.credential_list[i] = .{ .identity = identity };
     return self.credential_list[0 .. 1 + self.also_count];
@@ -453,6 +461,10 @@ fn serve(self: *Duo, conn: *Connection) !void {
             };
         },
         .time => try conn.provide(request.token, .{ .time = .fromNanoseconds(@as(i96, self.options.time) * std.time.ns_per_s) }),
+        .choose => |offer| {
+            self.choices += 1;
+            try conn.provide(request.token, .{ .chosen = try self.options.server_choose.?(self, &offer) });
+        },
         .verify => |verify_request| {
             std.crypto.hash.sha2.Sha256.hash(verify_request.chain[0], &self.peer_leaf[@intFromBool(conn == &self.server)], .{});
             const responses = verify_request.evidence.ocsp;

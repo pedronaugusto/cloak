@@ -146,6 +146,33 @@ pub fn serve(
 ```
 <!-- END GENERATED zig build docs -- serve -->
 
+A server of several hosts, or one whose certificates are in a store, chooses once it has read the client's hello: `chooser` is given the server name, protocols and signature schemes the client offers, may wait for I/O, and answers with a credential, protocols and a client-certificate policy, or with the alert that refuses the client. Give it as `.chooser = &hosts.chooser` in the options of `accept`.
+
+<!-- BEGIN GENERATED zig build docs -- choose -->
+```zig
+const std = @import("std");
+const cloak = @import("cloak");
+
+/// A server of several hosts: each one's credential, chosen by the name a client asks for.
+pub const Hosts = struct {
+    chooser: Chooser = .{ .choose = choose },
+    credentials: []const cloak.tls.Credential,
+
+    const Chooser = cloak.tls.Session.Chooser;
+
+    /// Called once the client's hello is read. A store or an authority is asked here, through `io`.
+    fn choose(chooser: *Chooser, _: std.Io, offer: *const Chooser.Offer) std.Io.Cancelable!Chooser.Choice {
+        @setRuntimeSafety(true);
+        const hosts: *Hosts = @fieldParentPtr("chooser", chooser);
+        for (hosts.credentials, 0..) |credential, i| for (credential.names) |name| {
+            if (offer.asksFor(name)) return .{ .settings = .{ .credentials = hosts.credentials[i..][0..1] } };
+        };
+        return .{ .refused = .unrecognized_name };
+    }
+};
+```
+<!-- END GENERATED zig build docs -- choose -->
+
 The same client without I/O is `cloak.tls.Connection`: feed it bytes, write what it holds, and answer its requests for entropy, time and peer verification, and for signing when a key is held elsewhere. `cloak.tls.quic.Handshake` is the record-free form for QUIC (it takes each level's contiguous CRYPTO bytes; packets, reassembly, flow control and amplification stay the QUIC stack's), and `cloak.tls.dtls.Datagram` the DTLS one: hand it each datagram, send what it writes, call it again at its timeout, and seal application datagrams with it. A DTLS server meets an unknown address with `cloak.tls.dtls.Cookies` first, which answers statelessly until the client proves it can receive. Verification has no default: pass a trust snapshot, a verifier of your own, or `.none` and accept an unauthenticated connection.
 
 ## Design
@@ -154,7 +181,7 @@ One owner per state. Runtime code uses [aegis](https://github.com/pedronaugusto/
 
 ## Scope
 
-Cloak implements credentials (private keys in PKCS#8, SEC 1 and PKCS#1, encrypted or not, PKCS#12 files read into a key and its chain, and PEM text read and written for any of cloak's DER), certificates' names read (DNS, IP, email, URI and the subject's attributes) and certificate verification, and a TLS 1.3 and TLS 1.2 client and server: X25519MLKEM768 (TLS 1.3), X25519, P-256 and P-384 key exchange (secp521r1, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768 and MLKEM1024 when listed), AES-GCM and ChaCha20-Poly1305 (AES-CCM, and for the CoAP and LwM2M profiles TLS 1.2's CCM_8, when listed), ECDSA, Ed25519, RSA and ML-DSA (TLS 1.3) certificates signed and verified, post-quantum authentication when required (ML-DSA along the peer's whole path), ALPN, SNI, client certificates, key updates (TLS 1.3), exporters, session resumption (TLS 1.3 PSK-DHE, and TLS 1.2 tickets when both ends ask, with a client ticket cache and server ticket keys the caller rotates), Encrypted Client Hello (with configs the caller supplies; a server makes each `tls.ech.Key` once, which checks it, and shares it among its connections), certificate compression (with codecs the caller supplies), provisioned PSKs (TLS 1.3 PSK-DHE, and TLS 1.2 plain PSK with the CCM suites for the CoAP and LwM2M profiles, when listed), raw public keys trusted by their pins (RFC 7250, both versions), leaf certificates trusted by their key's pin alone, delegated credentials (RFC 9345, TLS 1.3, both roles, issued with a certificate's key), Certificate Transparency (RFC 6962 SCTs, embedded or delivered, checked against the caller's logs and policy), record size limits (RFC 8449, both versions, streams and datagrams) and certificate_authorities (RFC 8446 section 4.2.4, both roles, a preference among each end's credentials), as a stream, a sans-I/O connection and (TLS 1.3) a QUIC handshake. DTLS 1.3 and 1.2 carry the same handshake over datagrams, with stateless cookies, retransmission, ACKs, fragmentation to the path's MTU, replay windows, key updates, connection IDs (RFC 9146, and DTLS 1.3's NewConnectionId and RequestConnectionId), Encrypted Client Hello (DTLS 1.3) and use_srtp, whose SRTP keys it exports for WebRTC. On Linux and FreeBSD either direction of a connection can move to the kernel's TLS record layer (kTLS) after the handshake, for sendfile and fewer copies; the connection keeps the rest of TLS. TLS 1.2 and DTLS 1.2 are the modern subset only: ECDHE with AEAD suites (and the PSK suites when listed) and the extended master secret, no renegotiation. It accepts no early data, by design, and has had no independent security review. No application protocol, dialer or resolver lives here.
+Cloak implements credentials (private keys in PKCS#8, SEC 1 and PKCS#1, encrypted or not, PKCS#12 files read into a key and its chain, and PEM text read and written for any of cloak's DER), certificates' names read (DNS, IP, email, URI and the subject's attributes) and certificate verification, and a TLS 1.3 and TLS 1.2 client and server: X25519MLKEM768 (TLS 1.3), X25519, P-256 and P-384 key exchange (secp521r1, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768 and MLKEM1024 when listed), AES-GCM and ChaCha20-Poly1305 (AES-CCM, and for the CoAP and LwM2M profiles TLS 1.2's CCM_8, when listed), ECDSA, Ed25519, RSA and ML-DSA (TLS 1.3) certificates signed and verified, post-quantum authentication when required (ML-DSA along the peer's whole path), ALPN, SNI, a server's certificate, protocols and client policy chosen once the ClientHello is read, client certificates, key updates (TLS 1.3), exporters, session resumption (TLS 1.3 PSK-DHE, and TLS 1.2 tickets when both ends ask, with a client ticket cache and server ticket keys the caller rotates), Encrypted Client Hello (with configs the caller supplies; a server makes each `tls.ech.Key` once, which checks it, and shares it among its connections), certificate compression (with codecs the caller supplies), provisioned PSKs (TLS 1.3 PSK-DHE, and TLS 1.2 plain PSK with the CCM suites for the CoAP and LwM2M profiles, when listed), raw public keys trusted by their pins (RFC 7250, both versions), leaf certificates trusted by their key's pin alone, delegated credentials (RFC 9345, TLS 1.3, both roles, issued with a certificate's key), Certificate Transparency (RFC 6962 SCTs, embedded or delivered, checked against the caller's logs and policy), record size limits (RFC 8449, both versions, streams and datagrams) and certificate_authorities (RFC 8446 section 4.2.4, both roles, a preference among each end's credentials), as a stream, a sans-I/O connection and (TLS 1.3) a QUIC handshake. DTLS 1.3 and 1.2 carry the same handshake over datagrams, with stateless cookies, retransmission, ACKs, fragmentation to the path's MTU, replay windows, key updates, connection IDs (RFC 9146, and DTLS 1.3's NewConnectionId and RequestConnectionId), Encrypted Client Hello (DTLS 1.3) and use_srtp, whose SRTP keys it exports for WebRTC. On Linux and FreeBSD either direction of a connection can move to the kernel's TLS record layer (kTLS) after the handshake, for sendfile and fewer copies; the connection keeps the rest of TLS. TLS 1.2 and DTLS 1.2 are the modern subset only: ECDHE with AEAD suites (and the PSK suites when listed) and the extended master secret, no renegotiation. It accepts no early data, by design, and has had no independent security review. No application protocol, dialer or resolver lives here.
 
 The build exposes one module, `cloak`, with `cloak.certificates` for certificates, keys and trust and
 `cloak.tls` for TLS as namespaces; the credential names are also at the root. TLS builds on the certificates, which reach the native trust store, so a separate module for either would build the same code and fetch the same packages. On macOS that store is Security, opened from the system on first use rather than linked, so an Apple target builds on any host without an SDK. Zig analyzes only what you use. DTLS is `cloak.tls.dtls`, a namespace of the same module.

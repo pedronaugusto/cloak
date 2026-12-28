@@ -35,7 +35,7 @@ const types = certificates.types;
 const Error = @import("Errors.zig").Error;
 const Epoch = Flight.Epoch;
 
-pub fn onClientHello(self: anytype, msg: []const u8, hello: *const ClientHello, epoch: Epoch, boundary: bool) Error!void {
+pub fn onClientHello(self: anytype, msg: []const u8, hello: *const ClientHello) Error!void {
     @setRuntimeSafety(true);
     self.version = .tls12;
     self.state.version = .tls12;
@@ -70,14 +70,12 @@ pub fn onClientHello(self: anytype, msg: []const u8, hello: *const ClientHello, 
         } else self.alpn = hello.selectAlpn(self.options.alpn) orelse return error.NoApplicationProtocol;
     }
     self.negotiateDatagram(hello);
-    _ = epoch;
-    _ = boundary;
     // The client's session id: echoed when its ticket resumes.
     @memcpy(scratch.session[0..hello.session.len], hello.session);
     // Parsing bounds the session id at 32 bytes.
     scratch.session_len = @intCast(hello.session.len);
     // Tickets are opened and issued by the clock: the hello waits for it.
-    if (takesTickets(self, hello) and self.now == null) return self.holdHello(msg);
+    if (takesTickets(self, hello) and self.now == null) return self.holdHello(msg, .time);
     return answer(self, msg, hello);
 }
 

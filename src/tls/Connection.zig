@@ -398,6 +398,10 @@ pub const ServerOptions = struct {
     /// tokens): a copy the connection holds until `deinit`, replaced by a post-handshake answer
     /// that proves another. Off, a connection keeps none and `peerLeaf` is null.
     keep_peer_leaf: bool = false,
+    /// Ask what to answer the client with once its hello is read (`Service.choose`): credentials,
+    /// protocols and the client-certificate policy, by the name, protocols and schemes it offers.
+    /// `credentials` may then be empty, for a server that always chooses them.
+    choose: bool = false,
     generation: types.ConnectionGeneration = .fromRaw(0),
 };
 
@@ -433,6 +437,7 @@ pub fn server(gpa: std.mem.Allocator, options: ServerOptions) InitError!Connecti
         .limits = options.limits.handshake,
         .key_log = options.key_log,
         .keep_peer_leaf = options.keep_peer_leaf,
+        .choose = options.choose,
         .generation = options.generation,
     });
     return .{ .gpa = gpa, .hs = .{ .state = .{ .server = hs } }, .limits = options.limits, .max_fragment = max_fragment, .services = .init(options.generation) };

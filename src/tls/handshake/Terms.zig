@@ -52,6 +52,8 @@ pub const Need = union(enum) {
     entropy: struct { len: usize },
     /// Real (calendar) time in seconds.
     time,
+    /// The settings a server answers this client with.
+    choose,
     /// Peer chain verification.
     verify,
     /// A CertificateVerify signature for the client certificate.

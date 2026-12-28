@@ -116,6 +116,10 @@ pub const ServerOptions = struct {
     external_psk: ?*Psk.Lookup = null,
     limits: Client.Limits = .{},
     key_log: ?*KeyLog = null,
+    /// Ask what to answer the client with once its hello is read (`Service.choose`): credentials,
+    /// protocols and the client-certificate policy, by the name, protocols and schemes it offers.
+    /// `credentials` may then be empty, for a server that always chooses them.
+    choose: bool = false,
     generation: types.ConnectionGeneration = .fromRaw(0),
 };
 
@@ -247,6 +251,7 @@ pub fn server(gpa: std.mem.Allocator, options: ServerOptions) InitError!Handshak
         .external_psk = options.external_psk,
         .limits = options.limits,
         .key_log = options.key_log,
+        .choose = options.choose,
         .generation = options.generation,
     });
     return .{ .gpa = gpa, .hs = .{ .state = .{ .server = hs } }, .services = .init(options.generation) };

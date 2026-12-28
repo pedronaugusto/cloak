@@ -85,6 +85,53 @@ pub const SignError = error{SigningFailed} || std.Io.Cancelable;
 /// What a signer is asked to sign.
 pub const SignRequest = Connection.SignRequest;
 
+/// Chooses what a client is answered with, once its hello is read: a certificate from a store or made
+/// on demand, the settings of the host it names. It is a field of the caller's own type, which
+/// `choose` recovers with `@fieldParentPtr`; see `ServerOptions.chooser`.
+pub const Chooser = struct {
+    /// Answers for `offer`, which is lent for the call. A chooser that waits (a store, an authority
+    /// that issues) waits through `io`, and returns `error.Canceled` when its task is canceled: the
+    /// session sends the peer nothing. One that finds no answer refuses, by the alert that says why
+    /// (`Refusal`): `internal_error` for a store that failed.
+    choose: *const fn (chooser: *Chooser, io: std.Io, offer: *const Offer) std.Io.Cancelable!Choice,
+
+    /// What the client offers.
+    pub const Offer = Server.Offer;
+    pub const Refusal = Server.Choice.Refusal;
+
+    pub const Choice = union(enum) {
+        /// The options the session was accepted with.
+        as_made,
+        settings: Settings,
+        /// No handshake: the client is sent this alert.
+        refused: Refusal,
+    };
+
+    /// Settings in place of the options', each where it is given; the others stay. The identities
+    /// and what a credential holds with them are retained; what else the settings lend is
+    /// borrowed for the life of the session, as the options' is. Settings no session could be
+    /// accepted with end the handshake with `InvalidChoice`.
+    pub const Settings = struct {
+        credentials: ?[]const Server.Credential = null,
+        /// Signs for a credential whose key cloak does not hold; with none here or in the options
+        /// such a credential, chosen, is `SigningFailed`.
+        signer: ?*Signer = null,
+        alpn: ?[]const []const u8 = null,
+        client: ?Client = null,
+    };
+
+    /// Whether a client certificate is asked for and how it is checked: the options' `client_auth`,
+    /// `client_trust`, `client_policy`, `certificate_authorities` and `accept_delegated`, all
+    /// replaced.
+    pub const Client = struct {
+        auth: Server.Auth,
+        trust: Trust = .none,
+        policy: certificates.types.Policy = .{},
+        certificate_authorities: []const []const u8 = &.{},
+        accept_delegated: bool = false,
+    };
+};
+
 /// A client's cache of session tickets; see `Options.resumption`.
 pub const SessionCache = Connection.SessionCache;
 /// A server's session-ticket keys; see `ServerOptions.tickets`.
@@ -229,6 +276,8 @@ io: std.Io,
 conn: Connection,
 trust: Trust,
 signer: ?*Signer,
+/// A server's; null for a client.
+chooser: ?*Chooser = null,
 eof: Eof,
 clock: Clock,
 /// The caller's key log, handed the session's `Io` with each line (`KeyLogRelay`).
@@ -373,6 +422,9 @@ pub const ServerOptions = struct {
     credentials: []const Server.Credential,
     /// Required when a credential is an identity cloak holds no signing key for.
     signer: ?*Signer = null,
+    /// Chooses credentials, protocols and the client-certificate policy by what the client offers,
+    /// once for each session, before anything is negotiated. `credentials` may then be empty.
+    chooser: ?*Chooser = null,
     unknown_name: @FieldType(Server.Options, "unknown_name") = .first,
     /// Suites of both versions in preference order; the version follows from the suite.
     suites: []const Suite = Suite.default,
@@ -455,14 +507,7 @@ pub fn accept(
     if (options.signer == null) for (options.credentials) |credential| {
         if (credential.identity.noiseLength() == null and !credential.delegated_only) return error.SignerRequired;
     };
-    const policy: Connection.Verify = switch (options.client_trust) {
-        .none => .none,
-        .snapshot => |snapshot| .{ .full = .{ .trust_generation = snapshot.generation(), .policy = options.client_policy } },
-        .custom => |custom| .{ .full = .{ .trust_generation = custom.generation, .policy = options.client_policy } },
-        .raw_keys => |pins| .{ .raw_key = .{ .pins = pins } },
-        .leaf_keys => |pins| .{ .leaf_key = .{ .pins = pins } },
-    };
-    if (options.client_trust == .leaf_keys and options.client_policy.transparency != null) return error.InvalidOptions;
+    const policy = try clientVerify(options.client_trust, options.client_policy);
     const conn = try Connection.server(gpa, .{
         .credentials = options.credentials,
         .unknown_name = options.unknown_name,
@@ -490,6 +535,7 @@ pub fn accept(
         .limits = options.limits,
         .key_log = if (options.key_log != null) &session.key_log_relay.relay else null,
         .keep_peer_leaf = options.keep_peer_leaf,
+        .choose = options.chooser != null,
     });
     session.* = .{
         .gpa = gpa,
@@ -501,6 +547,7 @@ pub fn accept(
         .writing = .init(output.writer()),
         .trust = options.client_trust,
         .signer = options.signer,
+        .chooser = options.chooser,
         .eof = options.eof,
         .clock = options.clock,
         .key_log_relay = .{ .inner = options.key_log },
@@ -512,6 +559,18 @@ pub fn accept(
         session.conn.deinit();
     }
     try session.handshake();
+}
+
+/// How a server's connection checks a client's chain: by `trust` under `policy`.
+fn clientVerify(trust: Trust, policy: certificates.types.Policy) error{InvalidOptions}!Connection.Verify {
+    return switch (trust) {
+        .none => .none,
+        .snapshot => |snapshot| .{ .full = .{ .trust_generation = snapshot.generation(), .policy = policy } },
+        .custom => |custom| .{ .full = .{ .trust_generation = custom.generation, .policy = policy } },
+        .raw_keys => |pins| .{ .raw_key = .{ .pins = pins } },
+        // The pinned leaf keys are the trust's own: there is no policy to apply.
+        .leaf_keys => |pins| if (policy.transparency != null) error.InvalidOptions else .{ .leaf_key = .{ .pins = pins } },
+    };
 }
 
 pub fn deinit(session: *Session) void {
@@ -681,8 +740,8 @@ fn serve(session: *Session) OpenError!bool {
 /// this many gives no random bytes.
 const max_draws = 8;
 
-/// Answers the open requests, `.at_once` as far as one that may wait on someone else: a verifier
-/// or a signer. Returns whether any was answered.
+/// Answers the open requests, `.at_once` as far as one that may wait on someone else: a verifier,
+/// a signer or a chooser. Returns whether any was answered.
 fn serveUpTo(session: *Session, most: enum { at_once, waiting }) OpenError!bool {
     @setRuntimeSafety(true);
     var answered = false;
@@ -690,7 +749,7 @@ fn serveUpTo(session: *Session, most: enum { at_once, waiting }) OpenError!bool 
     while (session.conn.request()) |request| {
         if (most == .at_once) switch (request.service) {
             .entropy, .time => {},
-            .verify, .sign => return answered,
+            .choose, .verify, .sign => return answered,
         };
         answered = true;
         switch (request.service) {
@@ -715,6 +774,7 @@ fn serveUpTo(session: *Session, most: enum { at_once, waiting }) OpenError!bool 
                 .real => std.Io.Clock.real.now(session.io),
                 .fixed => |at| at,
             } }),
+            .choose => |offer| try session.choose(request.token, &offer),
             .verify => |verify_request| try session.verify(request.token, verify_request),
             .sign => |sign_request| {
                 const signer = session.signer orelse {
@@ -740,6 +800,32 @@ fn serveUpTo(session: *Session, most: enum { at_once, waiting }) OpenError!bool 
         }
     }
     return answered;
+}
+
+fn choose(session: *Session, token: certificates.types.Token, offer: *const Chooser.Offer) OpenError!void {
+    @setRuntimeSafety(true);
+    const chooser = session.chooser orelse return session.conn.provide(token, .{ .chosen = .as_made });
+    // Cancelled, the request stays open and the engine has not failed: no alert.
+    const settings = switch (try chooser.choose(chooser, session.io, offer)) {
+        .as_made => return session.conn.provide(token, .{ .chosen = .as_made }),
+        .refused => |why| return session.conn.provide(token, .{ .chosen = .{ .refused = why } }),
+        .settings => |settings| settings,
+    };
+    var chosen: Server.Choice.Settings = .{ .credentials = settings.credentials, .alpn = settings.alpn };
+    if (settings.client) |client| {
+        chosen.client = .{
+            .auth = client.auth,
+            // This end's own mistake, which the peer is told as one.
+            .verify = clientVerify(client.trust, client.policy) catch |err| switch (err) {
+                error.InvalidOptions => return session.conn.provide(token, .{ .chosen = .{ .refused = .internal_error } }),
+            },
+            .certificate_authorities = client.certificate_authorities,
+            .accept_delegated = client.accept_delegated,
+        };
+        session.trust = client.trust;
+    }
+    if (settings.signer) |signer| session.signer = signer;
+    try session.conn.provide(token, .{ .chosen = .{ .settings = chosen } });
 }
 
 fn verify(session: *Session, token: certificates.types.Token, request: certificates.types.Request) OpenError!void {

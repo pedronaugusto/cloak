@@ -31,6 +31,10 @@ pub const Error = State.AdvanceError || Hello.ParseError || Hello.EncodeError ||
     /// No server credential could answer: those that must match an issuer were not named.
     NoMatchingIssuer,
     UnrecognizedName,
+    /// The server's caller read the client's offer and refused it (`Server.Choice.refused`).
+    ChoiceRefused,
+    /// The settings chosen for a client are ones no server could be made with.
+    InvalidChoice,
     CertificateRequired,
     UnexpectedCookie,
     InappropriateFallback,

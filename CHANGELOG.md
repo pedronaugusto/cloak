@@ -4,6 +4,22 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+### Breaking
+
+- `tls.Connection.Service` has `choose`, and its answer, `tls.Connection.Answer`, has `chosen`: a `switch` over the first
+  needs one more case, which only a server made with `choose` reaches. (Also as `tls.quic.Handshake.Service` and
+  `tls.quic.Handshake.Answer`, and `tls.dtls.Datagram.Service` and `tls.dtls.Datagram.Answer`.)
+- A server's caller can refuse a client or answer with settings no server could have, so the TLS error sets have
+  `ChoiceRefused` and `InvalidChoice`: a `switch` that names each error needs two more cases. They are in
+  `tls.Connection.Error`, `tls.Connection.ProvideError`, `tls.Connection.ReceiveError`, `tls.Connection.SendError`,
+  `tls.Connection.FinishError`, `tls.Connection.RequestError`, `tls.quic.Handshake.Error`, `tls.dtls.Datagram.Error`,
+  `tls.dtls.Datagram.ProvideError`, `tls.Session.OpenError`, `tls.Session.RequestError`, `tls.Session.FinishError` and
+  `tls.Session.KeyUpdateError`, in `tls.Connection.Diagnostics.reason` and `tls.Session.Diagnostics.reason`, and
+  returned by `tls.Connection.provide`, `receive`, `receiveControl`, `receiveEof`, `send`, `keyUpdate`, `finish`,
+  `requestCertificate` and `offloadRecords`, by `tls.quic.Handshake.provide`, `acceptParameters` and `receive`, by
+  `tls.dtls.Datagram.provide`, `receive`, `send`, `write`, `keyUpdate`, `newConnectionIds`, `requestConnectionIds` and
+  `failure`, and by `tls.Session.open`, `accept`, `requestCertificate`, `keyUpdate` and `finish`.
+
 ### Added
 
 - `certificates.pem` reads PEM (RFC 7468) into DER: `pem.all` every block of a `pem.Kind` (a chain, a file of CRLs) as
@@ -14,6 +30,12 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   a certificate or a request names: `certificate.Names.AltName` for each DNS name, email address, URI and IP address,
   and `certificate.Names.Attribute` for each attribute, its text as UTF-8 whatever string type it has.
   `certificate.Names.write` writes a Name as RFC 4514 text, special and control characters escaped.
+- A server answers a client by what its ClientHello offers. `tls.Session.ServerOptions.chooser` is a
+  `tls.Session.Chooser`, given the server name, protocols, signature schemes, suites, groups and versions offered
+  (`tls.ClientOffer`); it may wait for I/O, and gives credentials with their signer, protocols and a client-certificate
+  policy in place of the options', leaves the options as they are, or refuses with an alert. Without I/O the same is
+  `choose` in the options of `tls.Connection.server`, `tls.quic.Handshake.server` and `tls.dtls.Datagram.server`: the
+  connection asks `Service.choose` once and takes `Answer.chosen` (`tls.Choice`). `credentials` may then be empty.
 
 ### Changed
 

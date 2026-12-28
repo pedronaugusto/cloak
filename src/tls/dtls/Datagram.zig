@@ -177,6 +177,10 @@ pub const ServerOptions = struct {
     record_size_limit: ?u16 = null,
     limits: Limits = .{},
     key_log: ?*KeyLog = null,
+    /// Ask what to answer the client with once its hello is read (`Service.choose`): credentials,
+    /// protocols and the client-certificate policy, by the name, protocols and schemes it offers.
+    /// `credentials` may then be empty, for a server that always chooses them.
+    choose: bool = false,
     generation: types.ConnectionGeneration = .fromRaw(0),
     /// Connection IDs: null answers none; otherwise the connection ID this server receives
     /// records with when the client offers connection IDs, borrowed for the association's life,
@@ -516,6 +520,7 @@ pub fn server(gpa: std.mem.Allocator, options: ServerOptions, admission: ?Admiss
         .external_psk = options.external_psk,
         .limits = options.limits.handshake,
         .key_log = options.key_log,
+        .choose = options.choose,
         .generation = options.generation,
         .connection_id = options.connection_id,
         .srtp = options.srtp,

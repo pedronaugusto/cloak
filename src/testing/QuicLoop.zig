@@ -47,6 +47,8 @@ pub const Options = struct {
     /// Resumption: the client's ticket cache and the server's ticket keys.
     cache: ?*SessionCache = null,
     tickets: ?*TicketKeys = null,
+    /// What the server answers its client with, asked once it read the offer (`ServerOptions.choose`).
+    server_choice: ?Server.Choice = null,
 };
 
 pub const Secret = struct { level: Handshake.Level, direction: Handshake.Direction, bytes: [48]u8, len: usize };
@@ -139,6 +141,7 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                 .client_auth = if (options.mutual or options.mutual_without_identity) .required else .none,
                 .client_verify = if (options.mutual or options.mutual_without_identity) .{ .full = .{ .trust_generation = self.snapshot.generation() } } else .none,
                 .tickets = options.tickets,
+                .choose = options.server_choice != null,
                 .generation = .fromRaw(11),
             }) };
             return self;
@@ -197,6 +200,7 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                             try side.hs.provide(request.token, .{ .verification_failed = .untrusted });
                         }
                     },
+                    .choose => try side.hs.provide(request.token, .{ .chosen = self.options.server_choice orelse return error.UnexpectedChoice }),
                     .sign => |signing| {
                         var sig: [128]u8 = undefined;
                         const n = try self.sign(side, signing.content, &sig);

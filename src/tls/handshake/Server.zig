@@ -38,6 +38,8 @@ const Compression = @import("Compression.zig");
 const Psk = @import("Psk.zig");
 const Authorities = @import("Authorities.zig");
 const Hpke = @import("../crypto/Hpke.zig");
+/// What a client offers, for `Options.choose`.
+pub const Offer = @import("Offer.zig");
 
 pub const Epoch = Flight.Epoch;
 pub const Emit = Flight.Emit;
@@ -179,7 +181,41 @@ pub const Options = struct {
     /// tokens): a copy the connection holds until `deinit`, replaced by a post-handshake answer
     /// that proves another. Off, a connection keeps none and `peerLeaf` is null.
     keep_peer_leaf: bool = false,
+    /// Ask the caller what to answer the client with once its hello is read (`Service.choose`), before
+    /// anything is negotiated. `credentials` may then be empty, for a server that always chooses them.
+    choose: bool = false,
     generation: types.ConnectionGeneration = .fromRaw(0),
+};
+
+/// What a server that read a client's offer answers with (`Options.choose`).
+pub const Choice = union(enum) {
+    /// The options the connection was made with.
+    as_made,
+    settings: Settings,
+    /// No handshake: the client is sent this alert.
+    refused: Refusal,
+
+    /// Settings in place of the options', each where it is given; the others stay. Together they must
+    /// be options a server could be made with, or the handshake ends with `InvalidChoice`. The
+    /// identities are retained; what else the settings lend (names, SCTs, staples, schemes,
+    /// protocols, pins, evidence) is borrowed for the life of the connection, as the options' is.
+    pub const Settings = struct {
+        credentials: ?[]const Credential = null,
+        alpn: ?[]const []const u8 = null,
+        client: ?ClientPolicy = null,
+    };
+
+    /// Whether a client certificate is asked for and how it is checked: `Options.client_auth`,
+    /// `client_verify`, `certificate_authorities` and `accept_delegated`, all four replaced.
+    pub const ClientPolicy = struct {
+        auth: Auth,
+        verify: Verify = .none,
+        certificate_authorities: []const []const u8 = &.{},
+        accept_delegated: bool = false,
+    };
+
+    /// Why no handshake follows, by the alert that says it (RFC 8446 section 6.2).
+    pub const Refusal = enum { unrecognized_name, handshake_failure, no_application_protocol, access_denied, internal_error };
 };
 
 pub const Info = Client.Info;
@@ -205,6 +241,8 @@ gpa: std.mem.Allocator,
 options: Options,
 state: State.State,
 need_now: Need = .none,
+/// The caller chose what this client is answered with (`Options.choose`): it is asked once.
+chosen: bool = false,
 /// What follows once the client's QUIC transport parameters are accepted.
 deferred: Need = .none,
 parameters_accepted: bool = false,
@@ -381,11 +419,13 @@ pub const Keys = union(Suite13) {
     aes_128_ccm_sha256: Keyed(.aes_128_ccm_sha256),
 };
 
-pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Server {
+/// Whether `options` are ones a server can be made with, and answer a client by once the caller's
+/// choice is in them (`final`): a server that asks for a choice may be made with no credential.
+fn validate(options: Options, stage: enum { made, final }) InitError!void {
     @setRuntimeSafety(true);
     try Hello.validate(.{ .suites = options.suites, .min_version = options.min_version, .max_version = options.max_version, .groups = options.groups, .alpn = options.alpn, .require_alpn = options.require_alpn or options.transport == .quic, .require_hybrid = options.require_hybrid, .require_pq_auth = options.require_pq_auth, .transport = options.transport, .parameters = options.parameters, .connection_id = options.connection_id, .srtp = options.srtp, .record_size_limit = options.record_size_limit });
     // Provisioned keys may be a server's only authentication; otherwise it needs a credential.
-    if (options.credentials.len > 32 or (options.credentials.len == 0 and options.external_psk == null)) return error.InvalidOptions;
+    if (options.credentials.len > 32 or (options.credentials.len == 0 and options.external_psk == null and !(options.choose and stage == .made))) return error.InvalidOptions;
     if (options.require_pq_auth and (options.client_auth != .required or options.client_verify == .none)) return error.InvalidOptions;
     // The schemes taken from a client leave a CertificateRequest of some version it speaks
     // something to list; a handshake of a version left none ends there (`NoSignatureScheme`). A
@@ -427,12 +467,33 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Server {
     // Names go in a CertificateRequest: a server that never sends one has nowhere to put them.
     Authorities.validate(options.certificate_authorities) catch return error.InvalidOptions;
     if (options.certificate_authorities.len != 0 and options.client_auth == .none and !options.post_handshake_auth) return error.InvalidOptions;
+}
+
+/// A copy of the credential table, each identity and delegated credential retained; what else it
+/// points at is the caller's to keep alive.
+fn retainCredentials(gpa: std.mem.Allocator, listed: []const Credential) std.mem.Allocator.Error![]const Credential {
+    const credentials = try gpa.dupe(Credential, listed);
+    for (credentials) |credential| {
+        _ = credential.identity.retain();
+        if (credential.delegated) |delegated| _ = delegated.retain();
+    }
+    return credentials;
+}
+
+fn releaseCredentials(gpa: std.mem.Allocator, credentials: []const Credential) void {
+    for (credentials) |credential| {
+        credential.identity.deinit();
+        if (credential.delegated) |delegated| delegated.deinit();
+    }
+    gpa.free(credentials);
+}
+
+pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Server {
+    @setRuntimeSafety(true);
+    try validate(options, .made);
     const self = try gpa.create(Server);
     errdefer gpa.destroy(self);
-    // The credential table is copied; the names it points at and the identities (retained below)
-    // are the caller's to keep alive.
-    const credentials = try gpa.dupe(Credential, options.credentials);
-    errdefer gpa.free(credentials);
+    const credentials = try retainCredentials(gpa, options.credentials);
 
     self.* = .{
         .gpa = gpa,
@@ -444,10 +505,6 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Server {
         },
     };
     self.options.credentials = credentials;
-    for (credentials) |credential| {
-        _ = credential.identity.retain();
-        if (credential.delegated) |delegated| _ = delegated.retain();
-    }
     return self;
 }
 
@@ -455,11 +512,7 @@ pub fn deinit(self: *Server) void {
     @setRuntimeSafety(true);
     const gpa = self.gpa;
     self.wipe();
-    for (self.options.credentials) |credential| {
-        credential.identity.deinit();
-        if (credential.delegated) |delegated| delegated.deinit();
-    }
-    gpa.free(self.options.credentials);
+    releaseCredentials(gpa, self.options.credentials);
     if (self.post_auth) |post| post.deinit();
     if (self.peer_leaf.len != 0) gpa.free(self.peer_leaf);
     self.* = undefined;
@@ -588,7 +641,7 @@ pub fn provideTime(self: *Server, now: std.Io.Timestamp) Client.Error!void {
         // The ClientHello waited for the clock; it was parsed and checked once already.
         errdefer self.state.fail();
         self.scratch.?.hello_held = false;
-        const hello = ClientHello.parse(self.held, self.options.transport) catch aegis.assert.never("the held ClientHello parsed before it waited for the clock");
+        const hello = self.heldHello();
         if (self.version == .tls12) return Server12.answer(self, self.held, &hello);
         return self.answerHello(self.held, &hello);
     }
@@ -869,7 +922,7 @@ pub fn limitRecords(self: *Server, hello: *const ClientHello) Client.Error!void 
 /// Whether `credential` answers for `name`: it has no names, or one matches.
 fn answers(credential: Credential, name: []const u8) bool {
     if (credential.names.len == 0) return true;
-    for (credential.names) |pattern| if (nameMatches(pattern, name)) return true;
+    for (credential.names) |pattern| if (Offer.nameMatches(pattern, name)) return true;
     return false;
 }
 
@@ -886,23 +939,12 @@ fn fits13(self: *const Server, credential: Credential, hello: *const ClientHello
     return .{ .scheme = Possession.choose(credential.identity.publicKey(), credential.schemes, hello) orelse return error.NoSignatureScheme };
 }
 
-/// Exact, ASCII case-insensitive, or `*.` plus a domain standing for exactly one leftmost label.
-pub fn nameMatches(pattern: []const u8, name: []const u8) bool {
-    @setRuntimeSafety(true);
-    if (name.len == 0) return false;
-    if (std.mem.startsWith(u8, pattern, "*.")) {
-        const dot = std.mem.findScalar(u8, name, '.') orelse return false;
-        return dot != 0 and std.ascii.eqlIgnoreCase(pattern[1..], name[dot..]);
-    }
-    return std.ascii.eqlIgnoreCase(pattern, name);
-}
-
 fn onClientHello(self: *Server, wire: []const u8, epoch: Epoch, boundary: bool) Client.Error!void {
     @setRuntimeSafety(true);
     try self.state.advance(.client_hello, epoch, .parsed, boundary);
     // The scratch is the connection's one large allocation, made when a peer first sends a
     // ClientHello the state table accepts; a connection that never speaks holds none.
-    const scratch = self.scratch orelse try self.startScratch();
+    if (self.scratch == null) _ = try self.startScratch();
     const second = self.retried;
     var msg = wire;
     var hello = try ClientHello.parse(wire, self.options.transport);
@@ -915,13 +957,24 @@ fn onClientHello(self: *Server, wire: []const u8, epoch: Epoch, boundary: bool) 
         try checkInner(&hello);
         if (hello.legacyObsolete()) return error.UnsupportedVersion;
     };
+    // The caller chooses by the first hello read whole. One after a retry request says the same of
+    // all a choice is made by, so the choice stands.
+    if (self.options.choose and !self.chosen) return self.holdHello(msg, .choose);
+    return self.greet(msg, &hello);
+}
+
+/// Negotiates by a ClientHello whose settings are known, and answers it once the clock is.
+fn greet(self: *Server, msg: []const u8, hello: *const ClientHello) Client.Error!void {
+    @setRuntimeSafety(true);
+    const scratch = self.scratch.?;
+    const second = self.retried;
     if (!hello.offers13() or !self.allows13()) {
         // A client without TLS 1.3 (or a server without it): TLS 1.2 when both sides allow it,
         // never after a retry. A fallback retry below this server's highest version is refused
         // as such first, whatever version it names (RFC 7507 section 3).
         if (hello.fallback() and (self.allows13() or !hello.offers12())) return error.InappropriateFallback;
         if (second or !self.allows12() or !hello.offers12()) return error.UnsupportedVersion;
-        return Server12.onClientHello(self, msg, &hello, epoch, boundary);
+        return Server12.onClientHello(self, msg, hello);
     }
     // A TLS 1.3 hello offers the null compression method alone (RFC 8446 section 4.1.2).
     if (!hello.null_compression_only) return error.IllegalParameter;
@@ -963,7 +1016,7 @@ fn onClientHello(self: *Server, wire: []const u8, epoch: Epoch, boundary: bool) 
         @memcpy(self.scratch.?.compression[0..list.len], list);
         self.scratch.?.compression_len = @intCast(list.len); // at most 255 bytes
     } else self.scratch.?.compression_len = 0;
-    try self.negotiate(&hello, second);
+    try self.negotiate(hello, second);
     const group = self.group.?;
     const share = hello.shareFor(group) orelse {
         // No usable share: ask once for the group the server chose.
@@ -974,8 +1027,8 @@ fn onClientHello(self: *Server, wire: []const u8, epoch: Epoch, boundary: bool) 
     if (share.len != group.clientShareLength()) return error.IllegalParameter;
     // Tickets are opened and issued by the clock, and a delegated credential sent only while
     // valid by it: the hello waits for it.
-    if ((self.options.tickets != null or self.mayDelegate(&hello)) and self.now == null) return self.holdHello(msg);
-    return self.answerHello(msg, &hello);
+    if ((self.options.tickets != null or self.mayDelegate(hello)) and self.now == null) return self.holdHello(msg, .time);
+    return self.answerHello(msg, hello);
 }
 
 /// DTLS: starts from a retry request a stateless cookie check sent for the client's first hello
@@ -1008,14 +1061,73 @@ pub fn resumeRetry(self: *Server, suite: Suite13, group: Group, hello_hash: []co
     self.suite = suite;
 }
 
-/// Keeps the ClientHello and asks for the time; `provideTime` answers it.
-pub fn holdHello(self: *Server, msg: []const u8) Client.Error!void {
+/// Keeps the ClientHello and asks for what its answer waits on: the caller's choice
+/// (`provideChoice`), or the time (`provideTime`), each of which goes on with it. `msg` may be the
+/// hello kept already.
+pub fn holdHello(self: *Server, msg: []const u8, wanted: enum { choose, time }) Client.Error!void {
     @setRuntimeSafety(true);
+    const kept = try self.gpa.dupe(u8, msg);
     if (self.held.len != 0) self.gpa.free(self.held);
-    self.held = &.{};
-    self.held = try self.gpa.dupe(u8, msg);
-    self.scratch.?.hello_held = true;
-    self.need_now = .time;
+    self.held = kept;
+    switch (wanted) {
+        .choose => self.need_now = .choose,
+        .time => {
+            self.scratch.?.hello_held = true;
+            self.need_now = .time;
+        },
+    }
+}
+
+/// The ClientHello kept for an answer, which was parsed before it was kept.
+fn heldHello(self: *const Server) ClientHello {
+    return ClientHello.parse(self.held, self.options.transport) catch aegis.assert.never("the held ClientHello parsed before it was kept");
+}
+
+/// What the client offers, for the caller that chooses; valid while `need` is `.choose`.
+pub fn clientOffer(self: *const Server) Offer {
+    const hello = self.heldHello();
+    return .init(&hello);
+}
+
+/// Takes the caller's choice and goes on with the ClientHello that waited for it.
+pub fn provideChoice(self: *Server, choice: Choice) Client.Error!void {
+    @setRuntimeSafety(true);
+    if (self.need_now != .choose) return error.UnexpectedService;
+    errdefer self.state.fail();
+    try self.adopt(switch (choice) {
+        .as_made => .{},
+        .settings => |settings| settings,
+        .refused => return error.ChoiceRefused,
+    });
+    self.chosen = true;
+    self.need_now = .none;
+    const hello = self.heldHello();
+    return self.greet(self.held, &hello);
+}
+
+/// Puts the settings in place of the options', checked as the options were.
+fn adopt(self: *Server, settings: Choice.Settings) Client.Error!void {
+    @setRuntimeSafety(true);
+    var options = self.options;
+    if (settings.credentials) |credentials| options.credentials = credentials;
+    if (settings.alpn) |alpn| options.alpn = alpn;
+    if (settings.client) |client| {
+        options.client_auth = client.auth;
+        options.client_verify = client.verify;
+        options.certificate_authorities = client.certificate_authorities;
+        options.accept_delegated = client.accept_delegated;
+    }
+    validate(options, .final) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidChoice,
+    };
+    if (settings.credentials) |credentials| {
+        // Retained before the others are let go: an identity may be in both.
+        options.credentials = try retainCredentials(self.gpa, credentials);
+        releaseCredentials(self.gpa, self.options.credentials);
+    }
+    self.options = options;
+    self.state.auth = options.client_auth;
 }
 
 /// The ClientHello that a ServerHello answers: a PSK is chosen if one resumes, the hello joins

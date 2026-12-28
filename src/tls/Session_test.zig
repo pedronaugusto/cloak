@@ -510,6 +510,96 @@ test "a signer that is canceled cancels the accept, and sends the peer nothing" 
     try std.testing.expect(!peer.server_finished_ok);
 }
 
+/// A store of one host's credential, that signs through a signer of its own.
+const Store = struct {
+    chooser: Session.Chooser = .{ .choose = choose },
+    credentials: [1]Server.Credential,
+    signer: ?*Session.Signer = null,
+    answer: enum { credential, refusal, invalid, canceled } = .credential,
+    asked: usize = 0,
+
+    fn choose(chooser: *Session.Chooser, _: std.Io, offer: *const Session.Chooser.Offer) std.Io.Cancelable!Session.Chooser.Choice {
+        const store: *Store = @fieldParentPtr("chooser", chooser);
+        store.asked += 1;
+        if (!offer.asksFor("example.com")) return .{ .refused = .unrecognized_name };
+        return switch (store.answer) {
+            .credential => .{ .settings = .{ .credentials = &store.credentials, .signer = store.signer, .alpn = &.{"h2"} } },
+            .refusal => .{ .refused = .access_denied },
+            // A pinned leaf key has no chain a transparency policy could judge.
+            .invalid => .{ .settings = .{ .client = .{ .auth = .required, .trust = .{ .leaf_keys = &.{@splat(1)} }, .policy = .{ .transparency = &no_logs } } } },
+            .canceled => error.Canceled,
+        };
+    }
+
+    const no_logs: certificates.types.TransparencyPolicy = .{ .logs = &.{} };
+};
+
+test "session accept answers with the credential, signer and protocol its chooser gives" {
+    const gpa = std.testing.allocator;
+    const identity = try certificates.Identity.initExternal(gpa, &.{ pki.p256, pki.ca }, .{});
+    defer identity.deinit();
+    var signer: Session.Signer = .{ .sign = signWithFixtures };
+    for ([_]?*Session.Signer{ &signer, null }) |held| {
+        var store: Store = .{ .credentials = .{.{ .identity = identity }}, .signer = held };
+        var peer = client_module.ClientPeer(.aes_128_gcm_sha256).init(gpa, .{ .alpn = &.{ "http/1.1", "h2" } }, 5);
+        defer peer.deinit();
+        try peer.start();
+        var transport: Loopback(@TypeOf(peer)) = undefined;
+        var transport_read: [4096]u8 = undefined;
+        transport.init(&peer, &transport_read, &.{});
+        var session: Session = undefined;
+        var read_buffer: [64]u8 = undefined;
+        const accepted = session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
+            .credentials = &.{},
+            .chooser = &store.chooser,
+            .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
+        });
+        try expect.equal(@as(usize, 1), store.asked);
+        // A key held elsewhere needs its signer, given with the credential or in the options.
+        if (held == null) {
+            try expect.failure(error.SigningFailed, accepted);
+            continue;
+        }
+        try accepted;
+        defer session.deinit();
+        try expect.equalSlices(u8, "h2", session.info().?.alpn);
+        try std.testing.expect(peer.certificate_verify_ok and peer.server_finished_ok);
+    }
+}
+
+test "session accept sends a chooser's refusal as its alert, its mistake as this end's, and nothing when it is canceled" {
+    const gpa = std.testing.allocator;
+    const key = try certificates.PrivateKey.parse(gpa, pki.p256_pem, .{});
+    defer key.deinit();
+    const identity = try certificates.Identity.init(gpa, &.{ pki.p256, pki.ca }, key, .{});
+    defer identity.deinit();
+    const Case = struct { answer: @FieldType(Store, "answer"), err: Session.OpenError, alert: ?Alert };
+    for ([_]Case{
+        .{ .answer = .refusal, .err = error.ChoiceRefused, .alert = .access_denied },
+        .{ .answer = .invalid, .err = error.ChoiceRefused, .alert = .internal_error },
+        .{ .answer = .canceled, .err = error.Canceled, .alert = null },
+    }) |case| {
+        var store: Store = .{ .credentials = .{.{ .identity = identity }}, .answer = case.answer };
+        var peer = client_module.ClientPeer(.aes_128_gcm_sha256).init(gpa, .{}, 5);
+        defer peer.deinit();
+        try peer.start();
+        var transport: Loopback(@TypeOf(peer)) = undefined;
+        var transport_read: [4096]u8 = undefined;
+        transport.init(&peer, &transport_read, &.{});
+        var session: Session = undefined;
+        var read_buffer: [64]u8 = undefined;
+        var report: Session.Diagnostics = .{};
+        try expect.failure(case.err, session.accept(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.reader), aegis.io.WriteEnd.causeless(&transport.writer), &read_buffer, &.{}, .{
+            .credentials = &store.credentials,
+            .chooser = &store.chooser,
+            .clock = .{ .fixed = .fromNanoseconds(@as(i96, pki.time) * std.time.ns_per_s) },
+            .diagnostics = &report,
+        }));
+        try expect.equal(case.alert, report.alert_sent);
+        try expect.equal(@as(?u8, if (case.alert) |alert| @backingInt(alert) else null), peer.plain_alert);
+    }
+}
+
 test "a custom verifier that is canceled cancels the open, and sends the peer no alert" {
     const gpa = std.testing.allocator;
     var verifier: Custom = .{ .refusal = error.Canceled };

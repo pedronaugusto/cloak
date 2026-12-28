@@ -446,6 +446,7 @@ const Pair = struct {
                 try end.conn.provide(request.token, .{ .verified = &receipt });
             },
             .sign => return error.UnexpectedSignRequest,
+            .choose => return error.UnexpectedChoice,
         };
     }
 

@@ -6,6 +6,7 @@ const certificates = @import("../../certificates.zig");
 const types = certificates.types;
 const Client = @import("Client.zig");
 const Machine = @import("Machine.zig");
+const Server = @import("Server.zig");
 const Alert = @import("../wire/Alert.zig").Alert;
 
 pub const SignRequest = Client.SignRequest;
@@ -15,6 +16,9 @@ pub const Service = union(enum) {
     entropy: usize,
     /// Real (calendar) time.
     time,
+    /// A server made with `choose`: say what this client is answered with, by what it offers. Asked
+    /// once, before anything is negotiated; the offer is lent until the answer.
+    choose: Server.Offer,
     /// Verify this chain and answer with the receipt or the failure.
     verify: types.Request,
     /// Sign this CertificateVerify content for the client certificate.
@@ -36,6 +40,7 @@ pub const Answer = union(enum) {
     entropy: []const u8,
     entropy_failed,
     time: std.Io.Timestamp,
+    chosen: Server.Choice,
     verified: *const types.Verification,
     verification_failed: VerifyFailure,
     signature: []const u8,
@@ -50,6 +55,7 @@ generation: types.ConnectionGeneration,
 issued: u64 = 0,
 open: ?types.Token = null,
 rejection: VerifyFailure = .internal,
+refusal: Server.Choice.Refusal = .internal_error,
 
 pub fn init(generation: types.ConnectionGeneration) Services {
     return .{ .generation = generation };
@@ -71,6 +77,7 @@ pub fn request(self: *Services, client: Machine) ?Request {
         .service = switch (need) {
             .entropy => |e| .{ .entropy = e.len },
             .time => .time,
+            .choose => .{ .choose = client.clientOffer() },
             .verify => .{ .verify = client.verification(token) },
             .sign => .{ .sign = client.signRequest() },
             .none, .parameters => unreachable, // filtered above
@@ -88,6 +95,10 @@ pub fn answer(self: *Services, client: Machine, token: types.Token, response: An
     switch (response) {
         .entropy => |bytes| try client.provideEntropy(bytes),
         .time => |now| try client.provideTime(now),
+        .chosen => |choice| {
+            if (choice == .refused) self.refusal = choice.refused;
+            try client.provideChoice(choice);
+        },
         .verified => |receipt| try client.provideVerification(token, receipt),
         .signature => |signature| try client.provideSignature(signature),
         .entropy_failed => return error.EntropyUnavailable,
@@ -101,7 +112,8 @@ pub fn answer(self: *Services, client: Machine, token: types.Token, response: An
     self.open = null;
 }
 
-/// The alert that reports `err`, with the verifier's own verdict for a rejected chain.
+/// The alert that reports `err`, with the verifier's own verdict for a rejected chain and
+/// the caller's for a refused client.
 pub fn alertFor(self: *const Services, err: anyerror) Alert {
     return switch (err) {
         error.VerificationRejected => switch (self.rejection) {
@@ -113,6 +125,13 @@ pub fn alertFor(self: *const Services, err: anyerror) Alert {
             .unsupported => .unsupported_certificate,
             .unknown => .certificate_unknown,
             .internal => .internal_error,
+        },
+        error.ChoiceRefused => switch (self.refusal) {
+            .unrecognized_name => .unrecognized_name,
+            .handshake_failure => .handshake_failure,
+            .no_application_protocol => .no_application_protocol,
+            .access_denied => .access_denied,
+            .internal_error => .internal_error,
         },
         else => Client.alertFor(err),
     };

@@ -179,6 +179,21 @@ pub fn provideSignature(self: Machine, signature: []const u8) Error!void {
     };
 }
 
+/// What the client offers a server that asks its caller to choose by it (`Server.Options.choose`).
+pub fn clientOffer(self: Machine) Server.Offer {
+    return switch (self.state) {
+        .client => unreachable, // only a server needs a choice
+        .server => |m| m.clientOffer(),
+    };
+}
+
+pub fn provideChoice(self: Machine, choice: Server.Choice) Error!void {
+    return switch (self.state) {
+        .client => error.UnexpectedService,
+        .server => |m| m.provideChoice(choice),
+    };
+}
+
 pub fn provideParameters(self: Machine, accept: bool) Error!void {
     return switch (self.state) {
         inline else => |m| m.provideParameters(accept),

@@ -76,6 +76,8 @@ pub const Options = struct {
     server_ech: []const @import("../tls/handshake/Ech.zig").Key = &.{},
     /// The client's hello extensions in a random order (`Hello.Permutation`).
     client_permute: bool = false,
+    /// What the server answers its client with, asked once it read the offer (`ServerOptions.choose`).
+    server_choice: ?@import("../tls/handshake/Server.zig").Choice = null,
 };
 
 pub const Packet = struct { bytes: []u8 };
@@ -116,6 +118,8 @@ client: Side,
 server: Side,
 server_pin: [1][32]u8 = undefined,
 client_pin: [1][32]u8 = undefined,
+/// Choices the server asked for.
+choices: usize = 0,
 /// The server association exists: a cookie admitted the client, or none was asked for.
 server_ready: bool = false,
 cookies: Cookies = .{},
@@ -194,6 +198,7 @@ pub fn serverOptions(self: *const Pair) Datagram.ServerOptions {
         .srtp = self.options.server_srtp,
         .key_log = self.options.server_key_log,
         .ech_keys = self.options.server_ech,
+        .choose = self.options.server_choice != null,
     };
 }
 
@@ -252,6 +257,10 @@ fn serve(self: *Pair, side: *Side) !void {
             var receipt = try certificates.verify.indexed(self.gpa, verify_request, self.snapshot.issuers());
             defer receipt.deinit();
             try side.dtls.provide(request.token, .{ .verified = &receipt });
+        },
+        .choose => {
+            self.choices += 1;
+            try side.dtls.provide(request.token, .{ .chosen = self.options.server_choice orelse return error.UnexpectedChoice });
         },
         .sign => |sign| {
             const key = self.client_key orelse return error.UnexpectedSign;
