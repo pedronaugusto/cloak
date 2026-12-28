@@ -96,7 +96,10 @@ pub const Chooser = struct {
     /// Answers for `offer`, which is lent for the call. A chooser that waits (a store, an authority
     /// that issues) waits through `io`, and returns `error.Canceled` when its task is canceled: the
     /// session sends the peer nothing. One that finds no answer refuses, by the alert that says why
-    /// (`Refusal`): `internal_error` for a store that failed.
+    /// (`Refusal`): `internal_error` for a store that failed. Where the server has `ech_keys` and
+    /// opened none of the client's Encrypted Client Hello, the name offered may be the config's public
+    /// name: a client refused there never learns the server's own configs, so answer it with a
+    /// certificate for that name.
     choose: *const fn (chooser: *Chooser, io: std.Io, offer: *const Offer) std.Io.Cancelable!Choice,
 
     /// What the client offers.
@@ -835,9 +838,10 @@ fn choose(session: *Session, token: certificates.types.Token, offer: *const Choo
     if (settings.client) |client| {
         chosen.client = .{
             .auth = client.auth,
-            // This end's own mistake, which the peer is told as one.
             .verify = clientVerify(client.trust, client.policy) catch |err| switch (err) {
-                error.InvalidOptions => return session.conn.provide(token, .{ .chosen = .{ .refused = .internal_error } }),
+                // A trust and a policy that do not go together: given as a check no server is made
+                // with, so the connection answers `InvalidChoice` as for any other such settings.
+                error.InvalidOptions => .{ .leaf_key = .{ .pins = &.{} } },
             },
             .certificate_authorities = client.certificate_authorities,
             .accept_delegated = client.accept_delegated,

@@ -9,7 +9,9 @@ const Suite = @import("../crypto/Suite.zig").Suite;
 const Offer = @This();
 
 /// The host name the client asks for, as it sent it (letters of either case), the inner one where
-/// Encrypted Client Hello was opened; empty when it sent none. A name is a claim of the peer's.
+/// Encrypted Client Hello was opened; empty when it sent none. Where one was offered and not opened
+/// it is the public name of the client's config, whose certificate a client needs to take the
+/// server's own configs (RFC 9849 section 6.1.6). A name is a claim of the peer's.
 server_name: []const u8,
 /// The application protocols, in the client's order.
 protocols: Protocols,

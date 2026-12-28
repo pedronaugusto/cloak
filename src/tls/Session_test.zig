@@ -576,7 +576,7 @@ test "session accept sends a chooser's refusal as its alert, its mistake as this
     const Case = struct { answer: @FieldType(Store, "answer"), err: Session.OpenError, alert: ?Alert };
     for ([_]Case{
         .{ .answer = .refusal, .err = error.ChoiceRefused, .alert = .access_denied },
-        .{ .answer = .invalid, .err = error.ChoiceRefused, .alert = .internal_error },
+        .{ .answer = .invalid, .err = error.InvalidChoice, .alert = .internal_error },
         .{ .answer = .canceled, .err = error.Canceled, .alert = null },
     }) |case| {
         var store: Store = .{ .credentials = .{.{ .identity = identity }}, .answer = case.answer };
