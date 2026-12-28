@@ -208,6 +208,33 @@ test "a certificate directory with a link to a name longer than any is NameTooLo
     try expect.equal(@as(usize, 0), trust.roots.items.len);
 }
 
+test "a certificate directory listing a name its system cannot have, or that is gone, is an error of the load" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "first.pem", .data = testdata.file("credentials/testdata/p256.cert.pem") });
+    var buffer: [64]u8 = undefined;
+    const path = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    var vtable = std.testing.io.vtable.*;
+    vtable.dirRead = readUnnameable;
+    const io: std.Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+    var trust = Trust.init(std.testing.allocator);
+    defer trust.deinit();
+    // Windows has no file name with a question mark; elsewhere it is a name no file here has.
+    const expected = if (builtin.target.os.tag == .windows) error.BadPathName else error.FileNotFound;
+    try expect.failure(expected, trust.addDir(io, path, .{}));
+    try expect.equal(@as(usize, 0), trust.roots.items.len);
+}
+
+/// `std.testing.io`'s directory listing with every entry renamed to one Windows cannot have, its kind left out.
+fn readUnnameable(userdata: ?*anyopaque, reader: *std.Io.Dir.Reader, entries: []std.Io.Dir.Entry) std.Io.Dir.Reader.Error!usize {
+    const count = try std.testing.io.vtable.dirRead(userdata, reader, entries);
+    for (entries[0..count]) |*entry| {
+        entry.kind = .unknown;
+        entry.name = "what?.pem";
+    }
+    return count;
+}
+
 /// `std.testing.io`'s directory listing with its entries' kinds left out.
 fn readUntold(userdata: ?*anyopaque, reader: *std.Io.Dir.Reader, entries: []std.Io.Dir.Entry) std.Io.Dir.Reader.Error!usize {
     const count = try std.testing.io.vtable.dirRead(userdata, reader, entries);

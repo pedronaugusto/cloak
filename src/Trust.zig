@@ -272,10 +272,11 @@ fn directory(t: *Trust, io: std.Io, path: []const u8, limits: Limits) AddDirErro
             .file => {},
             // A link may lead to a directory, and some file systems tell no kinds in a listing: what
             // the entry leads to says its own.
-            // `access` first: it has an error on every system for a link to a name longer than any file's, and std's stat
-            // has not.
+            // `access` first where the system is not Windows: std's stat has no error there for a link to a name longer
+            // than any file's, and its `access` has. On Windows it is the other way: stat answers `BadPathName` for a
+            // name the system cannot have, and `access` has no error for one.
             .sym_link, .unknown => {
-                try dir.access(io, entry.name, .{});
+                if (builtin.target.os.tag != .windows) try dir.access(io, entry.name, .{});
                 if ((try dir.statFile(io, entry.name, .{ .follow_symlinks = true })).kind != .file) continue;
             },
             else => continue,
