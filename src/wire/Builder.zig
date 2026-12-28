@@ -5,6 +5,7 @@
 //! certificate's, public, are copied out (`toOwnedSlice`), a key's handed over (`take`).
 const std = @import("std");
 const aegis = @import("aegis");
+const Der = @import("Der.zig");
 const Builder = @This();
 
 gpa: std.mem.Allocator,
@@ -76,6 +77,34 @@ pub fn close(self: *Builder, mark: Mark) Error!void {
     @memmove(items[mark.at + count .. end + count], items[mark.at..end]);
     items[mark.at - 1] = 0x80 | @as(u8, @intCast(count)); // a usize has at most eight bytes
     for (0..count) |i| items[mark.at + i] = @truncate(len >> @intCast(8 * (count - 1 - i)));
+}
+
+/// Ends a SET OF: its elements, written in any order, are put in DER's, ascending by their encodings
+/// (X.690 section 11.6).
+pub fn closeSetOf(self: *Builder, mark: Mark) Error!void {
+    @setRuntimeSafety(true);
+    var copy = try aegis.SecretBytes.initLength(self.gpa, self.bytes.len() - mark.at);
+    defer copy.deinit(self.gpa);
+    @memcpy(copy.exposeMut(), self.bytes.expose()[mark.at..]);
+    var elements: std.ArrayList([]const u8) = .empty;
+    defer elements.deinit(self.gpa);
+    var reader: Der.Reader = .{ .bytes = copy.expose() };
+    while (!reader.empty()) {
+        const next = reader.next() catch aegis.assert.never("what a builder wrote is whole elements");
+        try elements.append(self.gpa, next.encoded);
+    }
+    // No encoding is another's prefix, so the padding the rule speaks of is never compared.
+    std.mem.sortUnstable([]const u8, elements.items, {}, struct {
+        fn less(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.less);
+    var at = mark.at;
+    for (elements.items) |encoded| {
+        @memcpy(self.bytes.exposeMut()[at..][0..encoded.len], encoded);
+        at += encoded.len;
+    }
+    return self.close(mark);
 }
 
 /// A primitive element of `tag` holding `value`.

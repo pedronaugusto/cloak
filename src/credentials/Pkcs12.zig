@@ -38,16 +38,16 @@ pub const Options = struct {
 
 pub const Error = Pbe.Error || error{ InvalidPkcs12, PasswordRequired, BadPassword, Unauthenticated, BagLimit };
 
-const oid_data = "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01";
-const oid_encrypted_data = "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x06";
+pub const oid_data = "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01";
+pub const oid_encrypted_data = "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x06";
 /// pkcs-12-bagtypes, the last byte apart: 1 keyBag, 2 pkcs8ShroudedKeyBag, 3 certBag, 4 crlBag,
 /// 5 secretBag, 6 safeContentsBag.
-const oid_bag_prefix = "\x2a\x86\x48\x86\xf7\x0d\x01\x0c\x0a\x01";
-const oid_x509_certificate = "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x16\x01";
-const oid_pbmac1 = "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0e";
+pub const oid_bag_prefix = "\x2a\x86\x48\x86\xf7\x0d\x01\x0c\x0a\x01";
+pub const oid_x509_certificate = "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x16\x01";
+pub const oid_pbmac1 = "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0e";
 const oid_pbkdf2 = "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0c";
 const oid_sha1 = "\x2b\x0e\x03\x02\x1a";
-const oid_sha2_prefix = "\x60\x86\x48\x01\x65\x03\x04\x02";
+pub const oid_sha2_prefix = "\x60\x86\x48\x01\x65\x03\x04\x02";
 
 /// Walks `bytes`, a PFX in BER or DER, calling `sink.onKey(bag, shrouded, password)` for each key
 /// bag (a PrivateKeyInfo, or when shrouded an EncryptedPrivateKeyInfo to open with `password`,

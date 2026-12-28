@@ -37,3 +37,17 @@ test "DER builder writes short and long lengths, minimal integers and named bits
     try r.finish();
     try Der.validate(der, .{});
 }
+
+test "a SET OF is written in the order of its elements' encodings" {
+    const gpa = std.testing.allocator;
+    var b = Builder.init(gpa);
+    defer b.deinit();
+    const set = try b.open(0x31);
+    for ([_][]const u8{ "bb", "c", "ba", "bb" }) |text| try b.element(0x04, text);
+    try b.boolean(true);
+    try b.closeSetOf(set);
+    try expect.equalSlices(u8, "\x31\x12" ++ "\x01\x01\xff" ++ "\x04\x01c" ++ "\x04\x02ba" ++ "\x04\x02bb" ++ "\x04\x02bb", b.written());
+    const empty = try b.open(0x31);
+    try b.closeSetOf(empty);
+    try std.testing.expect(std.mem.endsWith(u8, b.written(), "\x31\x00"));
+}

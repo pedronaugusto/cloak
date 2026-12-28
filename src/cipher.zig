@@ -165,7 +165,7 @@ pub fn CbcHmac(comptime which: enum { a128cbc_hs256, a256cbc_hs512 }) type {
 
         /// The ciphertext's length for a message of `length` bytes: PKCS#7 padded to the block.
         pub fn ciphertextLength(length: usize) usize {
-            return (length / 16 + 1) * 16;
+            return aes.cbcLength(length);
         }
 
         /// Encrypts `m` into `c` (`ciphertextLength(m.len)` bytes) under `iv`, and writes the tag.
@@ -197,22 +197,7 @@ pub fn CbcHmac(comptime which: enum { a128cbc_hs256, a256cbc_hs512 }) type {
         }
 
         fn sealKernel(c: []u8, tag: *[tag_length]u8, m: []const u8, ad: []const u8, iv: *const [iv_length]u8, key: *const [key_length]u8) void {
-            const ctx = Aes.initEnc(key[half..].*);
-            var previous = iv.*;
-            const blocks = c.len / 16;
-            const pad: u8 = @intCast(c.len - m.len); // 1..16, the PKCS#7 count
-            var owner: Secret([16]u8) = .init(undefined);
-            defer owner.deinit();
-            const block = owner.exposeMut();
-            for (0..blocks) |b| {
-                for (block, 0..) |*x, k| {
-                    const at = b * 16 + k;
-                    x.* = (if (at < m.len) m[at] else pad) ^ previous[k];
-                }
-                ctx.encrypt(block, block);
-                @memcpy(c[b * 16 ..][0..16], block);
-                previous = block.*;
-            }
+            aes.cbcEncrypt(Aes, c, m, iv, key[half..]);
             mac(tag, c, ad, iv, key[0..half]);
         }
 

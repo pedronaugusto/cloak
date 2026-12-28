@@ -385,7 +385,7 @@ HMAC-SHA-256 under appendix B's KDF, which every reader of a modern file knows (
 written when asked for (`Options.mac`), for readers that have it. The key's certificate comes first and carries the key's
 localKeyId, a SHA-1 of the certificate by convention, a label and nothing trusted; a friendly name
 is optional. None of the old algorithms is ever written: a reader that takes only RC2 or 3DES is not
-served. The plaintext layers are `SecretBytes`, derived keys `Secret`s, and what is written is
+served. The private key's plaintext is a `SecretBytes`, derived keys `Secret`s, and what is written is
 opened again under the same passphrase and compared before it is returned. An empty passphrase is
 refused: it protects nothing, and its two encodings are read apart by different programs.
 

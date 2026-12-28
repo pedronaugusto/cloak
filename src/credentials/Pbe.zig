@@ -1,13 +1,16 @@
-//! Password-based decryption of an (AlgorithmIdentifier, ciphertext) pair, the one decryptor
-//! for encrypted PKCS#8 keys and PKCS#12's encrypted contents and shrouded keys: PBES2 (RFC
-//! 8018: PBKDF2 with AES-CBC or DES-EDE3-CBC) and PKCS#12's own PBE (RFC 7292 appendix B's KDF
-//! with SHA-1, under 3DES or RC2). Every derived key is a secret owner; the plaintext is a
-//! `SecretBytes` the caller releases.
+//! Password-based encryption of an (AlgorithmIdentifier, ciphertext) pair, the one decryptor and
+//! the one encryptor for encrypted PKCS#8 keys and PKCS#12's encrypted contents and shrouded keys.
+//! Read are PBES2 (RFC 8018: PBKDF2 with AES-CBC or DES-EDE3-CBC) and PKCS#12's own PBE (RFC 7292
+//! appendix B's KDF with SHA-1, under 3DES or RC2); written is PBES2 with PBKDF2 over HMAC-SHA-256
+//! and AES-256-CBC. Every derived key is a secret owner; the plaintext is a `SecretBytes` the caller
+//! releases.
 const std = @import("std");
 const Secret = @import("aegis").Secret;
 const aegis = @import("aegis");
 const SecretBytes = aegis.SecretBytes;
 const Der = @import("../wire/Der.zig");
+const Builder = @import("../wire/Builder.zig");
+const aes = @import("../crypto/aes.zig");
 const Kdf = @import("Kdf.zig");
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
 const Cbc = @import("Cbc.zig");
@@ -41,18 +44,7 @@ pub const Password = struct {
         const out = bmp.exposeMut();
         var at: usize = 0;
         if (!absent) {
-            var view = std.unicode.Utf8View.initUnchecked(utf8).iterator();
-            while (view.nextCodepoint()) |point| {
-                if (point >= 0x10000) {
-                    const v = point - 0x10000;
-                    std.mem.writeInt(u16, out[at..][0..2], @intCast(0xd800 + (v >> 10)), .big); // v < 2^20
-                    std.mem.writeInt(u16, out[at + 2 ..][0..2], @intCast(0xdc00 + (v & 0x3ff)), .big); // masked to ten bits
-                    at += 4;
-                } else {
-                    std.mem.writeInt(u16, out[at..][0..2], @intCast(point), .big); // below 0x10000
-                    at += 2;
-                }
-            }
+            at = utf16(out, utf8);
             out[at] = 0;
             out[at + 1] = 0;
             at += 2;
@@ -70,6 +62,98 @@ pub const Password = struct {
         return if (self.bmp) |*bmp| bmp.expose() else error.InvalidPassword;
     }
 };
+
+/// `text`, valid UTF-8, as UTF-16BE in `out`, which holds two bytes for each of its: how many it
+/// wrote.
+pub fn utf16(out: []u8, text: []const u8) usize {
+    @setRuntimeSafety(true);
+    var at: usize = 0;
+    var view = std.unicode.Utf8View.initUnchecked(text).iterator();
+    while (view.nextCodepoint()) |point| {
+        if (point >= 0x10000) {
+            const v = point - 0x10000;
+            std.mem.writeInt(u16, out[at..][0..2], @intCast(0xd800 + (v >> 10)), .big); // v < 2^20
+            std.mem.writeInt(u16, out[at + 2 ..][0..2], @intCast(0xdc00 + (v & 0x3ff)), .big); // masked to ten bits
+            at += 4;
+        } else {
+            std.mem.writeInt(u16, out[at..][0..2], @intCast(point), .big); // below 0x10000
+            at += 2;
+        }
+    }
+    return at;
+}
+
+/// The PBKDF2 rounds a key is written with unless the caller says otherwise, and the fewest and the
+/// most: a guess at the passphrase costs as many, and a reader here takes no more.
+pub const default_rounds = 600_000;
+pub const min_rounds = 10_000;
+pub const max_rounds = 1_000_000;
+/// The salt of each derivation written.
+pub const salt_length = 16;
+
+/// Why nothing was encrypted: rounds outside `min_rounds` to `max_rounds`, or a passphrase longer
+/// than a reader takes (`KdfLimit`); an empty one (`InvalidPassword`).
+pub const EncryptError = std.mem.Allocator.Error || std.Io.RandomSecureError || error{ KdfLimit, InvalidPassword };
+
+/// What every derivation written is held to.
+pub fn checkWrite(password: []const u8, rounds: u32) error{ KdfLimit, InvalidPassword }!void {
+    @setRuntimeSafety(true);
+    if (password.len == 0) return error.InvalidPassword;
+    const limits: Limits = .{};
+    if (password.len > limits.password_bytes or rounds < min_rounds or rounds > max_rounds) return error.KdfLimit;
+}
+
+const oid_aes256_cbc = "\x60\x86\x48\x01\x65\x03\x04\x01\x2a";
+/// hmacWithSHA256's AlgorithmIdentifier (RFC 8018 appendix B.1.2).
+pub const hmac_sha256 = "\x30\x0c\x06\x08\x2a\x86\x48\x86\xf7\x0d\x02\x09\x05\x00";
+
+/// Encrypts `plain` under `password` and writes the pair: the AlgorithmIdentifier, then the
+/// ciphertext as an element of `tag` (an OCTET STRING, or the context tag that stands for one). The
+/// salt and the IV are fresh. The caller has held the password and the rounds to `checkWrite`.
+pub fn encrypt(b: *Builder, io: std.Io, plain: []const u8, password: []const u8, rounds: u32, tag: u8) EncryptError!void {
+    @setRuntimeSafety(true);
+    var fresh: [salt_length + 16]u8 = undefined;
+    try io.randomSecure(&fresh);
+    const salt = fresh[0..salt_length];
+    const iv = fresh[salt_length..];
+    var key_owner = aegis.Secret([32]u8).init(undefined);
+    defer key_owner.deinit();
+    const key = key_owner.exposeMut();
+    pbkdf2(.sha256, key, password, salt, rounds) catch return error.KdfLimit;
+    const ciphertext = try b.gpa.alloc(u8, aes.cbcLength(plain.len));
+    defer b.gpa.free(ciphertext);
+    aegis.secret.scrubbed(aes.depth(), encryptBlocks, .{ ciphertext, plain, iv, key });
+    const algorithm = try b.open(0x30);
+    try b.element(0x06, oid_pbes2);
+    const parameters = try b.open(0x30);
+    try writePbkdf2(b, salt, rounds, null);
+    const scheme = try b.open(0x30);
+    try b.element(0x06, oid_aes256_cbc);
+    try b.element(0x04, iv);
+    try b.close(scheme);
+    try b.close(parameters);
+    try b.close(algorithm);
+    try b.element(tag, ciphertext);
+}
+
+fn encryptBlocks(c: []u8, m: []const u8, iv: *const [16]u8, key: *const [32]u8) void {
+    aes.cbcEncrypt(std.crypto.core.aes.Aes256, c, m, iv, key);
+}
+
+/// PBKDF2's AlgorithmIdentifier with HMAC-SHA-256 (RFC 8018 appendix A.2); PBMAC1 needs the key's
+/// length said, and an AES key's is its cipher's.
+pub fn writePbkdf2(b: *Builder, salt: []const u8, rounds: u32, key_length: ?u8) Builder.Error!void {
+    @setRuntimeSafety(true);
+    const kdf = try b.open(0x30);
+    try b.element(0x06, oid_pbkdf2);
+    const parameters = try b.open(0x30);
+    try b.element(0x04, salt);
+    try b.small(rounds);
+    if (key_length) |length| try b.small(length);
+    try b.raw(hmac_sha256);
+    try b.close(parameters);
+    try b.close(kdf);
+}
 
 const oid_pbes2 = "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0d";
 const oid_pbkdf2 = "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0c";

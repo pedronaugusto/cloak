@@ -49,6 +49,11 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   this and the next update, and the serials revoked, each with its date and, when given, a reason and the date it became
   invalid. It is a full version 2 list, checked under the issuer's key before it is returned. An issuer that is no CA or
   may not sign lists, a serial listed twice and dates out of order are refused.
+- `PrivateKey.encryptedPkcs8` writes a key as an encrypted PKCS#8 structure, and `Pkcs12.write` a key with its
+  certificates as a PKCS#12 file, under a passphrase: PBES2 with PBKDF2 over HMAC-SHA-256 (600,000 rounds unless
+  `iterations` says otherwise) and AES-256-CBC. A file's MAC is HMAC-SHA-256, or PBMAC1 (RFC 9579) when asked for
+  (`Pkcs12.WriteOptions.mac`), and it can carry a name for the identity. Each is opened again and compared before it is
+  returned. An empty passphrase and fewer than 10,000 rounds are refused.
 
 ### Changed
 

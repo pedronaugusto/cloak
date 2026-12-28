@@ -286,6 +286,65 @@ fn writePkcs8(key: PrivateKey, gpa: std.mem.Allocator) Pkcs8Error!aegis.SecretBy
     return b.take();
 }
 
+pub const EncryptOptions = struct {
+    /// PBKDF2's rounds, from 10,000 to 1,000,000: each guess at the passphrase costs as many, and so
+    /// does each reading of the key.
+    iterations: u32 = Pbe.default_rounds,
+};
+/// Why no encrypted key was written: an empty passphrase (`InvalidPassword`); one longer than 4,096
+/// bytes, or rounds outside their range (`KdfLimit`); or a result that did not open again to the same
+/// key (`EncryptionFailed`), which only a fault of the machine makes.
+pub const EncryptError = Pbe.EncryptError || error{EncryptionFailed};
+
+/// The key as a DER EncryptedPrivateKeyInfo (RFC 5958 section 3) under `passphrase`: PBES2 with
+/// PBKDF2 over HMAC-SHA-256 and AES-256-CBC, a fresh salt and IV each time. `parse` reads it back
+/// with the same passphrase, and `certificates.pem.write` gives it armour under `ENCRYPTED PRIVATE
+/// KEY`. The DER is the caller's; what it hides is as safe as the passphrase is hard to guess.
+pub fn encryptedPkcs8(key: PrivateKey, gpa: std.mem.Allocator, io: std.Io, passphrase: []const u8, options: EncryptOptions) EncryptError![]u8 {
+    return aegis.secret.scrubbed(parse_stack, writeEncrypted, .{ key, gpa, io, passphrase, options });
+}
+
+fn writeEncrypted(key: PrivateKey, gpa: std.mem.Allocator, io: std.Io, passphrase: []const u8, options: EncryptOptions) EncryptError![]u8 {
+    @setRuntimeSafety(true);
+    try Pbe.checkWrite(passphrase, options.iterations);
+    const der = try encryptedInfo(key, gpa, io, passphrase, options.iterations);
+    errdefer gpa.free(der);
+    const again = parse(gpa, der, .{ .passphrase = passphrase }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.EncryptionFailed,
+    };
+    defer again.deinit();
+    if (!try sameSecret(key, again, gpa)) return error.EncryptionFailed;
+    return der;
+}
+
+/// Package-internal (`Pkcs12`): the EncryptedPrivateKeyInfo, under a passphrase and rounds its caller
+/// has checked, not yet read back.
+pub fn encryptedInfo(key: PrivateKey, gpa: std.mem.Allocator, io: std.Io, passphrase: []const u8, rounds: u32) Pbe.EncryptError![]u8 {
+    @setRuntimeSafety(true);
+    var plain = try key.pkcs8(gpa);
+    defer plain.deinit(gpa);
+    var b = @import("wire/Builder.zig").init(gpa);
+    defer b.deinit();
+    const outer = try b.open(0x30);
+    try Pbe.encrypt(&b, io, plain.expose(), passphrase, rounds, 0x04);
+    try b.close(outer);
+    return b.toOwnedSlice();
+}
+
+/// Package-internal (`Pkcs12`): whether two keys are one key, private half and all.
+pub fn sameSecret(a: PrivateKey, b: PrivateKey, gpa: std.mem.Allocator) std.mem.Allocator.Error!bool {
+    @setRuntimeSafety(true);
+    var first = try a.pkcs8(gpa);
+    defer first.deinit(gpa);
+    var second = try b.pkcs8(gpa);
+    defer second.deinit(gpa);
+    const same = aegis.secret.equalBytes(first.expose(), second.expose()) catch |err| switch (err) {
+        error.LengthMismatch => return false,
+    };
+    return same.declassify("whether a key written reads back as itself");
+}
+
 pub fn isEncrypted(bytes: []const u8) bool {
     @setRuntimeSafety(true);
     if (std.mem.find(u8, bytes, "-----BEGIN ENCRYPTED PRIVATE KEY-----") != null or std.mem.find(u8, bytes, "Proc-Type: 4,ENCRYPTED") != null) return true;
