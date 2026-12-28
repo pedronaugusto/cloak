@@ -126,6 +126,41 @@ test "what an issued certificate says is what its template asked" {
     try std.testing.expect(!std.mem.eql(u8, leaf.serial, middle.serial));
 }
 
+test "a certificate and a request give the names their templates were written with" {
+    const Names = certificate.Names;
+    const key = try PrivateKey.generate(gpa, io, .ed25519);
+    defer key.deinit();
+    const subject: Template.Subject = .{ .attributes = &.{ .{ .country = "PT" }, .{ .organization = "Exemplo, Lda" }, .{ .common_name = "example.com" } } };
+    const names: []const Template.AltName = &.{ .{ .dns = "example.com" }, .{ .ip = &.{ 192, 0, 2, 1 } }, .{ .email = "a@example.com" }, .{ .uri = "spiffe://example.com/a" } };
+    var key_buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+    const der = try Issue.issue(gpa, io, &.{ .subject = subject, .not_before = year_before, .not_after = year_after, .names = names }, spki(key, &key_buffer), .{ .key = key });
+    defer gpa.free(der);
+    const issued = try certificate.parse(der, .{});
+    const asked = try Issue.request(gpa, io, &.{ .subject = subject, .names = names }, key, null);
+    defer gpa.free(asked);
+    const asking = try Request.parse(asked, .{});
+    for ([_][]const u8{ issued.subject, issued.issuer, asking.subject }) |name| {
+        var buffer: [128]u8 = undefined;
+        var writer: std.Io.Writer = .fixed(&buffer);
+        try Names.write(&writer, name);
+        try std.testing.expectEqualStrings("CN=example.com,O=Exemplo\\, Lda,C=PT", writer.buffered());
+    }
+    for ([_]Names.AltNames{ try issued.altNames(), try asking.altNames() }) |found| {
+        var each = found;
+        try expect.equalSlices(u8, "example.com", (try each.next()).?.dns);
+        try expect.equal([4]u8{ 192, 0, 2, 1 }, (try each.next()).?.ip.v4);
+        try expect.equalSlices(u8, "a@example.com", (try each.next()).?.email);
+        try expect.equalSlices(u8, "spiffe://example.com/a", (try each.next()).?.uri);
+        try std.testing.expect(try each.next() == null);
+    }
+    var attributes = try issued.subjectName();
+    try expect.equal(Names.Kind.country, (try attributes.next()).?.kind);
+    var of_request = try asking.subjectName();
+    try expect.equal(Names.Kind.country, (try of_request.next()).?.kind);
+    var issuer = try issued.issuerName();
+    try expect.equal(Names.Kind.country, (try issuer.next()).?.kind);
+}
+
 test "a request signed here parses, proves its key, and a leaf issued from it verifies" {
     var c = try chain(.p256, .p256);
     defer c.deinit();

@@ -4,6 +4,7 @@ const Der = @import("../wire/Der.zig");
 pub const Algorithm = @import("Algorithm.zig");
 const Name = @import("Name.zig");
 const Extensions = @import("Extensions.zig");
+const Names = @import("Names.zig");
 const fields = @import("fields.zig");
 pub const Limits = fields.Limits;
 pub const ParseError = fields.ParseError;
@@ -31,6 +32,20 @@ pub fn extension(self: *const Certificate, id: []const u8) ?Extension {
 pub fn x509(self: *const Certificate, id: u8) ?Extension {
     @setRuntimeSafety(true);
     return self.extension(&.{ 0x55, 0x1d, id });
+}
+/// The names of the subjectAltName: hosts, mailboxes, URIs and addresses, in the certificate's order;
+/// none without the extension. For a caller that shows or maps them: whether the certificate is
+/// good for a host is the verifier's to say (`types.Request.identity`).
+pub fn altNames(self: *const Certificate) Names.Error!Names.AltNames {
+    return .init(if (self.x509(17)) |san| san.value else null);
+}
+/// The subject's attributes; `Names.write` writes `subject` as text.
+pub fn subjectName(self: *const Certificate) Names.Error!Names.Attributes {
+    return .init(self.subject);
+}
+/// The issuer's attributes.
+pub fn issuerName(self: *const Certificate) Names.Error!Names.Attributes {
+    return .init(self.issuer);
 }
 pub fn selfIssued(self: *const Certificate) bool {
     @setRuntimeSafety(true);

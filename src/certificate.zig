@@ -7,6 +7,9 @@ pub const Algorithm = @import("certificate/Algorithm.zig");
 pub const PublicKey = Algorithm.PublicKey;
 pub const parsePublicKey = Algorithm.publicKey;
 pub const Name = @import("certificate/Name.zig");
+/// The names a certificate or a request holds, read: `Certificate.altNames`, `subjectName`, and
+/// `Names.write` for a Name as text.
+pub const Names = @import("certificate/Names.zig");
 pub const Issuers = @import("certificate/Issuers.zig");
 pub const Extensions = @import("certificate/Extensions.zig");
 test {
@@ -14,6 +17,7 @@ test {
     _ = @import("certificate/Extensions.zig");
     _ = @import("certificate/Issuers.zig");
     _ = @import("certificate/Name.zig");
+    _ = @import("certificate/Names.zig");
     _ = @import("certificate/Algorithm.zig");
     _ = @import("certificate/fields.zig");
     _ = @import("certificate/Certificate_test.zig");

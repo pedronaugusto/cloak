@@ -7,6 +7,7 @@ const Algorithm = @import("Algorithm.zig");
 const Name = @import("Name.zig");
 const fields = @import("fields.zig");
 const Extensions = @import("Extensions.zig");
+const Names = @import("Names.zig");
 const Request = @This();
 
 /// The whole request.
@@ -83,6 +84,17 @@ pub fn parse(bytes: []const u8, limits: fields.Limits) ParseError!Request {
 pub fn extension(self: *const Request, oid: []const u8) ?fields.Extension {
     for (self.extensions[0..self.extension_count]) |e| if (std.mem.eql(u8, e.oid, oid)) return e;
     return null;
+}
+
+/// The names the requester asks a subjectAltName for; none when it asks for none. As
+/// `Certificate.altNames`: they are the requester's word, for a CA to judge.
+pub fn altNames(self: *const Request) Names.Error!Names.AltNames {
+    return .init(if (self.extension("\x55\x1d\x11")) |san| san.value else null);
+}
+
+/// The subject's attributes.
+pub fn subjectName(self: *const Request) Names.Error!Names.Attributes {
+    return .init(self.subject);
 }
 
 test {

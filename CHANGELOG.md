@@ -10,6 +10,10 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   the slices `Identity.init`, `Trust` and `types.Evidence` take, `pem.one` the only block of a kind, and `pem.Reader`
   each block in turn with its kind and label. `pem.Limits` bounds the text, a block and the number of blocks. What is
   read is owned and erased when released.
+- `certificate.Certificate.altNames`, `subjectName` and `issuerName`, and `Request.altNames` and `subjectName`, read what
+  a certificate or a request names: `certificate.Names.AltName` for each DNS name, email address, URI and IP address,
+  and `certificate.Names.Attribute` for each attribute, its text as UTF-8 whatever string type it has.
+  `certificate.Names.write` writes a Name as RFC 4514 text, special and control characters escaped.
 
 ### Changed
 

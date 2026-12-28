@@ -266,10 +266,10 @@ text.
 ## A certificate's names
 
 `Certificate.altNames` and `Certificate.subjectName` (and a PKCS#10 `Request`'s) read what a
-certificate says it is, for a caller that shows it, logs it or maps it to a user. They are iterators over the certificate's own
-bytes, with nothing allocated: `AltName` is a DNS name, an email address, a URI, an IP address of 4
+certificate says it is, for a caller that shows it, logs it or maps it to a user. They are iterators
+over the certificate's own bytes, with nothing allocated: `AltName` is a DNS name, an email address, a URI, an IP address of 4
 or 16 bytes, a directory name, or `.other` with its tag and bytes; a Name gives each attribute with
-its OID and value, in order, and its text as UTF-8 from any of X.520's string types. `Name.write`
+its OID and value, in order, and its text as UTF-8 from any of X.520's string types. `Names.write`
 puts a Name as RFC 4514 text: the most specific first, every special and control character
 escaped, so a name cannot forge another one's text or a terminal's sequences.
 
