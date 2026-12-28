@@ -5,6 +5,7 @@ const certificates = @import("../../certificates.zig");
 const types = certificates.types;
 const Client = @import("Client.zig");
 const Flight = @import("Flight.zig");
+const PeerChain = @import("PeerChain.zig");
 const Server = @import("Server.zig");
 pub const PostAuth = @import("PostAuth.zig");
 
@@ -205,6 +206,14 @@ pub fn provideParameters(self: Machine, accept: bool) Error!void {
 pub fn peerLeaf(self: Machine) []const u8 {
     return switch (self.state) {
         inline else => |m| m.peer_leaf,
+    };
+}
+
+/// The peer's certificates and the path verified, as the handshake proved them
+/// (`Connection.peerChain`); null when none were kept.
+pub fn peerChain(self: Machine) ?PeerChain.View {
+    return switch (self.state) {
+        inline else => |m| if (m.peer_chain) |chain| chain.view() else null,
     };
 }
 

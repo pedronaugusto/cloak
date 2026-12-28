@@ -8,6 +8,7 @@ const certificates = @import("../../certificates.zig");
 const types = certificates.types;
 const Client = @import("../handshake/Client.zig");
 const Machine = @import("../handshake/Machine.zig");
+const PeerChain = @import("../handshake/PeerChain.zig");
 const Emit = @import("../handshake/Flight.zig").Emit;
 const Buffer = @import("../wire/Buffer.zig");
 const Server = @import("../handshake/Server.zig");
@@ -74,6 +75,10 @@ pub const Options = struct {
     certificate_compression: []const *Compression.Codec = &.{},
     /// Provisioned keys to offer (PSK-DHE), plain or imported (RFC 9258); borrowed.
     external_psks: []const Psk.External = &.{},
+    /// Keep the certificates the server presents and the path its verification accepted for
+    /// `peerChain`: a copy the connection holds until `deinit`. Off, a connection keeps none and
+    /// `peerChain` is null.
+    keep_peer_chain: bool = false,
     limits: Client.Limits = .{},
     key_log: ?*KeyLog = null,
     generation: types.ConnectionGeneration = .fromRaw(0),
@@ -114,6 +119,10 @@ pub const ServerOptions = struct {
     certificate_compression: []const *Compression.Codec = &.{},
     /// Provisioned keys, looked up by the offered identity (PSK-DHE).
     external_psk: ?*Psk.Lookup = null,
+    /// Keep the certificates the client presents and the path its verification accepted for
+    /// `peerChain`: a copy the connection holds until `deinit`. Off, a connection keeps none and
+    /// `peerChain` is null.
+    keep_peer_chain: bool = false,
     limits: Client.Limits = .{},
     key_log: ?*KeyLog = null,
     /// Ask what to answer the client with once its hello is read (`Service.choose`): credentials,
@@ -219,6 +228,7 @@ pub fn client(gpa: std.mem.Allocator, options: Options) InitError!Handshake {
         .compat = false,
         .key_log = options.key_log,
         .generation = options.generation,
+        .keep_peer_chain = options.keep_peer_chain,
     });
     return .{ .gpa = gpa, .hs = Machine.forClient(hs), .services = .init(options.generation) };
 }
@@ -253,6 +263,7 @@ pub fn server(gpa: std.mem.Allocator, options: ServerOptions) InitError!Handshak
         .key_log = options.key_log,
         .choose = options.choose,
         .generation = options.generation,
+        .keep_peer_chain = options.keep_peer_chain,
     });
     return .{ .gpa = gpa, .hs = .{ .state = .{ .server = hs } }, .services = .init(options.generation) };
 }
@@ -263,6 +274,13 @@ pub fn deinit(self: *Handshake) void {
     for (&self.partial) |*p| p.buf.free(self.gpa);
     self.hs.deinit();
     self.* = undefined;
+}
+
+/// The certificates the peer presented and the path its verification accepted, with
+/// `keep_peer_chain`: as `Connection.peerChain`. Valid until `deinit`.
+pub fn peerChain(self: *const Handshake) ?PeerChain.View {
+    if (self.info() == null) return null;
+    return self.hs.peerChain();
 }
 
 /// Negotiated parameters; null before authentication.

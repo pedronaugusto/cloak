@@ -78,6 +78,8 @@ pub const Options = struct {
     client_permute: bool = false,
     /// What the server answers its client with, asked once it read the offer (`ServerOptions.choose`).
     server_choice: ?@import("../tls/handshake/Server.zig").Choice = null,
+    /// Both ends keep the peer's chain (`peerChain`).
+    keep_peer_chain: bool = false,
 };
 
 pub const Packet = struct { bytes: []u8 };
@@ -166,6 +168,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Pair {
         .resumption = if (options.cache) |cache| .{ .cache = cache } else null,
         .mtu = options.mtu,
         .generation = .fromRaw(21),
+        .keep_peer_chain = options.keep_peer_chain,
         .connection_id = options.client_cid,
         .srtp = options.client_srtp,
         .key_log = options.client_key_log,
@@ -194,6 +197,7 @@ pub fn serverOptions(self: *const Pair) Datagram.ServerOptions {
         .tickets = self.options.tickets,
         .mtu = self.options.mtu,
         .generation = .fromRaw(23),
+        .keep_peer_chain = self.options.keep_peer_chain,
         .connection_id = self.options.server_cid,
         .srtp = self.options.server_srtp,
         .key_log = self.options.server_key_log,

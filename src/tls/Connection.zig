@@ -31,6 +31,7 @@ const Suite = @import("crypto/Suite.zig").Suite;
 const Version = @import("crypto/Suite.zig").Version;
 const Protection = @import("record/Protection.zig");
 const Alert = @import("wire/Alert.zig").Alert;
+const PeerChain = @import("handshake/PeerChain.zig");
 const Outbox = @import("connection/Outbox.zig");
 const Buffer = @import("wire/Buffer.zig");
 const Flight = @import("handshake/Flight.zig");
@@ -142,6 +143,10 @@ pub const ClientOptions = struct {
     /// pin checked after the handshake): a copy the connection holds until `deinit`. Off, a
     /// connection keeps none and `peerLeaf` is null.
     keep_peer_leaf: bool = false,
+    /// Keep the certificates the server presents and the path its verification accepted for
+    /// `peerChain`: a copy the connection holds until `deinit`. Off, a connection keeps none and
+    /// `peerChain` is null.
+    keep_peer_chain: bool = false,
     generation: types.ConnectionGeneration = .fromRaw(0),
 };
 
@@ -331,6 +336,7 @@ pub fn client(gpa: std.mem.Allocator, options: ClientOptions) InitError!Connecti
         .compat = options.compat,
         .key_log = options.key_log,
         .keep_peer_leaf = options.keep_peer_leaf,
+        .keep_peer_chain = options.keep_peer_chain,
         .generation = options.generation,
     });
     return .{ .gpa = gpa, .hs = .{ .state = .{ .client = hs } }, .limits = options.limits, .max_fragment = max_fragment, .services = .init(options.generation) };
@@ -398,6 +404,10 @@ pub const ServerOptions = struct {
     /// tokens): a copy the connection holds until `deinit`, replaced by a post-handshake answer
     /// that proves another. Off, a connection keeps none and `peerLeaf` is null.
     keep_peer_leaf: bool = false,
+    /// Keep the certificates the client presents and the path its verification accepted for
+    /// `peerChain`: a copy the connection holds until `deinit`, replaced by a post-handshake answer
+    /// that proves another. Off, a connection keeps none and `peerChain` is null.
+    keep_peer_chain: bool = false,
     /// Ask what to answer the client with once its hello is read (`Service.choose`): credentials,
     /// protocols and the client-certificate policy, by the name, protocols and schemes it offers.
     /// `credentials` may then be empty, for a server that always chooses them.
@@ -437,6 +447,7 @@ pub fn server(gpa: std.mem.Allocator, options: ServerOptions) InitError!Connecti
         .limits = options.limits.handshake,
         .key_log = options.key_log,
         .keep_peer_leaf = options.keep_peer_leaf,
+        .keep_peer_chain = options.keep_peer_chain,
         .choose = options.choose,
         .generation = options.generation,
     });
@@ -503,6 +514,16 @@ pub fn peerLeaf(self: *const Connection) ?[]const u8 {
     if (self.hs.postAuth()) |post| if (post.latestLeaf()) |leaf| return leaf;
     const leaf = self.hs.peerLeaf();
     return if (leaf.len == 0) null else leaf;
+}
+
+/// The certificates the peer presented and the path its verification accepted, with
+/// `keep_peer_chain`; null whenever `peerLeaf` would be, and valid as long. What was presented is the
+/// peer's claim but for its leaf, whose key signed: trust rests on the verified path alone, which is
+/// empty when none was checked.
+pub fn peerChain(self: *const Connection) ?PeerChain.View {
+    if (self.info() == null) return null;
+    if (self.hs.postAuth()) |post| if (post.latestChain()) |chain| return chain;
+    return self.hs.peerChain();
 }
 
 /// Negotiated parameters; null before the handshake completes and after a failure.

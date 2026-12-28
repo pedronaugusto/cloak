@@ -19,6 +19,7 @@ const Group = @import("../crypto/Group.zig").Group;
 const Client = @import("../handshake/Client.zig");
 const Server = @import("../handshake/Server.zig");
 const Machine = @import("../handshake/Machine.zig");
+const PeerChain = @import("../handshake/PeerChain.zig");
 const Flight = @import("../handshake/Flight.zig");
 const Services = @import("../handshake/Services.zig");
 const Messages = @import("../handshake/Messages.zig");
@@ -122,6 +123,10 @@ pub const Options = struct {
     /// The hello's extensions in a random order per connection (`Hello.Permutation`), so a server
     /// that depends on one order is found now rather than when a new extension moves it.
     permute_extensions: bool = false,
+    /// Keep the certificates the server presents and the path its verification accepted for
+    /// `peerChain`: a copy the connection holds until `deinit`. Off, a connection keeps none and
+    /// `peerChain` is null.
+    keep_peer_chain: bool = false,
     limits: Limits = .{},
     key_log: ?*KeyLog = null,
     generation: types.ConnectionGeneration = .fromRaw(0),
@@ -175,6 +180,10 @@ pub const ServerOptions = struct {
     /// 2^14 + 1). Null names the version's maximum. The client's own limit bounds every record
     /// this server seals for it.
     record_size_limit: ?u16 = null,
+    /// Keep the certificates the client presents and the path its verification accepted for
+    /// `peerChain`: a copy the connection holds until `deinit`. Off, a connection keeps none and
+    /// `peerChain` is null.
+    keep_peer_chain: bool = false,
     limits: Limits = .{},
     key_log: ?*KeyLog = null,
     /// Ask what to answer the client with once its hello is read (`Service.choose`): credentials,
@@ -475,6 +484,7 @@ pub fn client(gpa: std.mem.Allocator, options: Options) InitError!Datagram {
         .compat = false,
         .key_log = options.key_log,
         .generation = options.generation,
+        .keep_peer_chain = options.keep_peer_chain,
     });
     var self: Datagram = .{
         .gpa = gpa,
@@ -522,6 +532,7 @@ pub fn server(gpa: std.mem.Allocator, options: ServerOptions, admission: ?Admiss
         .key_log = options.key_log,
         .choose = options.choose,
         .generation = options.generation,
+        .keep_peer_chain = options.keep_peer_chain,
         .connection_id = options.connection_id,
         .srtp = options.srtp,
         .record_size_limit = options.record_size_limit,
@@ -603,6 +614,13 @@ pub fn failure(self: *const Datagram) ?Error {
 
 pub fn alerts(self: *const Datagram) struct { sent: ?Alert, received: ?Alert } {
     return .{ .sent = self.alert_sent, .received = self.alert_received };
+}
+
+/// The certificates the peer presented and the path its verification accepted, with
+/// `keep_peer_chain`: as `Connection.peerChain`. Valid until `deinit`.
+pub fn peerChain(self: *const Datagram) ?PeerChain.View {
+    if (self.info() == null) return null;
+    return self.hs.peerChain();
 }
 
 /// What the handshake negotiated; null before it completes and after a failure.

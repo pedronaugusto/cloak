@@ -146,6 +146,8 @@ pub const Options = struct {
     server_post_auth: bool = false,
     /// Both ends keep the peer's leaf (`peerLeaf`).
     keep_peer_leaf: bool = false,
+    /// Both ends keep the peer's chain (`peerChain`).
+    keep_peer_chain: bool = false,
     /// record_size_limit (RFC 8449) each end names; null names the version's maximum.
     client_record_size_limit: ?u16 = null,
     server_record_size_limit: ?u16 = null,
@@ -308,6 +310,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Duo {
         .post_handshake_auth = options.client_post_auth,
         .key_log = options.client_key_log,
         .keep_peer_leaf = options.keep_peer_leaf,
+        .keep_peer_chain = options.keep_peer_chain,
     });
     errdefer self.client.deinit();
     self.server = try Connection.server(options.server_gpa orelse gpa, .{
@@ -340,6 +343,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Duo {
         .key_log = options.server_key_log,
         .choose = options.server_choose != null,
         .keep_peer_leaf = options.keep_peer_leaf,
+        .keep_peer_chain = options.keep_peer_chain,
     });
     return self;
 }

@@ -36,6 +36,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   policy in place of the options', leaves the options as they are, or refuses with an alert. Without I/O the same is
   `choose` in the options of `tls.Connection.server`, `tls.quic.Handshake.server` and `tls.dtls.Datagram.server`: the
   connection asks `Service.choose` once and takes `Answer.chosen` (`tls.Choice`). `credentials` may then be empty.
+- `keep_peer_chain`, in the options of either role on `tls.Connection`, `tls.Session`, `tls.quic.Handshake` and
+  `tls.dtls.Datagram`, keeps the certificates the peer presented and the path its verification accepted for
+  `peerChain` (`tls.PeerChain`), once its key signed the handshake or a post-handshake answer.
 
 ### Changed
 

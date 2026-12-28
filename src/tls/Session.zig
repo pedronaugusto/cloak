@@ -253,6 +253,10 @@ pub const Options = struct {
     /// pin checked after the handshake): a copy the connection holds until `deinit`. Off, a
     /// connection keeps none and `peerLeaf` is null.
     keep_peer_leaf: bool = false,
+    /// Keep the certificates the server presents and the path its verification accepted for
+    /// `peerChain`: a copy the connection holds until `deinit`. Off, a connection keeps none and
+    /// `peerChain` is null.
+    keep_peer_chain: bool = false,
     eof: Eof = .strict,
     clock: Clock = .real,
     /// Filled when the handshake fails, since the session is gone by then.
@@ -357,6 +361,7 @@ pub fn open(
         .compat = options.compat,
         .key_log = if (options.key_log != null) &session.key_log_relay.relay else null,
         .keep_peer_leaf = options.keep_peer_leaf,
+        .keep_peer_chain = options.keep_peer_chain,
     });
     session.* = .{
         .gpa = gpa,
@@ -485,6 +490,10 @@ pub const ServerOptions = struct {
     /// tokens): a copy the connection holds until `deinit`, replaced by a post-handshake answer
     /// that proves another. Off, a connection keeps none and `peerLeaf` is null.
     keep_peer_leaf: bool = false,
+    /// Keep the certificates the client presents and the path its verification accepted for
+    /// `peerChain`: a copy the connection holds until `deinit`, replaced by a post-handshake answer
+    /// that proves another. Off, a connection keeps none and `peerChain` is null.
+    keep_peer_chain: bool = false,
     eof: Eof = .strict,
     clock: Clock = .real,
     /// Filled when the handshake fails, since the session is gone by then.
@@ -535,6 +544,7 @@ pub fn accept(
         .limits = options.limits,
         .key_log = if (options.key_log != null) &session.key_log_relay.relay else null,
         .keep_peer_leaf = options.keep_peer_leaf,
+        .keep_peer_chain = options.keep_peer_chain,
         .choose = options.chooser != null,
     });
     session.* = .{
@@ -587,6 +597,12 @@ pub fn info(session: *const Session) ?Connection.Info {
 /// answer, proved it; see `Connection.peerLeaf`.
 pub fn peerLeaf(session: *const Session) ?[]const u8 {
     return session.conn.peerLeaf();
+}
+
+/// The certificates the peer presented and the path its verification accepted; see
+/// `Connection.peerChain`.
+pub fn peerChain(session: *const Session) ?@import("handshake/PeerChain.zig").View {
+    return session.conn.peerChain();
 }
 
 /// Why the connection ended and the alerts that crossed it, after a failure or a close.

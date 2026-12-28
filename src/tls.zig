@@ -24,6 +24,8 @@ pub const ClientOffer = @import("tls/handshake/Server.zig").Offer;
 /// What such a server answers with: the options it was made with, settings in their place, or an
 /// alert.
 pub const Choice = @import("tls/handshake/Server.zig").Choice;
+/// The certificates a peer presented and the path that was verified (`Connection.peerChain`).
+pub const PeerChain = @import("tls/handshake/PeerChain.zig").View;
 /// Whether a server asks for a client certificate.
 pub const ClientCertificate = @import("tls/handshake/Server.zig").Auth;
 /// A sans-I/O connection, client or server.
@@ -126,6 +128,8 @@ test {
     _ = @import("tls/catalogue12_test.zig");
     _ = @import("tls/Resumption_test.zig");
     _ = @import("tls/PeerLeaf_test.zig");
+    _ = @import("tls/PeerChain_test.zig");
+    _ = @import("tls/handshake/PeerChain.zig");
     _ = @import("tls/Ech_test.zig");
     _ = @import("tls/Grease_test.zig");
     _ = @import("tls/Permute_test.zig");

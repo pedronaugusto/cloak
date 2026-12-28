@@ -26,6 +26,7 @@ const Flight = @import("Flight.zig");
 const Messages = @import("Messages.zig");
 const Messages12 = @import("Messages12.zig");
 const Authorities = @import("Authorities.zig");
+const PeerChain = @import("PeerChain.zig");
 const Possession = @import("Possession.zig");
 const Transcripts = @import("Transcripts.zig");
 const Ticket = @import("../resumption/Ticket.zig");
@@ -593,6 +594,7 @@ fn onCertificateVerify(self: anytype, msg: []const u8, epoch: Epoch, boundary: b
     try self.state.advance(.certificate_verify, epoch, .possession, boundary);
     try scratch.transcripts.commit(msg);
     if (self.options.keep_peer_leaf) try Possession.keepLeaf(self.gpa, &self.peer_leaf, scratch.chain[0], scratch.peer_raw);
+    if (self.options.keep_peer_chain) try PeerChain.prove(self.gpa, &self.peer_chain, &scratch.peer_chain, scratch.chain[0..scratch.chain_len], scratch.peer_raw);
     self.peer_certificate = true;
 }
 

@@ -49,6 +49,8 @@ pub const Options = struct {
     tickets: ?*TicketKeys = null,
     /// What the server answers its client with, asked once it read the offer (`ServerOptions.choose`).
     server_choice: ?Server.Choice = null,
+    /// Both ends keep the peer's chain (`peerChain`).
+    keep_peer_chain: bool = false,
 };
 
 pub const Secret = struct { level: Handshake.Level, direction: Handshake.Direction, bytes: [48]u8, len: usize };
@@ -130,6 +132,7 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                 .credentials = self.credentialsOf(self.client_auth),
                 .resumption = if (options.cache) |cache| .{ .cache = cache } else null,
                 .generation = .fromRaw(9),
+                .keep_peer_chain = options.keep_peer_chain,
             }) };
             errdefer self.client.deinit(gpa);
             self.server = .{ .hs = try Handshake.server(hs_gpa, .{
@@ -143,6 +146,7 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                 .tickets = options.tickets,
                 .choose = options.server_choice != null,
                 .generation = .fromRaw(11),
+                .keep_peer_chain = options.keep_peer_chain,
             }) };
             return self;
         }

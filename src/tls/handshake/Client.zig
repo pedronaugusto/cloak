@@ -17,6 +17,7 @@ const Alert = @import("../wire/Alert.zig").Alert;
 const Hello = @import("Hello.zig");
 const Messages = @import("Messages.zig");
 const Flight = @import("Flight.zig");
+const PeerChain = @import("PeerChain.zig");
 const Possession = @import("Possession.zig");
 const Schedule = @import("Schedule.zig");
 const State = @import("State.zig");
@@ -104,6 +105,10 @@ pub const Options = struct {
     /// pin checked after the handshake): a copy the connection holds until `deinit`. Off, a
     /// connection keeps none and `peerLeaf` is null.
     keep_peer_leaf: bool = false,
+    /// Keep the certificates the server presents and the path its verification accepted for
+    /// `peerChain`: a copy the connection holds until `deinit`. Off, a connection keeps none and
+    /// `peerChain` is null.
+    keep_peer_chain: bool = false,
     generation: types.ConnectionGeneration = .fromRaw(0),
 };
 
@@ -226,6 +231,8 @@ peer_scheme: ?Hello.SignatureScheme = null,
 /// The server's leaf certificate, kept once its chain passed and its key signed; owned, freed
 /// at deinit. Empty for a raw key and on resumption.
 peer_leaf: []u8 = &.{},
+/// The server's certificates and the path verified, kept as `peer_leaf` is, with `keep_peer_chain`.
+peer_chain: ?PeerChain = null,
 /// The server proved possession with a delegated credential (RFC 9345).
 delegated_used: bool = false,
 sign_scheme: Hello.SignatureScheme = .ed25519,
@@ -303,6 +310,9 @@ pub const Scratch = struct {
     cid_agreed: bool = false,
     chain: [Messages.max_certificates][]const u8 = undefined,
     chain_len: usize = 0,
+    /// The peer's chain and its verified path, copied as the verdict came, for `peer_chain` once its
+    /// key signs.
+    peer_chain: ?PeerChain = null,
     /// RFC 7250: the server selected the raw key type for its Certificate, and for the client's.
     peer_raw: bool = false,
     client_raw: bool = false,
@@ -603,6 +613,7 @@ pub fn deinit(self: *Client) void {
     if (self.post_auth) |post| post.deinit();
     if (self.ech_retry) |list| gpa.free(list);
     if (self.peer_leaf.len != 0) gpa.free(self.peer_leaf);
+    PeerChain.release(gpa, &self.peer_chain);
     self.* = undefined;
     gpa.destroy(self);
 }
@@ -818,6 +829,7 @@ fn releaseScratch(self: *Client) void {
     // the cookies, the connection ID), the peer's certificates and the statements about them (its
     // SCTs and OCSP response), a TLS 1.2 ServerKeyExchange, the PSK identities and the
     // CertificateRequest's lists. Each secret above had its own owner.
+    PeerChain.release(self.gpa, &scratch.peer_chain);
     if (scratch.scts.len != 0) self.gpa.free(scratch.scts);
     if (scratch.ocsp.len != 0) self.gpa.free(scratch.ocsp);
     if (scratch.held_ske.len != 0) self.gpa.free(scratch.held_ske);
@@ -1109,6 +1121,7 @@ pub fn provideVerification(self: *Client, token: types.Token, receipt: *const ty
         const hello = self.options.hello;
         self.scratch.?.delegated_key = try Delegation.check(self.gpa, view, self.scratch.?.chain[0], .server, types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw(), Hello.verifySchemes(hello), Delegation.offered(hello.require_pq_auth));
     }
+    if (self.options.keep_peer_chain) self.scratch.?.peer_chain = try .init(self.gpa, self.scratch.?.chain[0..self.scratch.?.chain_len], receipt.path);
     try self.state.advance(.verify_chain, self.verifyEpoch(), .chain, true);
     self.authenticated = true;
     // A session resumed from this one is authenticated no longer than this verdict holds, nor
@@ -1944,6 +1957,7 @@ fn onCertificateVerify(self: *Client, msg: []const u8, epoch: Epoch, boundary: b
     try self.state.advance(.certificate_verify, epoch, .possession, boundary);
     try self.scratch.?.transcripts.commit(msg);
     if (self.options.keep_peer_leaf) try Possession.keepLeaf(self.gpa, &self.peer_leaf, self.scratch.?.chain[0], self.scratch.?.peer_raw);
+    if (self.options.keep_peer_chain) try PeerChain.prove(self.gpa, &self.peer_chain, &self.scratch.?.peer_chain, self.scratch.?.chain[0..self.scratch.?.chain_len], self.scratch.?.peer_raw);
 }
 
 fn onFinished(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) Error!void {
