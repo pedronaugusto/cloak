@@ -14,13 +14,30 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `tls.Connection.Error`, `tls.Connection.ProvideError`, `tls.Connection.ReceiveError`, `tls.Connection.SendError`,
   `tls.Connection.FinishError`, `tls.Connection.RequestError`, `tls.quic.Handshake.Error`, `tls.dtls.Datagram.Error`,
   `tls.dtls.Datagram.ProvideError`, `tls.Session.OpenError`, `tls.Session.RequestError`, `tls.Session.FinishError` and
-  `tls.Session.KeyUpdateError`, in `tls.Connection.Diagnostics.reason` and `tls.Session.Diagnostics.reason`, and
-  returned by `tls.Connection.provide`, `receive`, `receiveControl`, `receiveEof`, `send`, `keyUpdate`, `finish`,
-  `requestCertificate` and `offloadRecords`, by `tls.quic.Handshake.provide`, `acceptParameters` and `receive`, by
-  `tls.dtls.Datagram.provide`, `receive`, `send`, `write`, `keyUpdate`, `newConnectionIds`, `requestConnectionIds` and
-  `failure`, and by `tls.Session.open`, `accept`, `requestCertificate`, `keyUpdate` and `finish`.
-
+  `tls.Session.KeyUpdateError`, in `reason` and `alert_unsent` of the diagnostics
+  (`tls.Connection.Diagnostics.reason`, `tls.Connection.Diagnostics.alert_unsent`, `tls.Session.Diagnostics.reason`,
+  `tls.Session.Diagnostics.alert_unsent`), and
+  returned by `tls.Connection.provide`, `tls.Connection.receive`, `tls.Connection.receiveControl`,
+  `tls.Connection.receiveEof`, `tls.Connection.send`, `tls.Connection.keyUpdate`, `tls.Connection.finish`,
+  `tls.Connection.requestCertificate`, `tls.Connection.offloadRecords`, `tls.quic.Handshake.provide`,
+  `tls.quic.Handshake.acceptParameters`, `tls.quic.Handshake.receive`, `tls.dtls.Datagram.provide`,
+  `tls.dtls.Datagram.receive`, `tls.dtls.Datagram.send`, `tls.dtls.Datagram.write`, `tls.dtls.Datagram.keyUpdate`,
+  `tls.dtls.Datagram.newConnectionIds`, `tls.dtls.Datagram.requestConnectionIds`, `tls.dtls.Datagram.failure`,
+  `tls.Session.open`, `tls.Session.accept`, `tls.Session.requestCertificate`, `tls.Session.keyUpdate` and
+  `tls.Session.finish`, and what the private field `tls.dtls.Datagram.failure_now` holds.
 - `types.Purpose` has `email_protection`: a `switch` over it needs one more case. (Also as `certificates.types.Purpose`.)
+- Every PEM text cloak reads is held to RFC 7468's form, and a file outside it that was taken is `error.InvalidPem`: a
+  BEGIN or END marker shares its line with other text, a label has a character that is not printable or two spaces or
+  hyphens together, a line of base64 has blanks inside it, or an END line stands without its BEGIN. That is
+  `PrivateKey.parse`, `Identity.initPem`, `Identity.initExternalPem`, `ClientAuth.initPem`,
+  `ClientAuth.initExternalPem`, `Trust.addPem`, `Trust.addFile`, `Trust.addDir` and `Trust.addSystem` (each under
+  `certificates` too: `certificates.PrivateKey.parse`, `certificates.Identity.initPem`,
+  `certificates.Identity.initExternalPem`, `certificates.ClientAuth.initPem`,
+  `certificates.ClientAuth.initExternalPem`, `certificates.Trust.addPem`, `certificates.Trust.addFile`,
+  `certificates.Trust.addDir`, `certificates.Trust.addSystem`). Put each marker on a line of its own and take the
+  blanks out of the base64, or write the file anew with `openssl x509` for a certificate and `openssl pkey` for a key.
+- `tls.Session.chooser`, `tls.SessionCache.Entry.lasting` and `tls.SessionCache.Fields.lasting` are new fields of cloak's
+  own, each with a default: nothing to change.
 
 ### Added
 
@@ -66,10 +83,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Changed
 
-- Every PEM text cloak reads (`PrivateKey.parse`, `Identity.initPem` and `initExternalPem`, `Trust.addPem` and the
-  loaders on it) is held to RFC 7468's form: a BEGIN or END marker is alone on its line, a label is printable words with
-  single spaces or hyphens between them, base64 has blanks at the ends of its lines only, and an END line without its
-  BEGIN is refused. Each is `error.InvalidPem`.
+- Text after a PEM file's last block is skipped, as text before a block is (RFC 7468 section 5.2), so a chain saved from
+  `openssl s_client` is read as it is. A file that ends inside a BEGIN marker is still `error.InvalidPem`.
 
 ### Fixed
 
