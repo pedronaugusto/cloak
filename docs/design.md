@@ -385,7 +385,7 @@ SHA extensions are not used yet: there SHA-1 is std's.
 AES-256-CBC under a random IV, the salts and IVs drawn from `io.randomSecure` for each content. The
 rounds are the caller's to change, from 10,000 to the 10^6 cloak reads. The PFX's MAC is
 HMAC-SHA-256 under appendix B's KDF, which every reader of a modern file knows (OpenSSL 1.1 and later, Windows, macOS, Java); PBMAC1 is
-written when asked for (`Options.mac`), for readers that have it. The key's certificate comes first and carries the key's
+written when asked for (`WriteOptions.mac`), for readers that have it. The key's certificate comes first and carries the key's
 localKeyId, a SHA-1 of the certificate by convention, a label and nothing trusted; a friendly name
 is optional. None of the old algorithms is ever written: a reader that takes only RC2 or 3DES is not
 served. The private key's plaintext is a `SecretBytes`, derived keys `Secret`s, and what is written is
