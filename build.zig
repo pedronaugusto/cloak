@@ -134,7 +134,13 @@ pub fn dev(b: *std.Build, tools: type) void {
     const example_module = b.createModule(.{ .root_source_file = p.path("ci/example.zig"), .target = host, .optimize = .safe });
     example_module.addImport("cloak", package.module("cloak"));
     const example = b.addTest(.{ .name = "cloak-readme-example", .root_module = example_module });
-    b.step("check-example", "Execute the documented authentication example").dependOn(&b.addRunArtifact(example).step);
+    const usage_module = b.createModule(.{ .root_source_file = p.path("examples/usage.zig"), .target = host, .optimize = .safe });
+    usage_module.addImport("cloak", package.module("cloak"));
+    usage_module.addImport("testdata", testdataModule(b, p));
+    const usage = b.addTest(.{ .name = "cloak-readme-usage", .root_module = usage_module });
+    const check_example = b.step("check-example", "Execute the documented authentication, credential and session examples");
+    check_example.dependOn(&b.addRunArtifact(example).step);
+    check_example.dependOn(&b.addRunArtifact(usage).step);
     const session_module = b.createModule(.{ .root_source_file = p.path("ci/session.zig"), .target = host, .optimize = .safe });
     session_module.addImport("cloak", package.module("cloak"));
     const session_example = b.addTest(.{ .name = "cloak-readme-session", .root_module = session_module });

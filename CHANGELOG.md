@@ -4,6 +4,20 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+### Added
+
+- `certificates.pem` reads PEM (RFC 7468) into DER: `pem.all` every block of a `pem.Kind` (a chain, a file of CRLs) as
+  the slices `Identity.init`, `Trust` and `types.Evidence` take, `pem.one` the only block of a kind, and `pem.Reader`
+  each block in turn with its kind and label. `pem.Limits` bounds the text, a block and the number of blocks. What is
+  read is owned and erased when released.
+
+### Changed
+
+- Every PEM text cloak reads (`PrivateKey.parse`, `Identity.initPem` and `initExternalPem`, `Trust.addPem` and the
+  loaders on it) is held to RFC 7468's form: a BEGIN or END marker is alone on its line, a label is printable words with
+  single spaces or hyphens between them, base64 has blanks at the ends of its lines only, and an END line without its
+  BEGIN is refused. Each is `error.InvalidPem`.
+
 ### Fixed
 
 - `Trust.addDir` and `Trust.addSystem` answer `error.NameTooLong` on Linux too, whatever the build mode, for a link in a certificate directory to a name longer than the file system's names may be.

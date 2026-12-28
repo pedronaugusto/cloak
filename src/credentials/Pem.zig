@@ -1,4 +1,5 @@
-//! Bounded textual armor. Decoded buffers belong to the caller.
+//! Bounded textual armor (RFC 7468), the one reader and the one writer of it. Decoded buffers belong
+//! to the caller. `Blocks.zig` is what a project that uses cloak reads it with.
 const std = @import("std");
 const SecretBytes = @import("aegis").SecretBytes;
 const Secret = @import("aegis").Secret;
@@ -24,50 +25,69 @@ pub fn init(text: []const u8) Pem {
     @setRuntimeSafety(true);
     return .{ .text = text };
 }
-pub fn next(it: *Pem, gpa: std.mem.Allocator, max_bytes: usize) Error!?Block {
+/// One block's text: its label, and its body from the end of the BEGIN marker to the END line.
+pub const Frame = struct { label: []const u8, body: []const u8 };
+
+/// The next block's text, its markers checked and its body not yet read: a marker is alone on its
+/// line, the END line says the BEGIN line's label, and the label is one RFC 7468 allows. Null after
+/// the last block.
+pub fn frame(it: *Pem) error{InvalidPem}!?Frame {
     @setRuntimeSafety(true);
-    if (it.text.len > max_bytes) return error.InputLimit;
-    const begin = "-----BEGIN ";
     // Text before a block is permitted and skipped (RFC 7468 section 5.2), as the
     // attributes a PKCS #12 export writes and a bundle's comments are; text after the last
-    // block is not.
+    // block is not. An END line in it is a block that lost its BEGIN, and no comment.
     const start = boundary(it.text, it.offset) orelse {
         if (std.mem.trim(u8, it.text[it.offset..], " \t\r\n").len != 0) return error.InvalidPem;
         it.offset = it.text.len;
         return null;
     };
-    const rest = it.text[start..];
-    const cut = std.mem.find(u8, rest[begin.len..], "-----") orelse return error.InvalidPem;
-    const label = rest[begin.len..][0..cut];
-    if (label.len == 0 or label.len > 64) return error.InvalidPem;
-    // Public grammar bounds the marker at 8 + 64 + 5 bytes; no heap owner needed.
-    var ending_buffer: [77]u8 = undefined;
-    const ending = std.mem.print(&ending_buffer, "-----END {s}-----", .{label}) catch return error.InvalidPem;
-    const body_start = begin.len + cut + 5;
-    const end = std.mem.findPos(u8, rest, body_start, ending) orelse return error.InvalidPem;
-    var compact_owner = try SecretBytes.init(gpa, end - body_start);
+    if (marker(it.text[0..start], it.offset, end_marker) != null) return error.InvalidPem;
+    const from = start + begin_marker.len;
+    const label_end = std.mem.findPos(u8, it.text, from, "-----") orelse return error.InvalidPem;
+    const label = it.text[from..label_end];
+    if (!validLabel(label)) return error.InvalidPem;
+    const body_start = label_end + 5;
+    if (!blankLine(it.text[body_start..])) return error.InvalidPem;
+    const end = marker(it.text, body_start, end_marker) orelse return error.InvalidPem;
+    const closing = it.text[end + end_marker.len ..];
+    if (!std.mem.startsWith(u8, closing, label) or !std.mem.startsWith(u8, closing[label.len..], "-----")) return error.InvalidPem;
+    const after = label.len + 5;
+    if (!blankLine(closing[after..])) return error.InvalidPem;
+    const body = it.text[body_start..end];
+    // A marker inside a body is a block that lost its END.
+    if (std.mem.find(u8, body, "-----") != null) return error.InvalidPem;
+    it.offset = end + end_marker.len + after;
+    return .{ .label = label, .body = body };
+}
+
+/// The next block, decoded; null after the last.
+pub fn next(it: *Pem, gpa: std.mem.Allocator, max_bytes: usize) Error!?Block {
+    @setRuntimeSafety(true);
+    if (it.text.len > max_bytes) return error.InputLimit;
+    const found = (try it.frame()) orelse return null;
+    return try decode(gpa, found, max_bytes);
+}
+
+/// A block's body decoded, at most `max_bytes` of it.
+pub fn decode(gpa: std.mem.Allocator, found: Frame, max_bytes: usize) Error!Block {
+    @setRuntimeSafety(true);
+    var compact_owner = try SecretBytes.init(gpa, found.body.len);
     defer compact_owner.deinit(gpa);
-    compact_owner.resizeWithinCapacity(end - body_start) catch return error.InputLimit;
+    compact_owner.resizeWithinCapacity(found.body.len) catch return error.InputLimit;
     const compact = compact_owner.exposeMut();
     var len: usize = 0;
     var legacy = false;
     var dek: ?[]const u8 = null;
-    var lines = std.mem.splitScalar(u8, rest[body_start..end], '\n');
+    var lines = std.mem.splitAny(u8, found.body, "\r\n");
     while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
+        const line = std.mem.trim(u8, raw, " \t");
         if (std.mem.startsWith(u8, line, "Proc-Type:")) {
             if (legacy or len != 0 or !std.mem.eql(u8, line, "Proc-Type: 4,ENCRYPTED")) return error.InvalidPem;
             legacy = true;
         } else if (std.mem.startsWith(u8, line, "DEK-Info:")) {
             if (dek != null or len != 0) return error.InvalidPem;
             dek = std.mem.trim(u8, line[9..], " \t");
-        } else {
-            for (line) |c| {
-                if (std.ascii.isWhitespace(c)) continue;
-                compact[len] = c;
-                len += 1;
-            }
-        }
+        } else len += try unwrapLine(compact[len..], line);
     }
     if (legacy != (dek != null)) return error.InvalidPem;
     const size = Base64.size(compact[0..len]) catch return error.InvalidPem;
@@ -77,17 +97,66 @@ pub fn next(it: *Pem, gpa: std.mem.Allocator, max_bytes: usize) Error!?Block {
     storage.resizeWithinCapacity(size) catch return error.InputLimit;
     const der = storage.exposeMut();
     Base64.decode(der, compact[0..len]) catch return error.InvalidPem;
-    it.offset = start + end + ending.len;
-    var block: Block = .{ .label = label, .der = der, .storage = undefined, .legacy = legacy, .dek = dek };
+    var block: Block = .{ .label = found.label, .der = der, .storage = undefined, .legacy = legacy, .dek = dek };
     storage.moveInto(&block.storage);
     return block;
 }
+
+/// The base64 characters of a body that holds nothing else, in `out`, which is as long as the
+/// body: for a block that is public, a trust file's. Returns how many.
+pub fn unwrap(out: []u8, body: []const u8) error{InvalidPem}!usize {
+    @setRuntimeSafety(true);
+    var len: usize = 0;
+    var lines = std.mem.splitAny(u8, body, "\r\n");
+    while (lines.next()) |raw| len += try unwrapLine(out[len..], std.mem.trim(u8, raw, " \t"));
+    return len;
+}
+
+/// A line's characters, copied: blanks stand only at its ends (RFC 7468 section 3's `base64line`).
+fn unwrapLine(out: []u8, line: []const u8) error{InvalidPem}!usize {
+    for (line) |c| if (c == ' ' or c == '\t') return error.InvalidPem;
+    @memcpy(out[0..line.len], line);
+    return line.len;
+}
+
+/// RFC 7468 section 3's label: printable characters other than the hyphen, with one space or hyphen
+/// between two of them; here one character at least and 64 at most.
+fn validLabel(label: []const u8) bool {
+    if (label.len == 0 or label.len > 64) return false;
+    var separated = true;
+    for (label) |c| {
+        const separator = c == ' ' or c == '-';
+        if (!separator and (c < 0x21 or c > 0x7e)) return false;
+        if (separator and separated) return false;
+        separated = separator;
+    }
+    return !separated;
+}
+
+/// Whether nothing but blanks stands before the first line break, or the end.
+fn blankLine(text: []const u8) bool {
+    for (text) |c| switch (c) {
+        ' ', '\t' => {},
+        '\r', '\n' => return true,
+        else => return false,
+    };
+    return true;
+}
+
+const begin_marker = "-----BEGIN ";
+const end_marker = "-----END ";
+
 /// Where the next `-----BEGIN ` that starts a line is, at or after `from`; only blanks may
 /// come before it on its line.
 pub fn boundary(text: []const u8, from: usize) ?usize {
+    return marker(text, from, begin_marker);
+}
+
+/// Where the next `wanted` that starts a line is, as `boundary` finds one.
+fn marker(text: []const u8, from: usize, wanted: []const u8) ?usize {
     @setRuntimeSafety(true);
     var at = from;
-    while (std.mem.findPos(u8, text, at, "-----BEGIN ")) |found| {
+    while (std.mem.findPos(u8, text, at, wanted)) |found| {
         var line = found;
         while (line > 0 and (text[line - 1] == ' ' or text[line - 1] == '\t')) line -= 1;
         if (line == 0 or text[line - 1] == '\n' or text[line - 1] == '\r') return found;

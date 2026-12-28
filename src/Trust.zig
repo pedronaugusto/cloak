@@ -85,37 +85,25 @@ fn importPem(comptime system_bundle: bool, t: *Trust, pem: []const u8, limits: L
     const count = t.roots.items.len;
     const bytes = t.bytes;
     errdefer t.rollback(count, bytes);
-    const begin = "-----BEGIN CERTIFICATE-----";
-    const end = "-----END CERTIFICATE-----";
-    var at: usize = 0;
     var blocks: usize = 0;
     var certificates: usize = 0;
     // Text before a block is skipped (RFC 7468 section 5.2): bundles name each root in a
     // comment before it. Text after the last block is not.
-    while (Pem.boundary(pem, at)) |start| {
+    var armor = Pem.init(pem);
+    while (try armor.frame()) |block| {
         if (system_bundle) {
             if (bound.reached(blocks, limits.roots)) return error.TrustLimit;
             blocks += 1;
         }
-        const rest = pem[start..];
-        if (!std.mem.startsWith(u8, rest, begin)) {
+        if (!std.mem.eql(u8, block.label, "CERTIFICATE")) {
             // Another kind of block: refused when named, passed over in a system bundle.
             if (!system_bundle) return error.InvalidPem;
-            const close = std.mem.findPos(u8, pem, start, "-----END ") orelse return error.InvalidPem;
-            at = (std.mem.findPos(u8, pem, close + "-----END ".len, "-----") orelse return error.InvalidPem) + "-----".len;
             continue;
         }
-        const body = rest[begin.len..];
-        const finish = std.mem.find(u8, body, end) orelse return error.InvalidPem;
-        const encoded = body[0..finish];
-        const compact = try t.gpa.alloc(u8, encoded.len);
+        const compact = try t.gpa.alloc(u8, block.body.len);
         defer t.gpa.free(compact);
-        var len: usize = 0;
-        for (encoded) |c| {
-            if (std.ascii.isWhitespace(c)) continue;
-            compact[len] = c;
-            len += 1;
-        }
+        const len = try Pem.unwrap(compact, block.body);
+        // A root is public: std's decoder, which is quicker than the one a key's text needs.
         const decoder = std.base64.standard.Decoder;
         const der_len = decoder.calcSizeForSlice(compact[0..len]) catch return error.InvalidPem;
         if (bound.over(der_len, limits.certificate_bytes)) return error.TrustLimit;
@@ -127,9 +115,8 @@ fn importPem(comptime system_bundle: bool, t: *Trust, pem: []const u8, limits: L
             else => if (!system_bundle) return err,
         };
         certificates += 1;
-        at = start + begin.len + finish + end.len;
     }
-    if (certificates == 0 or std.mem.trim(u8, pem[at..], " \t\r\n").len != 0) return error.InvalidPem;
+    if (certificates == 0) return error.InvalidPem;
 }
 
 /// Loading occurs before traffic. Finite deadlines use caller-provided Io concurrency;

@@ -26,7 +26,18 @@ pub const Issuer = @import("Issue.zig").Issuer;
 pub const issue = @import("Issue.zig").issue;
 pub const request = @import("Issue.zig").request;
 pub const verifyRequest = @import("Issue.zig").verifyRequest;
-/// PEM armour for any DER: certificates, requests, keys.
+/// PEM armour (RFC 7468) for any DER, read and written: certificates, requests, CRLs, keys.
+/// `pem.all` reads a chain, `pem.one` the only block of a kind, `pem.Reader` every block in turn.
 pub const pem = struct {
+    const Blocks = @import("credentials/Blocks.zig");
     pub const write = @import("credentials/Pem.zig").write;
+    pub const Kind = Blocks.Kind;
+    pub const Limits = Blocks.Limits;
+    pub const Block = Blocks.Block;
+    pub const Reader = Blocks.Reader;
+    pub const Ders = Blocks.Ders;
+    pub const ReadError = Blocks.ReadError;
+    pub const PickError = Blocks.PickError;
+    pub const all = Blocks.all;
+    pub const one = Blocks.one;
 };
