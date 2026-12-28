@@ -960,3 +960,59 @@ test "F132 catalogue_early_data_between_hello_fragments_unexpected (declined ear
     defer pair.deinit();
     try pair.run();
 }
+
+/// The sessions of `fixture`'s cache in a new one, as the next run of the program has them.
+fn nextRun(fixture: *Fixture, now: i64) !void {
+    const time = types.RealSeconds.fromRaw(now).toTimestamp();
+    var bytes = try fixture.cache.save(gpa, time);
+    defer bytes.deinit(gpa);
+    fixture.cache.deinit();
+    fixture.cache = try SessionCache.init(gpa, .{});
+    try fixture.cache.load(bytes.expose(), time, .{});
+}
+
+test "a session kept across runs resumes to the same name under the same trust and settings, and no other" {
+    const Change = enum { none, name, trust, generation, alpn };
+    for ([_]@import("crypto/Suite.zig").Version{ .tls13, .tls12 }) |version| for (std.enums.values(Change)) |change| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        var options = fixture.options(1);
+        options.client_max = version;
+        options.client_tls12_tickets = true;
+        options.server_tls12_tickets = true;
+        options.client_trust_digest = @splat(7);
+        const first = try connect(options);
+        first.deinit();
+        const kept = fixture.cache.count();
+        try std.testing.expect(kept != 0);
+        try nextRun(&fixture, pki.time + 60);
+        try expect.equal(kept, fixture.cache.count());
+        options.seed = 2;
+        options.time = pki.time + 60;
+        switch (change) {
+            .none => {},
+            .name => options.client_server_name = .{ .name = "www.example.com" },
+            .trust => options.client_trust_digest = @splat(8),
+            .generation => options.client_trust_digest = null,
+            .alpn => options.client_alpn = &.{"h2"},
+        }
+        const second = try connect(options);
+        defer second.deinit();
+        try expect.equal(change == .none, second.client.info().?.resumed);
+        if (change != .none) continue;
+        try std.testing.expect(second.client.info().?.peer_authenticated);
+        try exportsMatch(second);
+    };
+}
+
+test "a session whose trust only this process can name is not kept across runs" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const first = try connect(fixture.options(1));
+    first.deinit();
+    try expect.equal(@as(usize, 2), fixture.cache.count());
+    try nextRun(&fixture, pki.time);
+    try expect.equal(@as(usize, 0), fixture.cache.count());
+}

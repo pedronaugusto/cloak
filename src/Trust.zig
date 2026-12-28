@@ -324,11 +324,36 @@ pub fn freeze(t: *Trust) FreezeError!Snapshot {
     // The caller's limits bounded the store as it was built: the index takes all it admitted.
     var index = try certificate.Issuers.init(t.gpa, roots, .{ .anchors = roots.len, .bytes = t.bytes });
     errdefer index.deinit();
-    const state: Handle = try .create(t.gpa, .{ .gpa = t.gpa, .roots = roots, .index = index, .generation = t.next_generation, .system = t.system });
+    const name = try digestOf(t.gpa, t.system, roots);
+    const state: Handle = try .create(t.gpa, .{ .gpa = t.gpa, .roots = roots, .index = index, .generation = t.next_generation, .system = t.system, .digest = name });
     t.roots.clearRetainingCapacity();
     t.bytes = 0;
     t.next_generation = following;
     return .{ .state = state };
+}
+
+/// SHA-256 over the policy and the roots, in the order of their own digests: a directory lists its
+/// files in any order.
+fn digestOf(gpa: std.mem.Allocator, system: System, roots: []const []const u8) std.mem.Allocator.Error![32]u8 {
+    @setRuntimeSafety(true);
+    const Sha256 = std.crypto.hash.sha2.Sha256;
+    const each = try gpa.alloc([32]u8, roots.len);
+    defer gpa.free(each);
+    for (roots, each) |root, *out| Sha256.hash(root, out, .{});
+    std.mem.sortUnstable([32]u8, each, {}, struct {
+        fn less(_: void, a: [32]u8, b: [32]u8) bool {
+            return std.mem.lessThan(u8, &a, &b);
+        }
+    }.less);
+    var h = Sha256.init(.{});
+    h.update("cloak trust v1");
+    h.update(switch (system) {
+        .portable => "p",
+        .macos => "m",
+        .windows => "w",
+    });
+    for (each) |*root| h.update(root);
+    return h.finalResult();
 }
 
 fn rollback(t: *Trust, count: usize, bytes: usize) void {
@@ -345,6 +370,7 @@ const State = struct {
     index: certificate.Issuers,
     generation: TrustGeneration,
     system: System,
+    digest: [32]u8,
 };
 
 /// The last snapshot's cleanup.
@@ -382,6 +408,15 @@ pub const Snapshot = struct {
     pub fn generation(s: Snapshot) TrustGeneration {
         @setRuntimeSafety(true);
         return s.state.get().generation;
+    }
+
+    /// A name for what is trusted that holds in any process: SHA-256 over the policy (the portable
+    /// one or a system's) and the roots, whatever order they were added in. A generation counts the
+    /// snapshots of one builder and says nothing in the next run. Of a system's policy it names the
+    /// system and the roots added besides, not what the system trusts.
+    pub fn digest(s: Snapshot) [32]u8 {
+        @setRuntimeSafety(true);
+        return s.state.get().digest;
     }
 
     pub fn systemPolicy(s: Snapshot) System {

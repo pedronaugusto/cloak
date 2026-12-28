@@ -568,3 +568,30 @@ fn expectImportError(result: anyerror!void, expected: anyerror) !void {
     };
     return error.TestUnexpectedResult;
 }
+
+test "a snapshot's digest names its roots and policy in any process, whatever their order" {
+    const gpa = std.testing.allocator;
+    const roots = [_][]const u8{ testdata.file("testing/pki/ca.der"), testdata.file("verify/fixtures/vectors/p256.der") };
+    var digests: [5][32]u8 = undefined;
+    for ([_][]const usize{ &.{ 0, 1 }, &.{ 1, 0 }, &.{0}, &.{1} }, digests[0..4]) |order, *digest| {
+        var trust = Trust.init(gpa);
+        defer trust.deinit();
+        // A builder's second snapshot, of another generation.
+        try trust.addDer(roots[0], .{});
+        const earlier = try trust.freeze();
+        earlier.deinit();
+        for (order) |i| try trust.addDer(roots[i], .{});
+        const snapshot = try trust.freeze();
+        defer snapshot.deinit();
+        digest.* = snapshot.digest();
+    }
+    var trust = Trust.init(gpa);
+    defer trust.deinit();
+    trust.system = .macos;
+    try trust.addDer(roots[0], .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    digests[4] = snapshot.digest();
+    try std.testing.expectEqualSlices(u8, &digests[0], &digests[1]);
+    for (digests[1..], 1..) |a, i| for (digests[i + 1 ..]) |b| try std.testing.expect(!std.mem.eql(u8, &a, &b));
+}

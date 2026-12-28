@@ -252,6 +252,8 @@ tls12: ?*Flight.Secrets12 = null,
 // Resumption.
 /// The cache key: everything the authority of a stored session depended on.
 cache_key: [32]u8 = @splat(0),
+/// The key names nothing that only this process knows: its sessions may be written down.
+cache_lasting: bool = false,
 /// The tickets offered in the hello (TLS 1.3, TLS 1.2), until the ServerHello answers them.
 offered: ?SessionCache.Taken = null,
 offered12: ?SessionCache.Taken = null,
@@ -508,6 +510,10 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Client {
         // A ticket is chosen and aged by the clock, before the hello.
         if (options.hello.allows13() or (resumption.tls12 and options.hello.allows12())) self.need_now = .time;
         self.cache_key = cacheKey(options, resumption.namespace);
+        self.cache_lasting = switch (options.verify) {
+            .full => |full| full.trust_digest != null,
+            .none, .raw_key, .leaf_key => true,
+        };
     }
     var keep = false;
     for (credentials) |credential| {
@@ -912,7 +918,7 @@ fn cacheKey(options: Options, namespace: []const u8) [32]u8 {
             hash.update(value);
         }
     }.bytes;
-    part(&h, "cloak session cache v1");
+    part(&h, "cloak session cache v2");
     part(&h, namespace);
     part(&h, options.hello.sni);
     part(&h, &.{ @backingInt(options.hello.transport), @intFromBool(options.hello.require_hybrid), @intFromBool(options.hello.require_alpn), @intFromBool(options.hello.require_pq_auth) });
@@ -936,7 +942,7 @@ fn cacheKey(options: Options, namespace: []const u8) [32]u8 {
                 .identity = options.identity,
                 .purpose = .server,
                 .time = .zero,
-                .trust_generation = full.trust_generation,
+                .trust_generation = if (full.trust_digest == null) full.trust_generation else .fromRaw(0),
                 .policy_generation = full.policy_generation,
                 .mode = .full,
                 .policy = full.policy,
@@ -946,6 +952,7 @@ fn cacheKey(options: Options, namespace: []const u8) [32]u8 {
                 .anchor_policies = full.anchor_policies,
             };
             part(&h, &request.digest());
+            if (full.trust_digest) |*digest| part(&h, digest) else part(&h, "a trust of this process");
         },
     }
     // The ECH policy: a session from an ECH handshake resumes only under the same configs.
@@ -983,11 +990,21 @@ fn takeTicket(self: *Client) void {
     const resumption = self.options.resumption orelse return;
     if (self.options.hello.allows13() and self.external_live == 0) if (resumption.cache.take(&self.cache_key, .tls13, self.origin)) |found| {
         var taken = found;
-        if (self.options.hello.offers13(taken.entry.suite.tls13().?)) self.offered = taken else taken.release();
+        if (self.pinListed(taken.entry.pin) and self.options.hello.offers13(taken.entry.suite.tls13().?)) self.offered = taken else taken.release();
     };
     if (self.sendsTickets12()) if (resumption.cache.take(&self.cache_key, .tls12, self.origin)) |found| {
         var taken = found;
-        if (self.options.hello.offers12(taken.entry.suite.tls12().?)) self.offered12 = taken else taken.release();
+        if (self.pinListed(taken.entry.pin) and self.options.hello.offers12(taken.entry.suite.tls12().?)) self.offered12 = taken else taken.release();
+    };
+}
+
+/// Whether a session's pin is one of this connection's: `Info.pin` is an index into the caller's
+/// pins, and a cache may have been read from bytes that say anything.
+fn pinListed(self: *const Client, pin: ?u16) bool {
+    const index = pin orelse return true;
+    return switch (self.options.verify) {
+        .raw_key, .leaf_key => |pinned| index < pinned.pins.len,
+        .none, .full => false,
     };
 }
 
@@ -2150,6 +2167,7 @@ fn storeTicket(self: *Client, ticket: *const Messages.Ticket) Error!void {
                 .auth_expires = self.auth_expires,
                 .authenticated = self.authenticated,
                 .pin = self.pin,
+                .lasting = self.cache_lasting,
             });
         },
     }

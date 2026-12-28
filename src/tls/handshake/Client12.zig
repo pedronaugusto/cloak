@@ -536,5 +536,6 @@ fn storeTicket(self: anytype) void {
         .auth_expires = self.auth_expires,
         .authenticated = self.authenticated and self.options.verify != .none,
         .pin = self.pin,
+        .lasting = self.cache_lasting,
     });
 }

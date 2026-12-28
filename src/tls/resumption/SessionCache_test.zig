@@ -1,5 +1,7 @@
 const std = @import("std");
 const expect = @import("shakedown").expect;
+const shakedown = @import("shakedown");
+const inputs = @import("../../testing/inputs.zig");
 const SessionCache = @import("SessionCache.zig");
 
 fn fields(key: *const [32]u8, ticket: []const u8, expires: i64) SessionCache.Fields {
@@ -96,4 +98,211 @@ test "a session cache full of small tickets makes room for the longest one, disp
     var taken = cache.take(&large, .tls13, 0).?;
     defer taken.release();
     try expect.equalSlices(u8, &long, taken.entry.ticket);
+}
+
+const gpa = std.testing.allocator;
+
+fn at(seconds: i64) std.Io.Timestamp {
+    return .fromNanoseconds(@as(i96, seconds) * std.time.ns_per_s);
+}
+
+/// A session of settings another run can name.
+fn lasting(key: *const [32]u8, ticket: []const u8, expires: i64) SessionCache.Fields {
+    var entry = fields(key, ticket, expires);
+    entry.lasting = true;
+    return entry;
+}
+
+/// Two sessions of one key and one of another, a TLS 1.2 one with every field set, written at 1000.
+fn written(allocator: std.mem.Allocator) !@import("aegis").SecretBytes {
+    var cache = try SessionCache.init(allocator, .{});
+    defer cache.deinit();
+    _ = cache.store(lasting(&@splat(1), "one", 5000));
+    _ = cache.store(lasting(&@splat(1), "two", 6000));
+    _ = cache.store(.{ .key = &@splat(2), .ticket = "older", .version = .tls12, .suite = .ecdhe_ecdsa_aes_256_gcm_sha384, .secret = &@as([48]u8, @splat(9)), .group = .p384, .age_add = 0xfedcba98, .received_ms = 999_123, .expires = 7000, .origin = 900, .auth_expires = 8000, .authenticated = false, .pin = 3, .lasting = true });
+    return cache.save(allocator, at(1000));
+}
+
+/// `bytes` with the digest of what is now before it.
+fn seal(bytes: []u8) void {
+    if (bytes.len < 32) return;
+    std.crypto.hash.sha2.Sha256.hash(bytes[0 .. bytes.len - 32], bytes[bytes.len - 32 ..][0..32], .{});
+}
+
+test "saved sessions are read back into another cache, whole and in their order" {
+    var bytes = try written(gpa);
+    defer bytes.deinit(gpa);
+    // The magic, version 1, 1000 seconds and three entries.
+    try expect.equalSlices(u8, "cloaksc\x00" ++ "\x00\x01" ++ "\x00\x00\x00\x00\x00\x00\x03\xe8" ++ "\x00\x00\x00\x03", bytes.expose()[0..22]);
+    var cache = try SessionCache.init(gpa, .{});
+    defer cache.deinit();
+    try cache.load(bytes.expose(), at(1000), .{});
+    try expect.equal(@as(usize, 3), cache.count());
+    for ([_][]const u8{ "two", "one" }) |ticket| {
+        var taken = cache.take(&@splat(1), .tls13, 1000).?;
+        defer taken.release();
+        try expect.equalSlices(u8, ticket, taken.entry.ticket);
+        try expect.equalSlices(u8, &@as([32]u8, @splat(1)), taken.entry.secretBytes());
+        try std.testing.expect(taken.entry.authenticated and taken.entry.pin == null);
+    }
+    var taken = cache.take(&@splat(2), .tls12, 1000).?;
+    defer taken.release();
+    const entry = taken.entry;
+    try expect.equalSlices(u8, "older", entry.ticket);
+    try expect.equalSlices(u8, &@as([48]u8, @splat(9)), entry.secretBytes());
+    try std.testing.expect(entry.suite == .ecdhe_ecdsa_aes_256_gcm_sha384 and entry.group == .p384 and entry.pin.? == 3 and !entry.authenticated);
+    try expect.equal(@as(u32, 0xfedcba98), entry.age_add);
+    for ([_]i64{ 999_123, 7000, 900, 8000 }, [_]i64{ entry.received_ms, entry.expires, entry.origin, entry.auth_expires }) |want, got| try expect.equal(want, got);
+}
+
+test "sessions are saved while they live and only when another run can name their settings" {
+    var cache = try SessionCache.init(gpa, .{});
+    defer cache.deinit();
+    _ = cache.store(fields(&@splat(1), "this process's", 5000));
+    _ = cache.store(lasting(&@splat(2), "expired", 1000));
+    _ = cache.store(lasting(&@splat(3), "short", 1100));
+    _ = cache.store(lasting(&@splat(4), "long", 5000));
+    var bytes = try cache.save(gpa, at(1000));
+    defer bytes.deinit(gpa);
+    // Saving takes nothing out.
+    try expect.equal(@as(usize, 4), cache.count());
+    var next = try SessionCache.init(gpa, .{});
+    defer next.deinit();
+    try next.load(bytes.expose(), at(1100), .{});
+    try expect.equal(@as(usize, 1), next.count());
+    var taken = next.take(&@splat(4), .tls13, 1100).?;
+    taken.release();
+    // What was read may be written again; an empty cache is written and read too.
+    var none = try next.save(gpa, at(1100));
+    defer none.deinit(gpa);
+    try expect.equal(@as(usize, 22 + 32), none.len());
+    try next.load(none.expose(), at(1100), .{});
+    try expect.equal(@as(usize, 0), next.count());
+}
+
+test "saved sessions cut or altered anywhere are refused, and none of them is taken" {
+    var bytes = try written(gpa);
+    defer bytes.deinit(gpa);
+    var cache = try SessionCache.init(gpa, .{});
+    defer cache.deinit();
+    for (0..bytes.len()) |len| try expect.failure(error.InvalidSessions, cache.load(bytes.expose()[0..len], at(1000), .{}));
+    for (bytes.exposeMut(), 0..) |*byte, i| {
+        byte.* ^= 0x40;
+        // The version is read first: another's bytes are not this one's to judge.
+        try expect.failure(if (i == 8 or i == 9) error.UnsupportedVersion else error.InvalidSessions, cache.load(bytes.expose(), at(1000), .{}));
+        byte.* ^= 0x40;
+    }
+    const longer = try std.mem.concat(gpa, u8, &.{ bytes.expose(), "\x00" });
+    defer gpa.free(longer);
+    try expect.failure(error.InvalidSessions, cache.load(longer, at(1000), .{}));
+    try expect.failure(error.InvalidSessions, cache.load(bytes.expose(), at(1000), .{ .max_bytes = .fromRaw(bytes.len() - 1) }));
+    try expect.equal(@as(usize, 0), cache.count());
+}
+
+test "saved sessions are refused once too old, and from after now" {
+    var bytes = try written(gpa);
+    defer bytes.deinit(gpa);
+    var cache = try SessionCache.init(gpa, .{});
+    defer cache.deinit();
+    try expect.failure(error.StaleSessions, cache.load(bytes.expose(), at(999), .{}));
+    try expect.failure(error.StaleSessions, cache.load(bytes.expose(), at(1000 + 24 * 60 * 60 + 1), .{}));
+    try expect.failure(error.StaleSessions, cache.load(bytes.expose(), at(1061), .{ .max_age = .fromSeconds(60) }));
+    try expect.equal(@as(usize, 0), cache.count());
+    try cache.load(bytes.expose(), at(1060), .{ .max_age = .fromSeconds(60) });
+    try expect.equal(@as(usize, 3), cache.count());
+}
+
+test "saved sessions whose fields no session has are refused under a good digest" {
+    // Offsets in the first entry, after the header's 22 bytes: a key of 32 and a sequence of 8.
+    const first = 22 + 40;
+    const Edit = struct { at: usize, value: []const u8 };
+    for ([_]Edit{
+        .{ .at = 18, .value = "\xff\xff\xff\xff" }, // more entries than there are bytes
+        .{ .at = 18, .value = "\x00\x00\x00\x02" }, // fewer than there are
+        .{ .at = first, .value = "\x03\x02" }, // TLS 1.1
+        .{ .at = first, .value = "\x03\x03" }, // TLS 1.2 with a TLS 1.3 suite
+        .{ .at = first + 2, .value = "\x13\x05" }, // TLS_AES_128_CCM_8_SHA256
+        .{ .at = first + 4, .value = "\x00\x00" }, // no group
+        .{ .at = first + 10, .value = "\x80" }, // received before the epoch
+        .{ .at = first + 10 + 32, .value = "\x05" }, // a flag no version sets
+        .{ .at = first + 10 + 34, .value = "\x01" }, // a pin the flags say is not there
+        .{ .at = first + 10 + 35 + 48, .value = "\x00\x00" }, // no ticket
+        .{ .at = first + 10 + 35 + 48, .value = "\xff\xff" }, // one past the end
+    }) |edit| {
+        var bytes = try written(gpa);
+        defer bytes.deinit(gpa);
+        @memcpy(bytes.exposeMut()[edit.at..][0..edit.value.len], edit.value);
+        seal(bytes.exposeMut());
+        var cache = try SessionCache.init(gpa, .{});
+        defer cache.deinit();
+        try expect.failure(error.InvalidSessions, cache.load(bytes.expose(), at(1000), .{}));
+        try expect.equal(@as(usize, 0), cache.count());
+    }
+}
+
+test "loaded sessions keep to the bounds of the cache they go into" {
+    var bytes = try written(gpa);
+    defer bytes.deinit(gpa);
+    var cache = try SessionCache.init(gpa, .{ .max_entries = .fromRaw(2), .per_key = .fromRaw(1) });
+    defer cache.deinit();
+    try cache.load(bytes.expose(), at(1000), .{});
+    try expect.equal(@as(usize, 2), cache.count());
+    var taken = cache.take(&@splat(1), .tls13, 1000).?;
+    defer taken.release();
+    try expect.equalSlices(u8, "two", taken.entry.ticket);
+}
+
+test "saving and loading sessions release what they took, whichever allocation fails" {
+    var bytes = try written(gpa);
+    defer bytes.deinit(gpa);
+    // A cache drops a ticket there is no memory for, so the saver and the reader are run apart from
+    // the stores before them.
+    var full = try SessionCache.init(gpa, .{});
+    defer full.deinit();
+    try full.load(bytes.expose(), at(1000), .{});
+    var no_resize = shakedown.alloc.NoResize.init(gpa);
+    try std.testing.checkAllAllocationFailures(no_resize.allocator(), saveOnce, .{&full});
+    for (0..8) |index| {
+        var failing: std.testing.FailingAllocator = .init(gpa, .{ .fail_index = index });
+        var cache = SessionCache.init(failing.allocator(), .{}) catch |err| switch (err) {
+            error.OutOfMemory => continue,
+            error.InvalidOptions => return err,
+        };
+        defer cache.deinit();
+        cache.load(bytes.expose(), at(1000), .{}) catch |err| {
+            try expect.equal(error.OutOfMemory, err);
+            try expect.equal(@as(usize, 0), cache.count());
+        };
+    }
+}
+
+fn saveOnce(allocator: std.mem.Allocator, cache: *SessionCache) !void {
+    var bytes = try cache.save(allocator, at(1000));
+    bytes.deinit(allocator);
+}
+
+test "fuzz saved sessions: any bytes load whole or not at all" {
+    try shakedown.check(gpa, {}, loadsAny, .{ .cases = 64 });
+}
+
+fn loadsAny(_: void, case: *shakedown.Case) !void {
+    var seed = try written(gpa);
+    defer seed.deinit(gpa);
+    var buffer: [2048]u8 = undefined;
+    const bytes = inputs.draw(case, &buffer, &.{seed.expose()}, 256);
+    // Most reach the entries only under a digest of what they now are.
+    if (shakedown.gen.boolean(case.source)) seal(bytes);
+    var cache = try SessionCache.init(gpa, .{});
+    defer cache.deinit();
+    cache.load(bytes, at(1000), .{}) catch |err| {
+        try std.testing.expect(err != error.OutOfMemory);
+        return expect.equal(@as(usize, 0), cache.count());
+    };
+    // What was taken can be written and read again.
+    var again = try cache.save(gpa, at(1000));
+    defer again.deinit(gpa);
+    var next = try SessionCache.init(gpa, .{});
+    defer next.deinit();
+    try next.load(again.expose(), at(1000), .{});
+    try expect.equal(cache.count(), next.count());
 }

@@ -58,6 +58,10 @@ pub const Trust = union(enum) {
 /// `@fieldParentPtr`.
 pub const Custom = struct {
     generation: certificates.types.TrustGeneration,
+    /// A name for what this verifier trusts that is the same in any process and changes when the
+    /// trust does. With one, a client's sessions can be kept across runs (`SessionCache.save`);
+    /// without, they are of this process and the generation.
+    digest: ?[32]u8 = null,
     /// A verifier that waits (an online status check, a remote policy) waits through `io`, and
     /// returns `error.Canceled` when its task is canceled: the session sends the peer nothing.
     verify: *const fn (custom: *Custom, io: std.Io, gpa: std.mem.Allocator, request: certificates.types.Request) VerifyError!certificates.types.Verification,
@@ -322,8 +326,8 @@ pub fn open(
     for (options.credentials) |credential| if (credential.auth.identity.noiseLength() == null and options.signer == null) return error.SignerRequired;
     const policy: Connection.Verify = switch (options.trust) {
         .none => .none,
-        .snapshot => |snapshot| .{ .full = .{ .trust_generation = snapshot.generation(), .policy = options.policy, .pins = options.pins, .evidence = options.evidence } },
-        .custom => |custom| .{ .full = .{ .trust_generation = custom.generation, .policy = options.policy, .pins = options.pins, .evidence = options.evidence } },
+        .snapshot => |snapshot| .{ .full = .{ .trust_generation = snapshot.generation(), .trust_digest = snapshot.digest(), .policy = options.policy, .pins = options.pins, .evidence = options.evidence } },
+        .custom => |custom| .{ .full = .{ .trust_generation = custom.generation, .trust_digest = custom.digest, .policy = options.policy, .pins = options.pins, .evidence = options.evidence } },
         .raw_keys => |pins| .{ .raw_key = .{ .pins = pins } },
         .leaf_keys => |pins| .{ .leaf_key = .{ .pins = pins } },
     };
@@ -575,8 +579,8 @@ pub fn accept(
 fn clientVerify(trust: Trust, policy: certificates.types.Policy) error{InvalidOptions}!Connection.Verify {
     return switch (trust) {
         .none => .none,
-        .snapshot => |snapshot| .{ .full = .{ .trust_generation = snapshot.generation(), .policy = policy } },
-        .custom => |custom| .{ .full = .{ .trust_generation = custom.generation, .policy = policy } },
+        .snapshot => |snapshot| .{ .full = .{ .trust_generation = snapshot.generation(), .trust_digest = snapshot.digest(), .policy = policy } },
+        .custom => |custom| .{ .full = .{ .trust_generation = custom.generation, .trust_digest = custom.digest, .policy = policy } },
         .raw_keys => |pins| .{ .raw_key = .{ .pins = pins } },
         // The pinned leaf keys are the trust's own: there is no policy to apply.
         .leaf_keys => |pins| if (policy.transparency != null) error.InvalidOptions else .{ .leaf_key = .{ .pins = pins } },

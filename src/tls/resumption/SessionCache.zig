@@ -4,13 +4,17 @@
 //! A connection takes at most one ticket and uses it once: a ticket is a bearer token that links
 //! connections, so it is never offered twice. Bounded by entries, bytes and tickets per key, with
 //! expiry; one lock covers bounded sections, and allocation and erasure happen outside it.
-//! There is no process-global cache and no persistence.
+//! There is no process-global cache. `save` and `load` carry one from a run to the next as bytes the
+//! caller stores (docs/design.md, Sessions kept across runs).
 const std = @import("std");
 const bound = @import("../../limit.zig");
 const aegis = @import("aegis");
 const types = @import("../../types.zig");
 const suites = @import("../crypto/Suite.zig");
 const Group = @import("../crypto/Group.zig").Group;
+const Kernels = @import("../crypto/Kernels.zig");
+const Reader = @import("../../wire/Reader.zig");
+const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const Options = struct {
     /// Tickets kept across every key.
@@ -48,6 +52,9 @@ pub const Entry = struct {
     authenticated: bool,
     /// The index, in the policy's pins, of the raw public key (RFC 7250) the server proved.
     pin: ?u16 = null,
+    /// The key names nothing that only this process knows, so that another run can find the
+    /// session: `save` writes no other.
+    lasting: bool = false,
     /// Private: the entry's bytes in the cache's byte budget, held while a slot holds it.
     charge: Bytes.Reservation = undefined,
 
@@ -209,6 +216,7 @@ pub const Fields = struct {
     auth_expires: i64,
     authenticated: bool,
     pin: ?u16 = null,
+    lasting: bool = false,
 };
 
 /// Keeps a ticket, displacing the key's oldest past `per_key` and the cache's oldest past
@@ -237,6 +245,7 @@ pub fn store(self: *SessionCache, fields: Fields) bool {
         .auth_expires = fields.auth_expires,
         .authenticated = fields.authenticated,
         .pin = fields.pin,
+        .lasting = fields.lasting,
     };
     @memcpy(entry.secret.exposeMut()[0..fields.secret.len], fields.secret);
     if (bound.over(cost(entry), self.options.max_bytes)) {
@@ -292,6 +301,225 @@ pub fn store(self: *SessionCache, fields: Fields) bool {
     for (displaced[0..displaced_count]) |held| self.free(held.?);
     if (!placed) self.free(entry);
     return placed;
+}
+
+// The saved form: the magic, the version, when it was written (seconds), how many entries, each
+// entry, and the SHA-256 of everything before it. Integers are big-endian.
+const magic = "cloaksc\x00";
+const form_version: u16 = 1;
+const header_length = magic.len + 2 + 8 + 4;
+const digest_length = Sha256.digest_length;
+/// An entry before its ticket: the key, the sequence, version, suite, group, age obfuscator, four
+/// times, flags, pin, secret and the ticket's length.
+const record_length = 32 + 8 + 2 + 2 + 2 + 4 + 4 * 8 + 1 + 2 + 48 + 2;
+
+/// An entry's flags in the saved form.
+const Flags = packed struct(u8) { authenticated: bool, pinned: bool, reserved: u6 = 0 };
+
+/// Fills a slice of the length its caller measured, from its start.
+const Fill = struct {
+    rest: []u8,
+
+    fn bytes(fill: *Fill, value: []const u8) void {
+        @memcpy(fill.rest[0..value.len], value);
+        fill.rest = fill.rest[value.len..];
+    }
+
+    fn int(fill: *Fill, comptime T: type, value: T) void {
+        const len = @divExact(@bitSizeOf(T), 8);
+        std.mem.writeInt(T, fill.rest[0..len], value, .big);
+        fill.rest = fill.rest[len..];
+    }
+};
+
+/// Whether `save` writes this entry at `now` (seconds).
+fn keeps(entry: *const Entry, now: i64) bool {
+    return entry.lasting and entry.expires > now;
+}
+
+/// Writes the live sessions into bytes for `load` in a later run; the cache keeps them. They hold
+/// the secrets of those sessions: whoever reads them can take a session over, so they belong where a
+/// private key would, in a file only its user reads or encrypted. The caller owns the result, which
+/// `deinit` erases.
+///
+/// Written are the entries not expired at `now` whose settings another process can name: under a
+/// trust with a digest (`Verify.Full.trust_digest`, which `Session` gives for a snapshot), a pinned
+/// key or no verification. A ticket stored while this runs may be left out.
+pub fn save(self: *SessionCache, gpa: std.mem.Allocator, now: std.Io.Timestamp) std.mem.Allocator.Error!aegis.SecretBytes {
+    @setRuntimeSafety(true);
+    const timing = aegis.secret.Timing.begin();
+    defer timing.end();
+    const at = types.RealSeconds.fromTimestampClamped(now, .down).raw();
+    var size: usize = header_length + digest_length;
+    {
+        var guard = self.table.acquire();
+        defer guard.deinit();
+        // Each entry has its own ticket in memory, so the sum is below what memory holds.
+        for (guard.value().slots) |slot| if (slot) |entry| if (keeps(entry, at)) {
+            size += record_length + entry.ticket.len;
+        };
+    }
+    var out = try aegis.SecretBytes.init(gpa, size);
+    const room = out.unusedCapacitySlice()[0..size];
+    var used: usize = header_length;
+    var written: u32 = 0;
+    {
+        var guard = self.table.acquire();
+        defer guard.deinit();
+        for (guard.value().slots) |slot| if (slot) |entry| if (keeps(entry, at)) {
+            const length = record_length + entry.ticket.len;
+            // Stored since the entries were measured.
+            if (length > size - digest_length - used) continue;
+            writeEntry(room[used..][0..length], entry);
+            used += length;
+            written += 1; // at most `max_entries`, 2^20
+        };
+    }
+    var header: Fill = .{ .rest = room[0..header_length] };
+    header.bytes(magic);
+    header.int(u16, form_version);
+    header.int(i64, at);
+    header.int(u32, written);
+    aegis.secret.scrubbed(Kernels.depth, digestInto, .{ room[0..used], room[used..][0..digest_length] });
+    out.commit(used + digest_length);
+    return out;
+}
+
+/// The digest of saved bytes; its state holds some of their secrets until the call's stack is erased.
+fn digestInto(content: []const u8, out: *[digest_length]u8) void {
+    Sha256.hash(content, out, .{});
+}
+
+fn writeEntry(out: []u8, entry: *const Entry) void {
+    @setRuntimeSafety(true);
+    var fill: Fill = .{ .rest = out };
+    fill.bytes(&entry.key);
+    fill.int(u64, entry.sequence);
+    fill.int(u16, @backingInt(entry.version));
+    fill.int(u16, @backingInt(entry.suite));
+    fill.int(u16, @backingInt(entry.group));
+    fill.int(u32, entry.age_add);
+    for ([_]i64{ entry.received_ms, entry.expires, entry.origin, entry.auth_expires }) |time| fill.int(i64, time);
+    fill.int(u8, @bitCast(Flags{ .authenticated = entry.authenticated, .pinned = entry.pin != null }));
+    fill.int(u16, entry.pin orelse 0);
+    // Whole, whatever the suite's length: past it the secret is zeros.
+    fill.bytes(entry.secret.expose());
+    fill.int(u16, @intCast(entry.ticket.len)); // at most `max_ticket`
+    fill.bytes(entry.ticket);
+    aegis.assert.invariant(fill.rest.len == 0, "an entry fills the length measured for it");
+}
+
+pub const LoadOptions = struct {
+    /// The longest ago the bytes may have been written.
+    max_age: std.Io.Duration = .fromSeconds(24 * 60 * 60),
+    /// How long they may be.
+    max_bytes: aegis.units.Bytes(usize) = .literal("16MiB"),
+};
+/// Why `load` took nothing: bytes that are not whole and unaltered or longer than the limit
+/// (`InvalidSessions`), of another form's version (`UnsupportedVersion`), or written longer ago than
+/// `max_age` or after `now` (`StaleSessions`).
+pub const LoadError = std.mem.Allocator.Error || error{ InvalidSessions, UnsupportedVersion, StaleSessions };
+
+/// Puts the sessions `save` wrote into this cache, as if stored now in the order they first were:
+/// what has expired at `now` is passed over, and the cache's bounds hold. On an error none is taken.
+/// The connections that find them are those to the same server names under the same settings.
+///
+/// The bytes stay the caller's, to erase. They are trusted: the digest in them finds damage, and
+/// whoever can write them can put in a session of their own. A ticket is for one use, so bytes
+/// are loaded once and written anew at the end of the run; loaded twice, they offer the same tickets
+/// again, which a server may refuse and an observer can link.
+pub fn load(self: *SessionCache, bytes: []const u8, now: std.Io.Timestamp, options: LoadOptions) LoadError!void {
+    @setRuntimeSafety(true);
+    const timing = aegis.secret.Timing.begin();
+    defer timing.end();
+    if (bytes.len < header_length + digest_length or bound.over(bytes.len, options.max_bytes)) return error.InvalidSessions;
+    const at = types.RealSeconds.fromTimestampClamped(now, .down).raw();
+    const content = bytes[0 .. bytes.len - digest_length];
+    if (!std.mem.eql(u8, content[0..magic.len], magic)) return error.InvalidSessions;
+    var reader: Reader = .{ .bytes = content, .pos = magic.len };
+    // Another version's form is its own, its digest with it.
+    if (whole(reader.int(u16)) != form_version) return error.UnsupportedVersion;
+    var digest: [digest_length]u8 = undefined;
+    aegis.secret.scrubbed(Kernels.depth, digestInto, .{ content, &digest });
+    if (!aegis.secret.equal(digest_length, &digest, bytes[content.len..][0..digest_length]).declassify("whether saved sessions are unaltered")) return error.InvalidSessions;
+    const written = whole(reader.int(i64));
+    if (written > at or at -| written > types.Seconds.fromIoDurationClamped(options.max_age, .down).raw()) return error.StaleSessions;
+    const entries = whole(reader.int(u32));
+    if (entries > (content.len - header_length) / record_length) return error.InvalidSessions;
+    const saved = try self.gpa.alloc(Saved, entries);
+    defer self.gpa.free(saved);
+    for (saved) |*entry| entry.* = try readEntry(&reader);
+    reader.finish() catch |err| switch (err) {
+        error.InvalidLength => return error.InvalidSessions,
+    };
+    std.mem.sortUnstable(Saved, saved, {}, Saved.earlier);
+    for (saved) |*entry| {
+        // One the cache does not keep leaves its connection a full handshake.
+        if (entry.fields.expires > at) _ = self.store(entry.fields);
+    }
+}
+
+/// A field of the header, whose length was checked whole.
+fn whole(value: anytype) @typeInfo(@TypeOf(value)).error_union.payload {
+    return value catch aegis.assert.never("the bytes hold a header");
+}
+
+/// An entry read, its slices in the bytes loaded, and its place in the order of the cache it was in.
+const Saved = struct {
+    sequence: u64,
+    fields: Fields,
+
+    fn earlier(_: void, a: Saved, b: Saved) bool {
+        return a.sequence < b.sequence;
+    }
+};
+
+fn readEntry(reader: *Reader) error{InvalidSessions}!Saved {
+    @setRuntimeSafety(true);
+    return parseEntry(reader) catch |err| switch (err) {
+        error.InvalidLength, error.InvalidSessions => error.InvalidSessions,
+    };
+}
+
+/// Nothing is taken that `store`'s callers could not have given: the handshake relies on a suite of
+/// its version, a group it speaks and times that do not overflow.
+fn parseEntry(reader: *Reader) (Reader.ReadError || error{InvalidSessions})!Saved {
+    @setRuntimeSafety(true);
+    const key = (try reader.take(32))[0..32];
+    const sequence = try reader.int(u64);
+    const version = std.enums.fromInt(suites.Version, try reader.int(u16)) orelse return error.InvalidSessions;
+    const suite: suites.Suite = @fromBackingInt(try reader.int(u16));
+    if (suite.version() != version) return error.InvalidSessions;
+    const group: Group = @fromBackingInt(try reader.int(u16));
+    if (!group.supported()) return error.InvalidSessions;
+    const age_add = try reader.int(u32);
+    var times: [4]i64 = undefined;
+    for (&times) |*time| {
+        time.* = try reader.int(i64);
+        if (time.* < 0) return error.InvalidSessions;
+    }
+    const flags: Flags = @bitCast(try reader.int(u8));
+    const pin = try reader.int(u16);
+    if (flags.reserved != 0 or (!flags.pinned and pin != 0)) return error.InvalidSessions;
+    const secret = try reader.take(48);
+    const ticket = (try reader.vector(u16)).bytes;
+    if (ticket.len == 0 or ticket.len > max_ticket) return error.InvalidSessions;
+    return .{ .sequence = sequence, .fields = .{
+        .key = key,
+        .ticket = ticket,
+        .version = version,
+        .suite = suite,
+        .secret = secret,
+        .group = group,
+        .age_add = age_add,
+        .received_ms = times[0],
+        .expires = times[1],
+        .origin = times[2],
+        .auth_expires = times[3],
+        .authenticated = flags.authenticated,
+        .pin = if (flags.pinned) pin else null,
+        .lasting = true,
+    } };
 }
 
 test {

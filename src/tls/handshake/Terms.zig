@@ -37,6 +37,10 @@ pub const Verify = union(enum) {
     };
     pub const Full = struct {
         trust_generation: types.TrustGeneration,
+        /// A name for the trust that holds in any process (`Trust.Snapshot.digest`). With one, a
+        /// client's sessions are kept under it in the generation's place, and `SessionCache.save`
+        /// writes them; without, a session is found again only in this process.
+        trust_digest: ?[32]u8 = null,
         policy_generation: types.PolicyGeneration = .fromRaw(1),
         policy: types.Policy = .{},
         pins: []const [32]u8 = &.{},

@@ -62,3 +62,47 @@ test "documented choice: the name a client asks for picks the host's credential,
     offer.server_name = "c.example";
     try std.testing.expectEqual(cloak.tls.Session.Chooser.Refusal.unrecognized_name, (try hosts.chooser.choose(&hosts.chooser, std.testing.io, &offer)).refused);
 }
+
+// --- README:sessions ---
+/// Takes back the sessions of the last run. Bytes that are damaged, old or another version's cost a
+/// full handshake and nothing else. Load them once: a session is for one use.
+pub fn restoreSessions(cache: *cloak.tls.SessionCache, saved: []const u8, now: std.Io.Timestamp) !void {
+    @setRuntimeSafety(true);
+    cache.load(saved, now, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.InvalidSessions, error.StaleSessions, error.UnsupportedVersion => {},
+    };
+}
+
+/// Hands this run's sessions to `file`, which only its user may read: they hold secrets, as a
+/// private key does.
+pub fn keepSessions(gpa: std.mem.Allocator, cache: *cloak.tls.SessionCache, file: *std.Io.Writer, now: std.Io.Timestamp) !void {
+    @setRuntimeSafety(true);
+    var saved = try cache.save(gpa, now);
+    defer saved.deinit(gpa);
+    try file.writeAll(saved.expose());
+    try file.flush();
+}
+// --- README:sessions ---
+
+test "documented sessions: a cache kept is found again, and damaged bytes leave it empty" {
+    @setRuntimeSafety(true);
+    const gpa = std.testing.allocator;
+    const now: std.Io.Timestamp = .fromNanoseconds(1000 * std.time.ns_per_s);
+    var first = try cloak.tls.SessionCache.init(gpa, .{});
+    defer first.deinit();
+    const key: [32]u8 = @splat(1);
+    const secret: [32]u8 = @splat(2);
+    try std.testing.expect(first.store(.{ .key = &key, .ticket = "ticket", .suite = .aes_128_gcm_sha256, .secret = &secret, .age_add = 0, .received_ms = 0, .expires = 2000, .origin = 0, .auth_expires = 2000, .authenticated = true, .lasting = true }));
+    var stored: [512]u8 = undefined;
+    var file: std.Io.Writer = .fixed(&stored);
+    try keepSessions(gpa, &first, &file, now);
+    var second = try cloak.tls.SessionCache.init(gpa, .{});
+    defer second.deinit();
+    stored[30] ^= 1;
+    try restoreSessions(&second, file.buffered(), now);
+    try std.testing.expectEqual(@as(usize, 0), second.count());
+    stored[30] ^= 1;
+    try restoreSessions(&second, file.buffered(), now);
+    try std.testing.expectEqual(@as(usize, 1), second.count());
+}

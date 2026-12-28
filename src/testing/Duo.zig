@@ -76,6 +76,8 @@ pub const Options = struct {
     time: i64 = pki.time,
     /// The verification policy generations of the client and of the server's client checks.
     client_policy_generation: u64 = 1,
+    /// The name of the client's trust (`Verify.Full.trust_digest`).
+    client_trust_digest: ?[32]u8 = null,
     server_policy_generation: u64 = 1,
     pins: []const [32]u8 = &.{},
     identity: []const u8 = "example.com",
@@ -286,7 +288,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Duo {
     self.client = try Connection.client(options.client_gpa orelse gpa, .{
         .identity = .{ .dns = options.identity },
         .server_name = options.client_server_name,
-        .verify = if (options.client_raw_pins) |pins| .{ .raw_key = .{ .pins = pins } } else if (options.client_leaf_pins) |pins| .{ .leaf_key = .{ .pins = pins } } else if (options.client_verify_none) .none else .{ .full = .{ .trust_generation = self.snapshot.generation(), .policy_generation = .fromRaw(options.client_policy_generation), .policy = .{ .transparency = options.client_transparency, .revocation = .{ .mode = if (options.client_revocation_off) .off else .if_present } }, .pins = options.pins } },
+        .verify = if (options.client_raw_pins) |pins| .{ .raw_key = .{ .pins = pins } } else if (options.client_leaf_pins) |pins| .{ .leaf_key = .{ .pins = pins } } else if (options.client_verify_none) .none else .{ .full = .{ .trust_generation = self.snapshot.generation(), .trust_digest = options.client_trust_digest, .policy_generation = .fromRaw(options.client_policy_generation), .policy = .{ .transparency = options.client_transparency, .revocation = .{ .mode = if (options.client_revocation_off) .off else .if_present } }, .pins = options.pins } },
         .ech = options.client_ech,
         .certificate_compression = options.client_codecs,
         .grease = options.client_grease,

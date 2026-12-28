@@ -1122,8 +1122,8 @@ kept. `SessionCache.save` writes the live entries to bytes the caller stores, an
 `SessionCache.load` reads them into a cache. The bytes hold the secrets of the sessions: who reads
 them can take a session over, and who writes them can put in a session of their own, which the
 client would take for its server's. They belong where a private key would: `save` returns a
-`SecretBytes`, `load` erases what it unpacks, and the caller keeps the file its user's alone or
-encrypts it.
+`SecretBytes`, `load` makes no copy but the cache's own entries, and the caller keeps the file its
+user's alone or encrypts it.
 
 The form is a magic, a version, the time of writing, the entries, and a SHA-256 of all of it.
 `load` takes nothing from bytes that are cut, altered or longer than they say (`InvalidSessions`),
@@ -1131,7 +1131,9 @@ of another version (`UnsupportedVersion`) or written longer ago than the caller'
 (a day by default) or in the future (`StaleSessions`): all the entries go in, or none. The digest
 finds damage; it is no authentication, which the place of storage gives. An entry past its
 expiry is dropped both ways, and the expiries are the ones `store` set, so a file extends no
-session.
+session. What an entry says is held to what `store` could have been given (a suite of its version, a
+group cloak speaks, times that are not negative), and a pin's index to the pins of the connection
+that takes it, so bytes with a good digest and wrong content fail no assertion.
 
 An entry keeps its cache key, so it is found again only by a connection to the same server name
 under the same settings. The key holds the trust as a generation, a number that counts snapshots

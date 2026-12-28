@@ -39,6 +39,12 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `keep_peer_chain`, in the options of either role on `tls.Connection`, `tls.Session`, `tls.quic.Handshake` and
   `tls.dtls.Datagram`, keeps the certificates the peer presented and the path its verification accepted for
   `peerChain` (`tls.PeerChain`), once its key signed the handshake or a post-handshake answer.
+- `tls.SessionCache.save` writes a client's live sessions to bytes the caller stores, and `tls.SessionCache.load` reads
+  them back in a later run: versioned, whole or not at all, refused when altered, when written longer ago than `max_age`
+  (a day by default) or after now. They hold the sessions' secrets, and `save` gives them in an `aegis.SecretBytes`. A
+  session is found again by the same server name, settings and trust, which `Trust.Snapshot.digest` names in any process:
+  `tls.Session` passes it for a snapshot, and `tls.Connection.Verify.Full.trust_digest` and `tls.Session.Custom.digest`
+  take one from a caller. A session under a trust with only a generation is not written.
 
 ### Changed
 
