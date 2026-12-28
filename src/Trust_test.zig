@@ -192,6 +192,22 @@ test "trust loads a directory's certificate files and links, whether or not its 
     }
 }
 
+test "a certificate directory with a link to a name longer than any is NameTooLong, and leaves the trust as it was" {
+    if (builtin.target.os.tag == .windows) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.symLink(std.testing.io, &@as([256]u8, @splat('n')), "long.pem", .{});
+    var buffer: [64]u8 = undefined;
+    const path = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    // A stat would be a cancel.
+    const fault = try shakedown.FaultIo.init(std.testing.allocator, std.testing.io, .{ .plan = &.{.{ .at = .{ .nth = .{ .call = .dirStatFile, .n = 1 } }, .fault = .cancel }} });
+    defer fault.deinit();
+    var trust = Trust.init(std.testing.allocator);
+    defer trust.deinit();
+    try expect.failure(error.NameTooLong, trust.addDir(fault.io(), path, .{}));
+    try expect.equal(@as(usize, 0), trust.roots.items.len);
+}
+
 /// `std.testing.io`'s directory listing with its entries' kinds left out.
 fn readUntold(userdata: ?*anyopaque, reader: *std.Io.Dir.Reader, entries: []std.Io.Dir.Entry) std.Io.Dir.Reader.Error!usize {
     const count = try std.testing.io.vtable.dirRead(userdata, reader, entries);

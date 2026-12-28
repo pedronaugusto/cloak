@@ -4,6 +4,10 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+### Fixed
+
+- `Trust.addDir` and `Trust.addSystem` answer `error.NameTooLong` on Linux too, whatever the build mode, for a link in a certificate directory to a name longer than the file system's names may be.
+
 ## [0.26.0] - 2026-12-25
 
 ### Breaking

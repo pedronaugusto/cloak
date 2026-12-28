@@ -272,7 +272,12 @@ fn directory(t: *Trust, io: std.Io, path: []const u8, limits: Limits) AddDirErro
             .file => {},
             // A link may lead to a directory, and some file systems tell no kinds in a listing: what
             // the entry leads to says its own.
-            .sym_link, .unknown => if ((try dir.statFile(io, entry.name, .{ .follow_symlinks = true })).kind != .file) continue,
+            // `access` first: it has an error on every system for a link to a name longer than any file's, and std's stat
+            // has not.
+            .sym_link, .unknown => {
+                try dir.access(io, entry.name, .{});
+                if ((try dir.statFile(io, entry.name, .{ .follow_symlinks = true })).kind != .file) continue;
+            },
             else => continue,
         }
         const pem = try aegis.own.readFile(io, dir, entry.name, t.gpa, .fromRaw(limits.file_bytes.raw()));
