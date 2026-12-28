@@ -129,12 +129,9 @@ fn attributes(b: *Builder, contents: Contents) Builder.Error!void {
 }
 
 fn attribute(b: *Builder, oid: []const u8, tag: u8, value: []const u8) Builder.Error!void {
-    const item = try b.open(0x30);
-    try b.element(0x06, oid);
-    const values = try b.open(0x31);
+    const item = try b.openAttribute(oid);
     try b.element(tag, value);
-    try b.close(values);
-    try b.close(item);
+    try b.closeAttribute(item);
 }
 
 /// MacData over the authenticated safe's content octets.

@@ -107,6 +107,22 @@ pub fn closeSetOf(self: *Builder, mark: Mark) Error!void {
     return self.close(mark);
 }
 
+/// An Attribute whose value is being written; see `openAttribute`.
+pub const Attribute = struct { whole: Mark, values: Mark };
+
+/// Opens an Attribute (RFC 5652 section 5.3, RFC 7292 section 4.2): its type, and the SET its one
+/// value goes in.
+pub fn openAttribute(self: *Builder, oid: []const u8) Error!Attribute {
+    const whole = try self.open(0x30);
+    try self.element(0x06, oid);
+    return .{ .whole = whole, .values = try self.open(0x31) };
+}
+
+pub fn closeAttribute(self: *Builder, attribute: Attribute) Error!void {
+    try self.close(attribute.values);
+    try self.close(attribute.whole);
+}
+
 /// A primitive element of `tag` holding `value`.
 pub fn element(self: *Builder, tag: u8, value: []const u8) Error!void {
     @setRuntimeSafety(true);

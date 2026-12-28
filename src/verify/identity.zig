@@ -60,7 +60,12 @@ pub fn purpose(cert: *const C.Certificate, desired: T.Purpose, ca: bool) Error!v
             const bc = cert.x509(19) orelse return error.InvalidPurpose;
             if (!(try C.Extensions.basic(bc.value)).ca) return error.InvalidPurpose;
         }
-        if (usage & (if (ca) @as(u16, 1 << 5) else 1) == 0) return error.InvalidPurpose;
+        const needed: u16 = if (ca) 1 << 5 else switch (desired) {
+            .server, .client, .code_signing, .time_stamping => 1,
+            // digitalSignature or nonRepudiation, either (RFC 8550 4.4.2).
+            .email_protection => 3,
+        };
+        if (usage & needed == 0) return error.InvalidPurpose;
     }
     if (cert.x509(37)) |eku| {
         var r = try C.Extensions.sequence(eku.value);
@@ -77,6 +82,7 @@ pub fn purpose(cert: *const C.Certificate, desired: T.Purpose, ca: bool) Error!v
             .client => "\x2b\x06\x01\x05\x05\x07\x03\x02",
             .code_signing => "\x2b\x06\x01\x05\x05\x07\x03\x03",
             .time_stamping => time_stamping_oid,
+            .email_protection => "\x2b\x06\x01\x05\x05\x07\x03\x04",
         };
         while (!r.empty()) {
             const id = (try r.expect(6)).value;

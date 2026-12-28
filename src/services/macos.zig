@@ -30,6 +30,7 @@ pub fn evaluate(gpa: std.mem.Allocator, request: types.Request, anchors: []const
         .server, .client => sec.SecPolicyCreateSSL(@intFromBool(request.purpose == .server), hostname),
         .code_signing => sec.SecPolicyCreateWithProperties(sec.kSecPolicyAppleCodeSigning.*, null),
         .time_stamping => sec.SecPolicyCreateWithProperties(sec.kSecPolicyAppleTimeStamping.*, null),
+        .email_protection => sec.SecPolicyCreateWithProperties(sec.kSecPolicyAppleSMIME.*, null),
     } orelse return error.NativePolicyFailure;
     defer sec.CFRelease(policy);
     var trust: ?Cf = null;
@@ -99,6 +100,7 @@ pub const Security = struct {
     /// Data symbols too: each address holds the CFString that names its policy.
     kSecPolicyAppleCodeSigning: *const Cf,
     kSecPolicyAppleTimeStamping: *const Cf,
+    kSecPolicyAppleSMIME: *const Cf,
     CFArrayCreate: *const fn (?Cf, [*]const Cf, isize, *const ArrayCallbacks) callconv(.c) ?Cf,
     CFArrayGetCount: *const fn (Cf) callconv(.c) isize,
     CFArrayGetValueAtIndex: *const fn (Cf, isize) callconv(.c) ?Cf,

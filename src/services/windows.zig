@@ -42,6 +42,7 @@ pub fn evaluate(gpa: std.mem.Allocator, request: types.Request, anchors: []const
         .client => "1.3.6.1.5.5.7.3.2",
         .code_signing => "1.3.6.1.5.5.7.3.3",
         .time_stamping => "1.3.6.1.5.5.7.3.8",
+        .email_protection => "1.3.6.1.5.5.7.3.4",
     }};
     const parameters: C.CERT_CHAIN.PARA = .{ .RequestedUsage = .{ .dwType = .AND, .Usage = .{ .cUsageIdentifier = 1, .rgpszUsageIdentifier = &oid } } };
     var raw: *const C.CERT_CHAIN.CONTEXT = undefined;
@@ -68,7 +69,7 @@ pub fn evaluate(gpa: std.mem.Allocator, request: types.Request, anchors: []const
     // for its usage; the portable floors hold a signer to the request's name.
     const tls = switch (request.purpose) {
         .server, .client => true,
-        .code_signing, .time_stamping => false,
+        .code_signing, .time_stamping, .email_protection => false,
     };
     const policy: C.CERT_CHAIN.POLICY.PARA = .{ .dwFlags = .{}, .pvExtraPolicyPara = if (tls) &ssl else null };
     var status: C.CERT_CHAIN.POLICY.STATUS = .{ .dwError = .SUCCESS, .lChainIndex = 0, .lElementIndex = 0, .pvExtraPolicyStatus = null };

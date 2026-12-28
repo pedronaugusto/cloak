@@ -223,6 +223,10 @@ pub fn noiseLength(identity: Identity) ?usize {
     const key = identity.state.get().key orelse return null;
     return key.noiseLength();
 }
+/// Package-internal (`cms`): the key held here, the identity's; null when it is held elsewhere.
+pub fn heldKey(identity: Identity) ?PrivateKey {
+    return identity.state.get().key;
+}
 /// Signs `message` with the identity's key; see `PrivateKey.sign`.
 pub fn sign(identity: Identity, algorithm: certificate.Algorithm.Signature, message: []const u8, noise: []const u8, out: *[PrivateKey.max_signature]u8) PrivateKey.SignError![]const u8 {
     @setRuntimeSafety(true);

@@ -36,6 +36,9 @@ pub const Purpose = enum {
     code_signing,
     /// A timestamp (id-kp-timeStamping, RFC 3161 2.3): a leaf must list it alone, critically.
     time_stamping,
+    /// A signature on a message (id-kp-emailProtection, RFC 8550 4.4): a leaf that lists usages lists
+    /// it, one that lists none is taken.
+    email_protection,
 };
 pub const Mode = enum { full, none };
 pub const Revocation = enum { off, if_present, required };

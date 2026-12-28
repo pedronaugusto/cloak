@@ -20,6 +20,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `tls.dtls.Datagram.provide`, `receive`, `send`, `write`, `keyUpdate`, `newConnectionIds`, `requestConnectionIds` and
   `failure`, and by `tls.Session.open`, `accept`, `requestCertificate`, `keyUpdate` and `finish`.
 
+- `types.Purpose` has `email_protection`: a `switch` over it needs one more case. (Also as `certificates.types.Purpose`.)
+
 ### Added
 
 - `certificates.pem` reads PEM (RFC 7468) into DER: `pem.all` every block of a `pem.Kind` (a chain, a file of CRLs) as
@@ -54,6 +56,13 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `iterations` says otherwise) and AES-256-CBC. A file's MAC is HMAC-SHA-256, or PBMAC1 (RFC 9579) when asked for
   (`Pkcs12.WriteOptions.mac`), and it can carry a name for the identity. Each is opened again and compared before it is
   returned. An empty passphrase and fewer than 10,000 rounds are refused.
+- `cms.verify` takes a detached signature's content in `cms.Options.content`, and `cms.verifyAll` verifies a signature of
+  up to 16 signers: each certificate and time, when every signer holds. `types.Purpose.email_protection` is an S/MIME
+  signer's.
+- `cms.sign` signs content as one `Identity` or several, embedded or detached: SHA-2 by each key's strength, the
+  certificate bound by `signingCertificateV2`, named by issuer and serial number or by key identifier, and the time the
+  signer states when given. Each signature is verified before the result is returned.
+- `PrivateKey.defaultAlgorithm` is the signature algorithm a key is used with when none is named.
 
 ### Changed
 

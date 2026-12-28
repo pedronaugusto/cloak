@@ -294,7 +294,8 @@ It fails closed, with no fallback:
 - One signer for `verify`, which refuses several. `verifyAll` takes up to 16 and returns each
   one's certificate and time; every signature must hold, its chain and its timestamp included,
   so a caller that reads any of them reads what was proved, and one bad signer is an error of the
-  whole.
+  whole. Signers do not sign each other, so anyone can take one out or add their own: a caller
+  that needs a given signer looks for its certificate.
 - The signed attributes it must read: `contentType` (the content's), `messageDigest` (the
   content's digest under the signer's digest algorithm, SHA-256/384/512) and RFC 5035's
   `signingCertificateV2` when present (the signer's certificate by its hash). RFC 2634's SHA-1
@@ -323,14 +324,15 @@ checked: the pin's root is the trust, as the pin's author chose it.
 Proved on a real package (`src/cms_test.zig`): Microsoft's signature on
 `microsoft.direct3d.d3d12.1.619.6.nupkg` as nuget.org serves it, timestamped by DigiCert,
 chained to DigiCert Trusted Root G4; the content, the package hash in it, the timestamp and
-a byte every 97 changed are each refused, and another root finds no path.
+a byte every 97 changed are each refused, and another root finds no path. Detached signatures and
+those of two signers are OpenSSL's (`testdata/testdata/cms`).
 
 `cms.sign` writes what `verifyAll` reads: a SignedData over the caller's content, embedded or
 detached, by one or more `Identity`s cloak holds the keys of. Each SignerInfo names its
 certificate by issuer and serial, or by key identifier when asked, and signs contentType,
 messageDigest, signingTime when the caller gives a time and `signingCertificateV2`, so that the
 certificate cannot be swapped for another over the same key. The digest is the key's own
-strength (`Issue.defaultAlgorithm`'s hash; SHA-512 for Ed25519 and ML-DSA, RFC 8419 and RFC 9882). SETs are in DER's
+strength (`PrivateKey.defaultAlgorithm`'s hash; SHA-512 for Ed25519 and ML-DSA, RFC 8419 and RFC 9882). SETs are in DER's
 order. The certificates of every signer's chain go in once. What it returns it has read back and
 checked: each signature under its certificate's key, over this content. A chain to a root is the
 reader's to judge. A timestamp comes from an authority over a network and is not asked for.

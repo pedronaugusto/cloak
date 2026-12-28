@@ -1,7 +1,8 @@
 //! CMS against a real signature: Microsoft's on the D3D12 Agility SDK 1.619.6 as nuget.org
 //! serves it, its time proved by DigiCert's timestamp; and that signature tampered with,
 //! byte by byte where each check stands. Signatures and timestamps made here, by certificates
-//! issued here, for the forms that file does not hold.
+//! issued here, for the forms that file does not hold. OpenSSL's detached signatures and those of
+//! two signers (testdata/cms), and cloak's own, one of them byte for byte OpenSSL's.
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
@@ -13,6 +14,10 @@ const Template = @import("certificate/Template.zig");
 const certificate = @import("certificate.zig");
 const Builder = @import("wire/Builder.zig");
 const identity = @import("verify/identity.zig");
+const Der = @import("wire/Der.zig");
+const Identity = @import("Identity.zig");
+const NoResize = shakedown.alloc.NoResize;
+const inputs = @import("testing/inputs.zig");
 const gpa = std.testing.allocator;
 const io = std.testing.io;
 
@@ -135,14 +140,18 @@ fn instant(seconds: i64) std.Io.Timestamp {
     return .fromNanoseconds(@as(i96, seconds) * std.time.ns_per_s);
 }
 
-/// An Ed25519 key and its certificate.
+/// A key and its certificate.
 const Party = struct {
     key: PrivateKey,
     der: []u8,
 
     /// Issued by `issuer` for `purposes`; a root when there is none.
     fn init(name: []const u8, serial: []const u8, purposes: []const Template.Purpose, issuer: ?*const Party) !Party {
-        const key = try PrivateKey.generate(gpa, io, .ed25519);
+        return of(try PrivateKey.generate(gpa, io, .ed25519), name, serial, purposes, issuer);
+    }
+
+    /// `init` for `key`, which it takes.
+    fn of(key: PrivateKey, name: []const u8, serial: []const u8, purposes: []const Template.Purpose, issuer: ?*const Party) !Party {
         errdefer key.deinit();
         var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
         const template: Template.Certificate = .{
@@ -153,9 +162,15 @@ const Party = struct {
             .ca = if (issuer == null) .{} else null,
             .key_usage = if (issuer == null) .{ .key_cert_sign = true } else .{ .digital_signature = true },
             .purposes = purposes,
+            .subject_key_identifier = .always,
         };
         const from: Issue.Issuer = if (issuer) |i| .{ .key = i.key, .certificate = i.der } else .{ .key = key };
         return .{ .key = key, .der = try Issue.issue(gpa, io, &template, key.publicKeyInfo(&buffer), from) };
+    }
+
+    /// What `cms.sign` takes, its own certificate alone.
+    fn identityOf(party: *const Party) !Identity {
+        return Identity.init(gpa, &.{party.der}, party.key, .{});
     }
 
     fn deinit(party: *const Party) void {
@@ -406,4 +421,327 @@ test "a timestamp is an authority's whose certificate is for timestamps alone" {
         extension.critical = false;
     };
     try expect.failure(error.InvalidPurpose, identity.purpose(&cert, .time_stamping, false));
+}
+
+const openssl = "testdata/cms/";
+const detached = testdata.file(openssl ++ "detached.p7s");
+const two = testdata.file(openssl ++ "two.p7s");
+const by_key_id = testdata.file(openssl ++ "keyid.p7s");
+const ed25519_signed = testdata.file(openssl ++ "ed25519.p7s");
+const openssl_content = "signed by two\n";
+const mail: cms.Options = .{ .roots = &.{testdata.file(openssl ++ "root.der")}, .purpose = .email_protection, .time = now };
+
+fn detachedOver(content: []const u8) cms.Options {
+    var options_ = mail;
+    options_.content = content;
+    return options_;
+}
+
+test "a detached signature is verified over the content the caller has, and over no other" {
+    for ([_][]const u8{ detached, by_key_id }) |der| {
+        const verified = try cms.verify(gpa, der, detachedOver(openssl_content));
+        try expect.equalSlices(u8, openssl_content, verified.content);
+        try std.testing.expect(!verified.timestamped);
+        try expect.failure(error.DigestMismatch, cms.verify(gpa, der, detachedOver("signed by one\n")));
+        try expect.failure(error.DigestMismatch, cms.verify(gpa, der, detachedOver("")));
+        // Without the content there is nothing it could prove.
+        try expect.failure(error.UnsupportedCms, cms.verify(gpa, der, mail));
+    }
+    // One that holds its own content is not asked about another, not even the same.
+    try expect.failure(error.UnsupportedCms, cms.verify(gpa, ed25519_signed, detachedOver(openssl_content)));
+    const verified = try cms.verify(gpa, ed25519_signed, mail);
+    try expect.equalSlices(u8, openssl_content, verified.content);
+    try expect.equalSlices(u8, testdata.file(openssl ++ "ed25519.der"), verified.signer);
+}
+
+test "a message signer's certificate is for mail, or for nothing in particular" {
+    var other = detachedOver(openssl_content);
+    for ([_]@TypeOf(mail.purpose){ .code_signing, .client, .time_stamping }) |purpose| {
+        other.purpose = purpose;
+        try expect.failure(error.InvalidPurpose, cms.verify(gpa, detached, other));
+    }
+    // RFC 8550 4.4.4: without the extension a certificate is for any use; with it, for those listed.
+    const authority = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer authority.deinit();
+    const Case = struct { purposes: []const Template.Purpose, taken: bool };
+    for ([_]Case{
+        .{ .purposes = &.{}, .taken = true },
+        .{ .purposes = &.{.any}, .taken = true },
+        .{ .purposes = &.{ .client_auth, .email_protection }, .taken = true },
+        .{ .purposes = &.{.client_auth}, .taken = false },
+    }) |case| {
+        const signer = try Party.init("cloak test signer", "\x02", case.purposes, &authority);
+        defer signer.deinit();
+        const der = try signedData(&signer, data_oid, "content", null, "");
+        defer gpa.free(der);
+        const got = cms.verify(gpa, der, .{ .roots = &.{authority.der}, .purpose = .email_protection, .time = now });
+        if (case.taken) _ = try got else try expect.failure(error.InvalidPurpose, got);
+    }
+}
+
+test "a mail signer's key usage allows digitalSignature or nonRepudiation" {
+    const authority = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer authority.deinit();
+    const key = try PrivateKey.generate(gpa, io, .p256);
+    defer key.deinit();
+    var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+    const Case = struct { usage: Template.KeyUsage, mail: bool, code: bool };
+    for ([_]Case{
+        .{ .usage = .{ .digital_signature = true }, .mail = true, .code = true },
+        .{ .usage = .{ .content_commitment = true }, .mail = true, .code = false },
+        .{ .usage = .{ .key_agreement = true }, .mail = false, .code = false },
+    }) |case| {
+        const template: Template.Certificate = .{
+            .subject = .{ .attributes = &.{.{ .common_name = "cloak test signer" }} },
+            .not_before = instant(now_s - 86400),
+            .not_after = instant(now_s + 86400),
+            .key_usage = case.usage,
+            .purposes = &.{ .email_protection, .code_signing },
+        };
+        const der = try Issue.issue(gpa, io, &template, key.publicKeyInfo(&buffer), .{ .key = authority.key, .certificate = authority.der });
+        defer gpa.free(der);
+        const cert = try certificate.parse(der, .{});
+        if (case.mail) try identity.purpose(&cert, .email_protection, false) else try expect.failure(error.InvalidPurpose, identity.purpose(&cert, .email_protection, false));
+        if (case.code) try identity.purpose(&cert, .code_signing, false) else try expect.failure(error.InvalidPurpose, identity.purpose(&cert, .code_signing, false));
+    }
+}
+
+test "every signer of several is proved, or none is" {
+    const all = try cms.verifyAll(gpa, two, mail);
+    try expect.equalSlices(u8, openssl_content, all.content);
+    try expect.equal(@as(usize, 2), all.signers().len);
+    for ([_][]const u8{ "cloak cms signer 1", "cloak cms signer 2" }) |name| {
+        var found: usize = 0;
+        for (all.signers()) |by| {
+            try expect.equal(now.toNanoseconds(), by.time.toNanoseconds());
+            found += @intFromBool(std.mem.find(u8, by.certificate, name) != null);
+        }
+        try expect.equal(@as(usize, 1), found);
+    }
+    // One signer was asked for.
+    try expect.failure(error.UnsupportedCms, cms.verify(gpa, two, mail));
+    // The last bytes are the last signer's signature: the first still holds, and that is not enough.
+    const altered = try gpa.dupe(u8, two);
+    defer gpa.free(altered);
+    altered[altered.len - 1] ^= 1;
+    try expect.failure(error.SignatureMismatch, cms.verifyAll(gpa, altered, mail));
+    // One signer is several too.
+    const one = try cms.verifyAll(gpa, ed25519_signed, mail);
+    try expect.equal(@as(usize, 1), one.signers().len);
+}
+
+/// `ed25519_signed` with its one SignerInfo written `count` times.
+fn repeated(count: usize) ![]u8 {
+    var info = (try Der.single(ed25519_signed, 0x30)).reader();
+    const id = try info.next();
+    var data = (try Der.single((try info.next()).value, 0x30)).reader();
+    var b = Builder.init(gpa);
+    defer b.deinit();
+    const outer = try b.open(0x30);
+    try b.raw(id.encoded);
+    const wrapper = try b.open(0xa0);
+    const inner = try b.open(0x30);
+    // Version, digest algorithms, content and certificates, as they are.
+    for (0..4) |_| try b.raw((try data.next()).encoded);
+    const signers = try b.open(0x31);
+    const one = (try data.expect(0x31)).value;
+    for (0..count) |_| try b.raw(one);
+    try b.close(signers);
+    try b.close(inner);
+    try b.close(wrapper);
+    try b.close(outer);
+    return b.toOwnedSlice();
+}
+
+test "a signature has one signer at least and sixteen at most" {
+    for ([_]usize{ 1, 2, cms.max_signers }) |count| {
+        const der = try repeated(count);
+        defer gpa.free(der);
+        const all = try cms.verifyAll(gpa, der, mail);
+        try expect.equal(count, all.signers().len);
+    }
+    const past = try repeated(cms.max_signers + 1);
+    defer gpa.free(past);
+    try expect.failure(error.UnsupportedCms, cms.verifyAll(gpa, past, mail));
+    // Nobody signed it: it is no signature, whatever it carries.
+    const none = try repeated(0);
+    defer gpa.free(none);
+    try expect.failure(error.InvalidDer, cms.verifyAll(gpa, none, mail));
+    try expect.failure(error.InvalidDer, cms.verify(gpa, none, mail));
+}
+
+test "CMS property: a signature of several, a byte changed or cut short, proves nothing new" {
+    try shakedown.check(gpa, {}, changedSeveral, .{ .cases = 48, .seed = 0xc35c });
+}
+fn changedSeveral(_: void, case: *shakedown.Case) !void {
+    const copy = try gpa.dupe(u8, two);
+    defer gpa.free(copy);
+    copy[shakedown.gen.intRange(case.source, usize, 0, two.len - 1)] ^= shakedown.gen.intRange(case.source, u8, 1, 255);
+    if (cms.verifyAll(gpa, copy, mail)) |got| {
+        try expect.equalSlices(u8, openssl_content, got.content);
+        try expect.equal(@as(usize, 2), got.signers().len);
+    } else |_| {}
+    const len = shakedown.gen.intRange(case.source, usize, 0, two.len - 1);
+    if (cms.verifyAll(gpa, two[0..len], mail)) |_| return error.TestUnexpectedResult else |_| {}
+}
+
+test "fuzz CMS signatures of one signer and several, embedded and detached" {
+    try shakedown.check(gpa, {}, fuzzCms, .{ .cases = 64 });
+}
+fn fuzzCms(_: void, case: *shakedown.Case) !void {
+    var buffer: [3 * 1024]u8 = undefined;
+    const input = inputs.draw(case, &buffer, &.{ detached, by_key_id, two, ed25519_signed }, 256);
+    for ([_]cms.Options{ mail, detachedOver(openssl_content) }) |asked| {
+        // What is taken is the content that was signed, whatever else changed.
+        if (cms.verifyAll(gpa, input, asked)) |got| try expect.equalSlices(u8, openssl_content, got.content) else |_| {}
+    }
+}
+
+test "a signature cloak makes is OpenSSL's, byte for byte" {
+    // `openssl cms -sign -cades -md sha512`: Ed25519 is the same signature every time.
+    const key = try PrivateKey.parse(gpa, testdata.file("certificate/testdata/crl/key.pkcs8.der"), .{});
+    defer key.deinit();
+    const signer = try Identity.init(gpa, &.{testdata.file(openssl ++ "ed25519.der")}, key, .{});
+    defer signer.deinit();
+    // 2026-12-28T19:25:41Z.
+    const der = try cms.sign(gpa, io, openssl_content, &.{.{ .identity = signer }}, .{ .time = instant(1_798_485_941) });
+    defer gpa.free(der);
+    try expect.equalSlices(u8, ed25519_signed, der);
+}
+
+test "a key of every kind signs what verify reads" {
+    const authority = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer authority.deinit();
+    const Case = struct { key: PrivateKey, algorithm: ?certificate.Algorithm.Signature = null };
+    for ([_]Case{
+        .{ .key = try .generate(gpa, io, .p256) },
+        .{ .key = try .generate(gpa, io, .p384) },
+        .{ .key = try .generate(gpa, io, .p521) },
+        .{ .key = try .generate(gpa, io, .p256), .algorithm = .{ .ecdsa = .sha512 } },
+        .{ .key = try .generate(gpa, io, .ed25519) },
+        .{ .key = try .generate(gpa, io, .mldsa44) },
+        .{ .key = try .parse(gpa, testdata.file("crypto/testdata/rsa2049.der"), .{}) },
+        .{ .key = try .parse(gpa, testdata.file("crypto/testdata/rsa2049.der"), .{}), .algorithm = .{ .pss = .{ .hash = .sha384, .mgf_hash = .sha384, .salt_length = 48 } } },
+    }) |case| {
+        const signer = try Party.of(case.key, "cloak test signer", "\x80\x02", &.{.email_protection}, &authority);
+        defer signer.deinit();
+        const held = try signer.identityOf();
+        defer held.deinit();
+        for ([_]bool{ false, true }) |apart| for ([_]cms.Signer.NamedBy{ .issuer_and_serial, .key_identifier }) |named_by| {
+            const der = try cms.sign(gpa, io, "content", &.{.{ .identity = held, .algorithm = case.algorithm, .named_by = named_by }}, .{ .detached = apart });
+            defer gpa.free(der);
+            try Der.validate(der, .{});
+            try expect.equal(!apart, std.mem.find(u8, der, "\x04\x07content") != null);
+            const asked: cms.Options = .{ .roots = &.{authority.der}, .purpose = .email_protection, .time = now, .content = if (apart) "content" else null };
+            const verified = try cms.verify(gpa, der, asked);
+            try expect.equalSlices(u8, "content", verified.content);
+            try expect.equalSlices(u8, signer.der, verified.signer);
+        };
+    }
+}
+
+test "several sign one content, their shared issuer's certificate carried once" {
+    const authority = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer authority.deinit();
+    var signers: [3]cms.Signer = undefined;
+    var ders: [3][]const u8 = undefined;
+    var made: [3]Party = undefined;
+    for (&made, &signers, &ders, [_]PrivateKey.Kind{ .p384, .ed25519, .p256 }, 0..) |*party, *signer, *der, kind, i| {
+        const serial: [1]u8 = .{@intCast(i + 2)}; // three signers
+        party.* = try Party.of(try PrivateKey.generate(gpa, io, kind), "cloak test signer", &serial, &.{.code_signing}, &authority);
+        der.* = party.der;
+        signer.* = .{ .identity = try Identity.init(gpa, &.{ party.der, authority.der }, party.key, .{}), .named_by = if (i == 1) .key_identifier else .issuer_and_serial };
+    }
+    defer for (&made, &signers) |*party, *signer| {
+        signer.identity.deinit();
+        party.deinit();
+    };
+    const signed = try cms.sign(gpa, io, "content", &signers, .{ .time = now });
+    defer gpa.free(signed);
+    try Der.validate(signed, .{});
+    const all = try cms.verifyAll(gpa, signed, .{ .roots = &.{authority.der}, .time = now });
+    try expect.equal(@as(usize, 3), all.signers().len);
+    for (ders) |der| {
+        var found: usize = 0;
+        for (all.signers()) |by| found += @intFromBool(std.mem.eql(u8, der, by.certificate));
+        try expect.equal(@as(usize, 1), found);
+    }
+    try expect.equal(@as(usize, 1), std.mem.count(u8, signed, authority.der));
+    // Version 3 for the signer named by its key (RFC 5652 5.1), the three digests in DER's order,
+    // and the time each says it signed at (UTCTime, 11.3).
+    var info = (try Der.single(signed, 0x30)).reader();
+    _ = try info.expect(6);
+    var data = (try Der.single((try info.expect(0xa0)).value, 0x30)).reader();
+    try expect.equalSlices(u8, "\x03", (try data.expect(2)).value);
+    var hashes = (try data.expect(0x31)).reader();
+    for ([_]u8{ 1, 2, 3 }) |id| {
+        const encoded = (try hashes.expect(0x30)).encoded;
+        try expect.equalSlices(u8, "\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02", encoded[0 .. encoded.len - 1]);
+        try expect.equal(id, encoded[encoded.len - 1]);
+    }
+    try hashes.finish();
+    try expect.equal(@as(usize, 3), std.mem.count(u8, signed, "\x31\x0f\x17\x0d260101000000Z"));
+}
+
+test "a time past 2049 is a GeneralizedTime, and one with no form is refused" {
+    const party = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer party.deinit();
+    const held = try party.identityOf();
+    defer held.deinit();
+    // 2050-01-01T00:00:00Z.
+    const der = try cms.sign(gpa, io, "content", &.{.{ .identity = held }}, .{ .time = instant(2_524_608_000) });
+    defer gpa.free(der);
+    try expect.equal(@as(usize, 1), std.mem.count(u8, der, "\x31\x11\x18\x0f20500101000000Z"));
+    for ([_]i64{ -1, 253_402_300_800 }) |seconds| {
+        try expect.failure(error.InvalidTime, cms.sign(gpa, io, "content", &.{.{ .identity = held }}, .{ .time = instant(seconds) }));
+    }
+}
+
+test "signing refuses a signer that cannot be, or too many" {
+    const party = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer party.deinit();
+    const held = try party.identityOf();
+    defer held.deinit();
+    try expect.failure(error.SignerLimit, cms.sign(gpa, io, "content", &.{}, .{}));
+    const many: [cms.max_signers + 1]cms.Signer = @splat(.{ .identity = held });
+    try expect.failure(error.SignerLimit, cms.sign(gpa, io, "content", &many, .{}));
+    try expect.failure(error.UnsupportedAlgorithm, cms.sign(gpa, io, "content", &.{.{ .identity = held, .algorithm = .{ .ecdsa = .sha256 } }}, .{}));
+    // Its certificate has no key identifier to be named by.
+    var info: [PrivateKey.max_public_key_info]u8 = undefined;
+    const template: Template.Certificate = .{
+        .subject = .{ .attributes = &.{.{ .common_name = "cloak test signer" }} },
+        .not_before = instant(now_s - 86400),
+        .not_after = instant(now_s + 86400),
+    };
+    const unnamed_der = try Issue.issue(gpa, io, &template, party.key.publicKeyInfo(&info), .{ .key = party.key, .certificate = party.der });
+    defer gpa.free(unnamed_der);
+    const unnamed = try Identity.init(gpa, &.{unnamed_der}, party.key, .{});
+    defer unnamed.deinit();
+    try expect.failure(error.KeyIdentifierRequired, cms.sign(gpa, io, "content", &.{.{ .identity = unnamed, .named_by = .key_identifier }}, .{}));
+    const elsewhere = try Identity.initExternal(gpa, &.{party.der}, .{});
+    defer elsewhere.deinit();
+    try expect.failure(error.KeyRequired, cms.sign(gpa, io, "content", &.{.{ .identity = elsewhere }}, .{}));
+    var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+    const raw = try Identity.initRawKey(gpa, party.key.publicKeyInfo(&buffer), party.key, .{});
+    defer raw.deinit();
+    try expect.failure(error.KeyRequired, cms.sign(gpa, io, "content", &.{.{ .identity = raw }}, .{}));
+}
+
+test "signing and verifying several release what they took, whichever allocation fails" {
+    const party = try Party.init("cloak test root", "\x01", &.{}, null);
+    defer party.deinit();
+    const held = try party.identityOf();
+    defer held.deinit();
+    var no_resize = NoResize.init(gpa);
+    try std.testing.checkAllAllocationFailures(no_resize.allocator(), struct {
+        fn run(allocator: std.mem.Allocator, signer: Identity) !void {
+            const der = try cms.sign(allocator, io, "content", &.{ .{ .identity = signer }, .{ .identity = signer, .named_by = .key_identifier } }, .{ .time = now });
+            allocator.free(der);
+        }
+    }.run, .{held});
+    try std.testing.checkAllAllocationFailures(no_resize.allocator(), struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            _ = try cms.verifyAll(allocator, two, mail);
+        }
+    }.run, .{});
 }

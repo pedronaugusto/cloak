@@ -64,7 +64,7 @@ fn issued(name: []const u8, purposes: []const Template.Purpose, subject: Private
     return Issue.issue(std.testing.allocator, std.testing.io, &template, subject.publicKeyInfo(&info), issuer);
 }
 
-test "native verification judges a code signer and a timestamp authority by their own usage" {
+test "native verification judges a code signer, a timestamp authority and a mail signer by their own usage" {
     @setRuntimeSafety(true);
     if (builtin.target.os.tag != .macos and builtin.target.os.tag != .windows) return error.SkipZigTest;
     const gpa = std.testing.allocator;
@@ -75,7 +75,7 @@ test "native verification judges a code signer and a timestamp authority by thei
     const signer = try PrivateKey.generate(gpa, std.testing.io, .p256);
     defer signer.deinit();
     var budget: services.Budget = .init(.{});
-    for ([_]types.Purpose{ .code_signing, .time_stamping }, [_]Template.Purpose{ .code_signing, .time_stamping }) |purpose, stated| {
+    for ([_]types.Purpose{ .code_signing, .time_stamping, .email_protection }, [_]Template.Purpose{ .code_signing, .time_stamping, .email_protection }) |purpose, stated| {
         const leaf = try issued("cloak test signer", &.{stated}, signer, .{ .key = authority, .certificate = root });
         defer gpa.free(leaf);
         var request: types.Request = .{ .chain = &.{leaf}, .purpose = purpose, .time = types.RealSeconds.fromRaw(issued_s).toTimestamp(), .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
@@ -87,7 +87,7 @@ test "native verification judges a code signer and a timestamp authority by thei
         try std.testing.expect(receipt.authenticated);
         try expect.equal(@as(usize, 2), receipt.path.len);
         // The usage it states is the only one it has.
-        for ([_]types.Purpose{ .client, .code_signing, .time_stamping }) |other| {
+        for ([_]types.Purpose{ .client, .code_signing, .time_stamping, .email_protection }) |other| {
             if (other == purpose) continue;
             request.purpose = other;
             const refused = try Native.init(gpa, &budget, request, .{ .anchors = &.{root} });

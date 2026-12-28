@@ -426,6 +426,37 @@ pub fn noiseLength(key: PrivateKey) usize {
 }
 
 /// Signs `message` under `algorithm`, which must be one this key's type and curve can make:
+/// The signature a key makes by default: Ed25519; ECDSA with the curve's hash (SHA-512 for
+/// P-521); RSA PKCS#1 v1.5 with SHA-256 (Go's); ML-DSA of its parameter set.
+pub fn defaultAlgorithm(key: PrivateKey) certificate.Algorithm.Signature {
+    return switch (key.publicKey()) {
+        .rsa => .{ .rsa = .sha256 },
+        .ec => |ec| .{ .ecdsa = switch (ec.curve) {
+            .p256 => .sha256,
+            .p384 => .sha384,
+            .p521 => .sha512,
+        } },
+        .ed25519 => .ed25519,
+        // An agreement key signs nothing: a signature under it is refused.
+        .x25519 => .{ .unsupported = "x25519" },
+        .mldsa => |m| .{ .mldsa = m.level },
+    };
+}
+
+/// Package-internal (`Issue`, `cms`): `sign` with noise of its own.
+pub fn signFresh(key: PrivateKey, io: std.Io, algorithm: certificate.Algorithm.Signature, message: []const u8, out: *[max_signature]u8) (std.Io.RandomSecureError || error{ UnsupportedAlgorithm, SigningFailed })![]const u8 {
+    @setRuntimeSafety(true);
+    var noise_owner: aegis.Secret([max_noise]u8) = .init(undefined);
+    defer noise_owner.deinit();
+    const noise = noise_owner.exposeMut();
+    const length = key.noiseLength();
+    try io.randomSecure(noise[0..length]);
+    return key.sign(algorithm, message, noise[0..length], out) catch |err| switch (err) {
+        error.UnsupportedAlgorithm => error.UnsupportedAlgorithm,
+        else => error.SigningFailed,
+    };
+}
+
 /// ECDSA with SHA-256, SHA-384 or SHA-512 on P-256, P-384 or P-521 (a hash other than the curve's own
 /// as RFC 6979's bits2int takes it: TLS 1.2 and X.509 bind the hash, not the curve), Ed25519,
 /// and for RSA `.pss` (MGF1 on

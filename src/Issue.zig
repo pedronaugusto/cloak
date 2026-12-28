@@ -3,7 +3,6 @@
 //! parser and a verification of the signature under the issuer's public key. See docs/design.md
 //! "Issuing certificates".
 const std = @import("std");
-const Secret = @import("aegis").Secret;
 const certificate = @import("certificate.zig");
 const Template = @import("certificate/Template.zig");
 const Request = @import("certificate/Request.zig");
@@ -21,28 +20,11 @@ pub const Issuer = struct {
     /// its key identifier the authority key identifier. Null when self-signed: the template's
     /// subject is the issuer and the subject key must be `key`'s.
     certificate: ?[]const u8 = null,
-    /// The signature algorithm; null picks the key's (`defaultAlgorithm`).
+    /// The signature algorithm; null picks the key's (`PrivateKey.defaultAlgorithm`).
     algorithm: ?Algorithm.Signature = null,
 };
 
 pub const Error = Template.Error || certificate.ParseError || std.Io.Cancelable || error{ EntropyUnavailable, KeyMismatch, IssuerNotCa, UnsupportedAlgorithm, SigningFailed, InvalidSignature };
-
-/// The signature a key makes by default: Ed25519; ECDSA with the curve's hash (SHA-512 for
-/// P-521); RSA PKCS#1 v1.5 with SHA-256 (Go's); ML-DSA of its parameter set.
-pub fn defaultAlgorithm(key: PrivateKey) Algorithm.Signature {
-    return switch (key.publicKey()) {
-        .rsa => .{ .rsa = .sha256 },
-        .ec => |ec| .{ .ecdsa = switch (ec.curve) {
-            .p256 => .sha256,
-            .p384 => .sha384,
-            .p521 => .sha512,
-        } },
-        .ed25519 => .ed25519,
-        // An agreement key signs nothing: `issue` refuses it as an issuer.
-        .x25519 => .{ .unsupported = "x25519" },
-        .mldsa => |m| .{ .mldsa = m.level },
-    };
-}
 
 /// Writes and signs a certificate saying `template` about `subject_key` (a DER
 /// SubjectPublicKeyInfo), issued by `issuer`. The DER is the caller's.
@@ -78,7 +60,7 @@ pub fn issue(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Certi
         try Template.name(&name_builder, template.subject);
         issuer_name = name_builder.written();
     }
-    const algorithm = issuer.algorithm orelse defaultAlgorithm(issuer.key);
+    const algorithm = issuer.algorithm orelse issuer.key.defaultAlgorithm();
     const algorithm_der = Template.signatureAlgorithm(algorithm) catch return error.UnsupportedAlgorithm;
     var subject_id_buffer: [20]u8 = undefined;
     const subject_id: ?[]const u8 = switch (template.subject_key_identifier) {
@@ -112,7 +94,7 @@ pub fn issue(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Certi
     // The signature is over the TBS, copied out: the builder may grow under it.
     const tbs = try gpa.dupe(u8, b.written()[tbs_at..tbs_end]);
     defer gpa.free(tbs);
-    const signed = try sign(io, issuer.key, algorithm, tbs, &signature_buffer);
+    const signed = try issuer.key.signFresh(io, algorithm, tbs, &signature_buffer);
     try b.bits(signed);
     try b.close(outer);
     const der = try b.toOwnedSlice();
@@ -157,7 +139,7 @@ pub fn issueCrl(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Cr
     const cert = try authority(issuer.key, issuer.certificate orelse return error.IssuerRequired);
     if (!try permits(&cert, .crl_sign)) return error.IssuerCannotSignCrls;
     try refuseRepeated(gpa, template.revoked);
-    const algorithm = issuer.algorithm orelse defaultAlgorithm(issuer.key);
+    const algorithm = issuer.algorithm orelse issuer.key.defaultAlgorithm();
     const algorithm_der = Template.signatureAlgorithm(algorithm) catch return error.UnsupportedAlgorithm;
     const named: Template.Authority = if (cert.x509(14)) |ski|
         .{ .key = (try Der.single(ski.value, 0x04)).value }
@@ -173,7 +155,7 @@ pub fn issueCrl(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Cr
     defer gpa.free(list);
     try b.raw(algorithm_der);
     var signature_buffer: [PrivateKey.max_signature]u8 = undefined;
-    const signed = try sign(io, issuer.key, algorithm, list, &signature_buffer);
+    const signed = try issuer.key.signFresh(io, algorithm, list, &signature_buffer);
     try b.bits(signed);
     try b.close(outer);
     const der = try b.toOwnedSlice();
@@ -205,7 +187,7 @@ pub fn request(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Req
     if (template.key_usage) |usage| if (!identity.usageFits(key.publicKey(), @as(u9, @bitCast(usage)))) return error.InvalidTemplate;
     var spki_buffer: [PrivateKey.max_public_key_info]u8 = undefined;
     const spki = key.publicKeyInfo(&spki_buffer);
-    const chosen = algorithm orelse defaultAlgorithm(key);
+    const chosen = algorithm orelse key.defaultAlgorithm();
     const algorithm_der = Template.signatureAlgorithm(chosen) catch return error.UnsupportedAlgorithm;
     var b = Builder.init(gpa);
     defer b.deinit();
@@ -216,7 +198,7 @@ pub fn request(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Req
     defer gpa.free(info);
     try b.raw(algorithm_der);
     var signature_buffer: [PrivateKey.max_signature]u8 = undefined;
-    try b.bits(try sign(io, key, chosen, info, &signature_buffer));
+    try b.bits(try key.signFresh(io, chosen, info, &signature_buffer));
     try b.close(outer);
     const der = try b.toOwnedSlice();
     errdefer gpa.free(der);
@@ -228,19 +210,6 @@ pub fn request(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Req
 /// Whether `parsed` is signed by the key it carries: proof its requester holds that key.
 pub fn verifyRequest(parsed: *const Request) signature.Error!void {
     return signature.verify(parsed.public_key, parsed.signature_algorithm, parsed.info, parsed.signature);
-}
-
-fn sign(io: std.Io, key: PrivateKey, algorithm: Algorithm.Signature, message: []const u8, out: *[PrivateKey.max_signature]u8) Error![]const u8 {
-    @setRuntimeSafety(true);
-    var noise_owner: Secret([PrivateKey.max_noise]u8) = .init(undefined);
-    defer noise_owner.deinit();
-    const noise = noise_owner.exposeMut();
-    const length = key.noiseLength();
-    try io.randomSecure(noise[0..length]);
-    return key.sign(algorithm, message, noise[0..length], out) catch |err| switch (err) {
-        error.UnsupportedAlgorithm => error.UnsupportedAlgorithm,
-        else => error.SigningFailed,
-    };
 }
 
 test {
