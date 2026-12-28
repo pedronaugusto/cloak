@@ -425,7 +425,6 @@ pub fn noiseLength(key: PrivateKey) usize {
     };
 }
 
-/// Signs `message` under `algorithm`, which must be one this key's type and curve can make:
 /// The signature a key makes by default: Ed25519; ECDSA with the curve's hash (SHA-512 for
 /// P-521); RSA PKCS#1 v1.5 with SHA-256 (Go's); ML-DSA of its parameter set.
 pub fn defaultAlgorithm(key: PrivateKey) certificate.Algorithm.Signature {
@@ -457,6 +456,7 @@ pub fn signFresh(key: PrivateKey, io: std.Io, algorithm: certificate.Algorithm.S
     };
 }
 
+/// Signs `message` under `algorithm`, which must be one this key's type and curve can make:
 /// ECDSA with SHA-256, SHA-384 or SHA-512 on P-256, P-384 or P-521 (a hash other than the curve's own
 /// as RFC 6979's bits2int takes it: TLS 1.2 and X.509 bind the hash, not the curve), Ed25519,
 /// and for RSA `.pss` (MGF1 on

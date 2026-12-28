@@ -80,7 +80,7 @@ test "a type with no name is its dotted OID, at every size of an arc" {
         .{ .oid = "\x28", .want = "1.0" },
         .{ .oid = "\x4f", .want = "1.39" },
         .{ .oid = "\x50", .want = "2.0" },
-        // 2.999 (X.690 8.19.5's example is 2.100.3: 180, then 3).
+        // X.690 8.19.5's example: 180, then 3.
         .{ .oid = "\x81\x34\x03", .want = "2.100.3" },
         .{ .oid = "\x88\x37", .want = "2.999" },
         // 2.25 and 2^126 - 1, the largest arc of eighteen groups; nineteen are in hexadecimal.
@@ -121,7 +121,7 @@ test "an attribute's text is UTF-8 from each string type, and no text from anoth
     const name = try nameOf(&.{&.{.{ .oid = cn, .tag = 0x02, .value = "\x01" }}});
     defer gpa.free(name);
     var attributes: Names.Attributes = try .init(name);
-    try expect.failure(error.NotText, (try attributes.next()).?.text(""));
+    try expect.failure(error.NotText, (try attributes.next()).?.text(&.{}));
 }
 
 test "a Name's attributes say which stand together, and a malformed Name gives none" {
@@ -158,7 +158,7 @@ test "a subjectAltName's entries are read in order, each by its form" {
     try expect.equal([4]u8{ 192, 0, 2, 1 }, (try names.next()).?.ip.v4);
     try expect.equal([16]u8{ 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, (try names.next()).?.ip.v6);
     var directory: Names.Attributes = try .init((try names.next()).?.directory);
-    try expect.equalSlices(u8, "J", try (try directory.next()).?.text(""));
+    try expect.equalSlices(u8, "J", try (try directory.next()).?.text(&.{}));
     const registered = (try names.next()).?.other;
     try expect.equal(@as(u8, 0x88), registered.tag);
     try expect.equalSlices(u8, "\x2a\x03\x04", registered.value);

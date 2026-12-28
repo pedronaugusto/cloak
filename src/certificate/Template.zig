@@ -1,8 +1,8 @@
 //! What a certificate, a certification request or a certificate revocation list says, and its DER:
 //! the TBSCertificate (RFC 5280 section 4.1), the CertificationRequestInfo (RFC 2986 section 4.1)
-//! and the TBSCertList (RFC 5280 section 5.1). No key and no signature here: `issue` signs. The bytes follow Go's crypto/x509 (extension order, string
-//! types), so a template both write is byte-equal. Everything a verifier would refuse is
-//! refused here first.
+//! and the TBSCertList (RFC 5280 section 5.1). No key and no signature here: `issue` and `issueCrl`
+//! sign. The bytes follow Go's crypto/x509 (extension order, string types), so a template both write
+//! is byte-equal. Everything a verifier would refuse is refused here first.
 const std = @import("std");
 const aegis = @import("aegis");
 const almanac = @import("almanac");
@@ -574,9 +574,8 @@ fn end(b: *Builder, open: Open) Error!void {
     try b.close(open.extension);
 }
 
-/// UTCTime through 2049, GeneralizedTime from 2050 (RFC 5280 4.1.2.5), whole seconds, Z.
-/// A Time (RFC 5280 section 4.1.2.5, RFC 5652 section 11.3): UTCTime through 2049, GeneralizedTime
-/// after.
+/// A Time (RFC 5280 section 4.1.2.5, RFC 5652 section 11.3), whole seconds, Z: UTCTime through 2049,
+/// GeneralizedTime from 2050.
 pub fn time(b: *Builder, at: std.Io.Timestamp) Error!void {
     return dateTime(b, at, .by_year);
 }
