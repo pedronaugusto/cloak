@@ -68,7 +68,8 @@ the decisions first, then each layer.
 | Ed448/X448, FFDHE, brainpool, secp256k1 | Not built; candidates when a user asks. |
 | RSAES-PKCS1-v1_5 decryption, raw CBC, AES-192 | No padding oracle can be built from cloak's API; std has no AES-192 key schedule and JOSE marks it optional. |
 | PKCS#12 RC4 PBE and envelopedData | No writer left that uses them. |
-| CRL generation, CT precertificates | Not asked for. |
+| Delta and indirect CRLs, CRL partitions; CT precertificates | Not asked for; the CRLs cloak writes are the ones its verifier reads. |
+| CMS envelopes (encrypted content), attribute certificates, asking an authority for a timestamp | Signatures only; a timestamp is fetched over a network. |
 
 ## Rivals and targets
 
@@ -123,7 +124,7 @@ thread owner.
 
 What a caller supplies to be called back is an interface of function pointers only: a key log
 (`Connection.KeyLog`), a certificate codec (`certificate_compression.Codec`), a verifier
-(`Session.Custom`), a signer (`Session.Signer`), a PSK lookup (`Psk.Lookup`), a service executor
+(`Session.Custom`), a signer (`Session.Signer`), a chooser (`Session.Chooser`), a PSK lookup (`Psk.Lookup`), a service executor
 (`services.Job.Executor`) and a kernel's installer (`offload.Installer`). Each is a field of the
 caller's own type; cloak holds a pointer to it and passes that pointer back, and the function
 recovers its owner with `@fieldParentPtr`. No context is erased to `*anyopaque` and cast back.
@@ -235,6 +236,48 @@ modulo each prime up to 167) and checked against the published ones; a random mo
 with probability below 2^-150. Trusting such a key is the failure, not its speed: a certificate
 with one is invalid (bad_certificate), like any malformed key.
 
+## PEM
+
+`certificates.pem` reads and writes RFC 7468's text. There is one reader, `credentials/Pem.zig`:
+the keys, identities and trust files cloak loads go through it, and `pem.Reader` is it with the
+caller's limits and a `Kind` for each label. `Reader.next` gives each block in file order, owned,
+in a `SecretBytes` whatever it holds, since a file may mix chains and keys; `pem.all` gives every
+block of one kind, as the `[]const []const u8` that `Identity.init`, `Trust` and a verification
+request take, and `pem.one` the only one of a kind, refusing none and several alike.
+
+What it takes is the standard form (RFC 7468 section 3's `textualmsg`), read strictly:
+
+- A label is printable characters with single spaces or hyphens between words, 64 at most, and
+  the END line says the same one. A label cloak has no kind for is `.other`, with its text; the
+  bytes are never judged by the label, and each parser checks its own.
+- A marker is alone on its line. Base64 is in lines with blanks at their ends only; a blank inside
+  a line, a character outside the alphabet, missing padding or bits set past the last byte is
+  `InvalidPem`. A line's length is the writer's.
+- Text before a block is skipped (section 5.2, a bundle's comments and a PKCS#12 export's
+  attributes), unless it holds an END line: a block that lost its BEGIN is damage and no comment.
+  Text after the last block is refused, so a file cut inside a marker is no shorter chain.
+- The whole text, each block and the number of blocks have limits, checked before anything is
+  allocated for them; the base64 is decoded in constant time over the characters, as before.
+
+A key encrypted the old way (`Proc-Type: 4,ENCRYPTED`) decodes to ciphertext that no DER parser
+takes: it is a kind of its own, `.legacy_encrypted_key`, and `PrivateKey.parse` opens it from the
+text.
+
+## A certificate's names
+
+`Certificate.altNames` and `Certificate.subjectName` (and a PKCS#10 `Request`'s) read what a
+certificate says it is, for a caller that shows it, logs it or maps it to a user. They are iterators over the certificate's own
+bytes, with nothing allocated: `AltName` is a DNS name, an email address, a URI, an IP address of 4
+or 16 bytes, a directory name, or `.other` with its tag and bytes; a Name gives each attribute with
+its OID and value, in order, and its text as UTF-8 from any of X.520's string types. `Name.write`
+puts a Name as RFC 4514 text: the most specific first, every special and control character
+escaped, so a name cannot forge another one's text or a terminal's sequences.
+
+The reader is the one the verifier's own extension check uses (`Extensions.general`), so a name read
+is a name that was checked. Reading is no verification: which host a certificate is good for is
+still `Request.identity`'s question, answered by the verifier with its wildcard rule, and no
+function here compares a name to a host.
+
 ## CMS
 
 `cloak.cms.verify(gpa, bytes, options)` verifies a CMS signature (RFC 5652 SignedData) and
@@ -244,8 +287,14 @@ pinned tool; bay carries no CMS of its own).
 
 It fails closed, with no fallback:
 
-- DER only, one signer, the content embedded; a detached signature, several signers or no
-  signed attributes are `UnsupportedCms`, not guessed at.
+- DER only. The content is the signature's own, or the caller's when the signature is detached
+  (`Options.content`): each form is asked for, so a detached signature read without content, or
+  one with its own content beside the caller's, is `UnsupportedCms` and no guess. No signed
+  attributes is `UnsupportedCms` too.
+- One signer for `verify`, which refuses several. `verifyAll` takes up to 16 and returns each
+  one's certificate and time; every signature must hold, its chain and its timestamp included,
+  so a caller that reads any of them reads what was proved, and one bad signer is an error of the
+  whole.
 - The signed attributes it must read: `contentType` (the content's), `messageDigest` (the
   content's digest under the signer's digest algorithm, SHA-256/384/512) and RFC 5035's
   `signingCertificateV2` when present (the signer's certificate by its hash). RFC 2634's SHA-1
@@ -263,7 +312,9 @@ It fails closed, with no fallback:
 - `code_signing` and `time_stamping` leaves must list their EKU: unlike a web certificate,
   no such key is one by listing nothing. A `time_stamping` leaf lists it alone and critical (RFC
   3161 2.3): a key that also signs content could date its own signatures inside its certificate's
-  validity.
+  validity. `Purpose.email_protection` is S/MIME's (RFC 8550 section 4.4): a leaf that lists usages
+  lists emailProtection, one that lists none is taken, and its key usage allows digitalSignature
+  or nonRepudiation.
 
 Unsigned attributes are anyone's to strip or add, so only the timestamp is read among them, and
 it proves itself; a repository's countersignature (NuGet's) changes nothing. Revocation is not
@@ -273,6 +324,16 @@ Proved on a real package (`src/cms_test.zig`): Microsoft's signature on
 `microsoft.direct3d.d3d12.1.619.6.nupkg` as nuget.org serves it, timestamped by DigiCert,
 chained to DigiCert Trusted Root G4; the content, the package hash in it, the timestamp and
 a byte every 97 changed are each refused, and another root finds no path.
+
+`cms.sign` writes what `verifyAll` reads: a SignedData over the caller's content, embedded or
+detached, by one or more `Identity`s cloak holds the keys of. Each SignerInfo names its
+certificate by issuer and serial, or by key identifier when asked, and signs contentType,
+messageDigest, signingTime when the caller gives a time and `signingCertificateV2`, so that the
+certificate cannot be swapped for another over the same key. The digest is the key's own
+strength (`Issue.defaultAlgorithm`'s hash; SHA-512 for Ed25519 and ML-DSA, RFC 8419 and RFC 9882). SETs are in DER's
+order. The certificates of every signer's chain go in once. What it returns it has read back and
+checked: each signature under its certificate's key, over this content. A chain to a root is the
+reader's to judge. A timestamp comes from an authority over a network and is not asked for.
 
 ## PKCS#12
 
@@ -315,6 +376,19 @@ on the ARMv8 SHA-1 instructions (`crypto/sha1.zig`; std's SHA-1 has no accelerat
 on the AES instructions where the target has them, the fixed-arithmetic AES elsewhere. x86_64's
 SHA extensions are not used yet: there SHA-1 is std's.
 
+`Pkcs12.write` makes a PFX of a key, its chain and further certificates under a passphrase, and
+`PrivateKey.encryptedPkcs8` an EncryptedPrivateKeyInfo, both through one encryptor in
+`credentials/Pbe.zig`: PBES2 with PBKDF2 over HMAC-SHA-256, 600,000 rounds, a 16-byte salt and
+AES-256-CBC under a random IV, the salts and IVs drawn from `io.randomSecure` for each content. The
+rounds are the caller's to change, from 10,000 to the 10^6 cloak reads. The PFX's MAC is
+HMAC-SHA-256 under appendix B's KDF, which every reader of a modern file knows (OpenSSL 1.1 and later, Windows, macOS, Java); PBMAC1 is
+written when asked for (`Options.mac`), for readers that have it. The key's certificate comes first and carries the key's
+localKeyId, a SHA-1 of the certificate by convention, a label and nothing trusted; a friendly name
+is optional. None of the old algorithms is ever written: a reader that takes only RC2 or 3DES is not
+served. The plaintext layers are `SecretBytes`, derived keys `Secret`s, and what is written is
+opened again under the same passphrase and compared before it is returned. An empty passphrase is
+refused: it protects nothing, and its two encodings are read apart by different programs.
+
 ## Issuing certificates
 
 `PrivateKey.generate(gpa, io, kind)` makes a key from `io.randomSecure` and builds it by the
@@ -355,6 +429,17 @@ template owns given raw) is refused before anything is written. What `issue`
 returns it has parsed and verified under the issuer's key. `certificates.request` writes a
 PKCS#10 request; `Request.parse` reads one as hostile input and `verifyRequest` checks that its
 requester holds the key.
+
+`certificates.issueCrl` writes and signs a CRL (RFC 5280 section 5) from a `template.Crl`: the
+issuer's Name and key identifier from its certificate, thisUpdate and nextUpdate (required: a list
+with no end is one a verifier cannot call stale), the CRL number, and the revoked serials, each with
+its date and optionally a reason and an invalidity date. It is a full, direct, version 2 list, the
+one form cloak's own verifier takes. An issuer whose certificate states key usage without cRLSign,
+a serial that is zero, negative, longer than 20 bytes or listed twice, dates out of order and
+`removeFromCRL`, which only a delta list has, are refused before anything is written. The serials
+keep the caller's order; the number of them is bounded by the caller's memory, and the 4,096 a
+verifier here reads is said in the doc. The list is parsed again and its signature checked under the
+issuer's key before it is returned.
 
 ## Verified field arithmetic
 
@@ -955,6 +1040,47 @@ protection, which the RFC 8448 vectors pin; its parsing, message assembly and
 signatures are its own. The test PKI is disposable material generated once with
 OpenSSL, recorded in `testdata/testing/pki/provenance.md`.
 
+### Chosen after the ClientHello
+
+A server whose credentials are in a store, or made on demand, or whose settings differ by host,
+decides once it has read the ClientHello. With `ServerOptions.choose` the engine asks one more
+service, `Service.choose`, with a `ClientOffer`: the server name, the protocols, and the signature
+schemes, suites, groups and versions offered, borrowed from the hello until the request is
+answered. The answer is `Answer.chosen`:
+
+- `.as_made`: the options the connection was made with.
+- `.settings`: credentials, protocols and the client-certificate policy, each replacing the
+  options' when given. They are checked as `init` checks options, by the same function, and
+  identities are retained; settings no server could be made with end the connection as this
+  end's fault (`InvalidChoice`, internal_error).
+- `.refused`: with the alert that says why (unrecognized_name, handshake_failure,
+  no_application_protocol, access_denied or internal_error).
+
+It is a service like the clock or a signature, so the caller may take as long as it likes over it,
+on any task: the hello is held as it is for the clock. It is asked once, on the first
+hello the server reads whole, after ECH opened it (so the name is the inner one) and before
+anything is negotiated; a hello after a retry request must equal the first in all the offer says,
+so the choice stands. What a choice cannot change is what was already used by then: the ECH keys,
+versions, suites and groups, which a DTLS cookie check may have answered under. Those stay
+the options'. The choice comes before a ticket is looked at, and a ticket holds the name,
+protocol and client policy it was issued under, so a session of one host's settings is not
+resumed under another's.
+
+In `Session` the chooser is an interface like the signer (`ServerOptions.chooser`), which may wait
+through the session's `Io`; canceled, it sends the peer nothing. A connection that waits on a
+chooser holds its scratch and the hello: a deadline is the caller's, as for every service.
+
+### The peer's chain
+
+`keep_peer_chain`, on either role, keeps what `peerChain` returns after the handshake: the
+certificates the peer presented, in its order, and the path the verifier accepted, from the leaf to
+the anchor, as the receipt said it. The two differ (a peer sends extra certificates, leaves out the
+root, or is verified through a cross-signed one), and only the second is what trust rests on; it is
+empty where no path was verified (`.none`, a pinned leaf key), and there is no chain for a raw key.
+Both are kept only once the peer's CertificateVerify proved the leaf's key, as `peerLeaf` is, and
+replaced by a post-handshake answer that proves another; a resumed session has none, since none was presented. They are copies in one allocation the
+connection owns, off by default: it is a chain's bytes twice for the life of the connection.
+
 ## TLS 1.3 resumption
 
 Resumption is PSK-DHE only (RFC 8446 section 2.2): a ticket replaces the certificate flight
@@ -987,6 +1113,36 @@ revocation evidence), so a chain of resumptions never extends authority. A ticke
 its age, at the time the handshake was told; one the cache cannot keep is dropped and never
 fails the connection. The cache is bounded by entries, bytes and four tickets per key, behind
 one lock whose sections are bounded; allocation and erasure happen outside it.
+
+### Sessions kept across runs
+
+A program that makes one connection and ends has nothing to resume from unless its tickets are
+kept. `SessionCache.save` writes the live entries to bytes the caller stores, and
+`SessionCache.load` reads them into a cache. The bytes hold the secrets of the sessions: who reads
+them can take a session over, and who writes them can put in a session of their own, which the
+client would take for its server's. They belong where a private key would: `save` returns a
+`SecretBytes`, `load` erases what it unpacks, and the caller keeps the file its user's alone or
+encrypts it.
+
+The form is a magic, a version, the time of writing, the entries, and a SHA-256 of all of it.
+`load` takes nothing from bytes that are cut, altered or longer than they say (`InvalidSessions`),
+of another version (`UnsupportedVersion`) or written longer ago than the caller's `max_age`
+(a day by default) or in the future (`StaleSessions`): all the entries go in, or none. The digest
+finds damage; it is no authentication, which the place of storage gives. An entry past its
+expiry is dropped both ways, and the expiries are the ones `store` set, so a file extends no
+session.
+
+An entry keeps its cache key, so it is found again only by a connection to the same server name
+under the same settings. The key holds the trust as a generation, a number that counts snapshots
+in one process and says nothing in the next one. So trust has a name of its own as well:
+`Trust.Snapshot.digest`, a SHA-256 over the policy and the roots. A `Session` passes it with a
+snapshot, `Verify.Full.trust_digest` takes it from other callers and `Session.Custom.digest` from a
+custom verifier, and where there is one the key holds it in the generation's place: the same roots
+are the same trust in any process, and other roots find no session. An entry whose trust has only
+a generation is never written. Under the system's verifier the digest says so and no more, and the
+hour's limit on such sessions runs on from the full handshake.
+
+### A server's tickets
 
 A server issues and resumes with `TicketKeys`, a ring the caller rotates with 32 bytes of key
 material of its own drawing (all zeros, a missing key's usual stand-in, and material already
