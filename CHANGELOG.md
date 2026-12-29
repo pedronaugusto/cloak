@@ -147,6 +147,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   certificate that states one.
 - `password_bytes` and `salt_bytes`, of `PrivateKey.parse` and of a PKCS#12 file's limits, are the only bounds on a
   passphrase and a salt: raised past their defaults, they hold for PBES2 and PBMAC1 too.
+- `certificates.pem.write` writes a private key as PEM without a table looked up by its bytes, as `PrivateKey.parse`
+  reads one.
 
 ## [0.26.0] - 2026-12-25
 

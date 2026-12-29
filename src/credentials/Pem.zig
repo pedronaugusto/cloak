@@ -183,7 +183,8 @@ test {
     _ = @import("Pem_test.zig");
 }
 
-/// Writes `der` as one PEM block under `label` (RFC 7468): base64 in lines of 64.
+/// Writes `der` as one PEM block under `label` (RFC 7468): base64 in lines of 64, in constant time
+/// over the bytes, as a key's are read.
 pub fn write(writer: *std.Io.Writer, label: []const u8, der: []const u8) std.Io.Writer.Error!void {
     @setRuntimeSafety(true);
     try writer.print("-----BEGIN {s}-----\n", .{label});
@@ -194,7 +195,7 @@ pub fn write(writer: *std.Io.Writer, label: []const u8, der: []const u8) std.Io.
     var at: usize = 0;
     while (at < der.len) : (at += 48) {
         const chunk = der[at..@min(at + 48, der.len)];
-        try writer.writeAll(std.base64.standard.Encoder.encode(line, chunk));
+        try writer.writeAll(Base64.encode(line, chunk));
         try writer.writeByte('\n');
     }
     try writer.print("-----END {s}-----\n", .{label});

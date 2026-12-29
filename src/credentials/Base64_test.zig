@@ -54,6 +54,32 @@ test "F06 catalogue_key_import_failure_and_kdf_budget (Base64: byte round trip a
     try std.testing.expect(std.mem.allEqual(u8, std.mem.asBytes(&owner), 0));
 }
 
+test "Base64 is written as RFC 4648 says, and as the standard encoder writes it" {
+    @setRuntimeSafety(true);
+    var ours: [88]u8 = undefined;
+    // Section 10's vectors.
+    for ([_][2][]const u8{ .{ "", "" }, .{ "f", "Zg==" }, .{ "fo", "Zm8=" }, .{ "foo", "Zm9v" }, .{ "foob", "Zm9vYg==" }, .{ "fooba", "Zm9vYmE=" }, .{ "foobar", "Zm9vYmFy" } }) |vector| {
+        try std.testing.expectEqualStrings(vector[1], Base64.encode(&ours, vector[0]));
+    }
+    // Every sextet in each of a group's four places: section 4's alphabet, in its order.
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (alphabet, 0..) |wanted, i| {
+        const value: u24 = @intCast(i); // the alphabet has 64 characters
+        var group: [3]u8 = undefined;
+        std.mem.writeInt(u24, &group, value * 0x041041, .big);
+        try std.testing.expect(std.mem.allEqual(u8, Base64.encode(&ours, &group), wanted));
+    }
+    // Every length to past a line's 48 bytes, each byte value among them.
+    var input: [64]u8 = undefined;
+    var theirs: [88]u8 = undefined;
+    for (0..4) |quarter| {
+        for (&input, 0..) |*byte, i| byte.* = @intCast(quarter * input.len + i); // below 256
+        for (0..input.len + 1) |len| {
+            try std.testing.expectEqualStrings(std.base64.standard.Encoder.encode(&theirs, input[0..len]), Base64.encode(&ours, input[0..len]));
+        }
+    }
+}
+
 test "F06 catalogue_key_import_failure_and_kdf_budget (Base64: generated round trip)" {
     @setRuntimeSafety(true);
     try shakedown.check(std.testing.allocator, {}, roundtrip, .{ .cases = 1024, .seed = 0xc1b640 });

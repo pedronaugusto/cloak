@@ -274,6 +274,9 @@ What it takes is the standard form (RFC 7468 section 3's `textualmsg`), read str
 - The whole text, each block and the number of blocks have limits, checked before anything is
   allocated for them; the base64 is decoded in constant time over the characters, as before.
 
+`pem.write` is the one writer, for keys and certificates alike: `credentials/Base64.zig` makes each
+character by arithmetic masks, the decoder's turned round, in a line that is erased after.
+
 A key encrypted the old way (`Proc-Type: 4,ENCRYPTED`) decodes to ciphertext that no DER parser
 takes: it is a kind of its own, `.legacy_encrypted_key`, and `PrivateKey.parse` opens it from the
 text.

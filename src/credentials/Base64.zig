@@ -1,7 +1,7 @@
-//! Private armor decoding without character-indexed tables.
+//! Private armor read and written without tables looked up by a character or a byte.
 //! Length, padding count and final validity are framing decisions. Character
-//! classification and byte reconstruction use fixed arithmetic at public offsets. `dest` is the
-//! caller's secret owner, which erases it when decoding fails.
+//! classification, byte reconstruction and the characters written use fixed arithmetic at public
+//! offsets. `dest` is the caller's secret owner, which erases it, also when decoding fails.
 const Secret = @import("aegis").Secret;
 pub const Error = error{InvalidBase64};
 
@@ -48,6 +48,46 @@ pub fn decode(dest: []u8, source: []const u8) Error!void {
         for (source[at + tail + 1 ..]) |c| scratch.invalid |= c ^ '=';
     }
     if (scratch.invalid != 0) return error.InvalidBase64;
+}
+
+/// Writes `source` as base64 with its padding (RFC 4648 section 4) and returns the characters, the
+/// first of `dest`, which holds four for every three bytes begun.
+pub fn encode(dest: []u8, source: []const u8) []const u8 {
+    @setRuntimeSafety(true);
+    const groups = source.len / 3;
+    const tail = source[groups * 3 ..];
+    const text = dest[0 .. (groups + @intFromBool(tail.len != 0)) * 4];
+    // Each group's sextets are written where their characters go, and become them there.
+    for (0..groups) |group| {
+        const from = source[group * 3 ..][0..3];
+        const to = text[group * 4 ..][0..4];
+        to[0] = from[0] >> 2;
+        to[1] = ((from[0] & 3) << 4) | (from[1] >> 4);
+        to[2] = ((from[1] & 15) << 2) | (from[2] >> 6);
+        to[3] = from[2] & 63;
+        for (to) |*c| character(c);
+    }
+    // Only the public length selects the final group's shape.
+    if (tail.len != 0) {
+        const to = text[groups * 4 ..][0..4];
+        to[0] = tail[0] >> 2;
+        to[1] = (tail[0] & 3) << 4;
+        if (tail.len == 2) {
+            to[1] |= tail[1] >> 4;
+            to[2] = (tail[1] & 15) << 2;
+        }
+        for (to[0 .. tail.len + 1]) |*c| character(c);
+        @memset(to[tail.len + 1 ..], '=');
+    }
+    return text;
+}
+
+/// The sextet in `c` becomes its character: `sextet`'s inverse, by the same masks, and a call of its
+/// own for the same reason.
+noinline fn character(c: *u8) void {
+    @setRuntimeSafety(true);
+    const value = c.*;
+    c.* = ((value +% 'A') & range(value, 0, 25)) | ((value -% 26 +% 'a') & range(value, 26, 51)) | ((value -% 52 +% '0') & range(value, 52, 61)) | ('+' & range(value, 62, 62)) | ('/' & range(value, 63, 63));
 }
 
 const Sextet = struct { value: u8, valid: u8 };
