@@ -9,6 +9,7 @@ const almanac = @import("almanac");
 const Builder = @import("../wire/Builder.zig");
 const types = @import("../types.zig");
 const Algorithm = @import("Algorithm.zig");
+const Name = @import("Name.zig");
 
 /// One attribute of a subject Name, each its own RelativeDistinguishedName, in the order given.
 pub const Attribute = union(enum) {
@@ -189,7 +190,7 @@ pub fn name(b: *Builder, subject: Subject) Error!void {
     @setRuntimeSafety(true);
     switch (subject) {
         .der => |der| {
-            @import("Name.zig").validate(der) catch return error.InvalidName;
+            Name.validate(der) catch return error.InvalidName;
             try b.raw(der);
         },
         .attributes => |attributes| {
@@ -287,6 +288,7 @@ pub fn requestInfo(b: *Builder, template: *const Request, spki: []const u8) Erro
     @setRuntimeSafety(true);
     try checkNames(template.names);
     try checkSubject(template.subject, template.names);
+    try checkUsage(template.key_usage);
     try checkExtensions(template.extensions);
     const sequence = try b.open(0x30);
     try b.small(0);
@@ -628,11 +630,9 @@ pub fn checkCertificate(template: *const Certificate) Error!void {
     if (seconds(template.not_after) <= not_before or not_before < 0) return error.InvalidValidity;
     try checkNames(template.names);
     try checkSubject(template.subject, template.names);
-    if (template.key_usage) |usage| {
-        if (@as(u9, @bitCast(usage)) == 0) return error.InvalidTemplate;
-        // keyCertSign only on a CA (RFC 5280 4.2.1.3).
-        if (usage.key_cert_sign and template.ca == null) return error.InvalidTemplate;
-    }
+    try checkUsage(template.key_usage);
+    // keyCertSign only on a CA (RFC 5280 4.2.1.3).
+    if (template.key_usage) |usage| if (usage.key_cert_sign and template.ca == null) return error.InvalidTemplate;
     // Only a CA's certificate has them (RFC 5280 4.2.1.10): a verifier refuses a leaf that does.
     if (template.name_constraints != null and template.ca == null) return error.InvalidTemplate;
     switch (template.subject_key_identifier) {
@@ -640,6 +640,14 @@ pub fn checkCertificate(template: *const Certificate) Error!void {
         else => {},
     }
     try checkExtensions(template.extensions);
+}
+
+/// A stated key usage says something, and encipherOnly and decipherOnly say it of keyAgreement alone
+/// (RFC 5280 4.2.1.3), as `Extensions.keyUsage` reads them.
+fn checkUsage(stated: ?KeyUsage) Error!void {
+    const usage = stated orelse return;
+    if (@as(u9, @bitCast(usage)) == 0) return error.InvalidTemplate;
+    if ((usage.encipher_only or usage.decipher_only) and !usage.key_agreement) return error.InvalidTemplate;
 }
 
 /// An empty subject needs a subjectAltName (RFC 5280 4.1.2.6).
@@ -662,30 +670,27 @@ fn checkExtensions(extra: []const Extension) Error!void {
 pub fn checkNames(names: []const AltName) Error!void {
     @setRuntimeSafety(true);
     for (names) |entry| switch (entry) {
-        .dns => |v| try checkDns(v),
+        .dns => |v| try checkDns(v, true),
         .ip => |v| if (v.len != 4 and v.len != 16) return error.InvalidName,
         .email => |v| {
             const at = std.mem.findScalar(u8, v, '@') orelse return error.InvalidName;
             if (at == 0) return error.InvalidName;
             for (v) |c| if (c <= 32 or c > 126) return error.InvalidName;
-            try checkDns(v[at + 1 ..]);
+            try checkDns(v[at + 1 ..], false);
         },
-        .uri => |v| try checkUri(v),
+        .uri => |v| {
+            try checkUri(v);
+            _ = std.Uri.parse(v) catch return error.InvalidName; // only whether it parses is asked
+        },
     };
 }
 
-/// A DNS name of letters, digits and hyphens in labels of 1 to 63, at most 253 bytes, a
-/// leading `*.` label allowed.
-fn checkDns(value: []const u8) Error!void {
+/// A DNS name the reader takes, with a wildcard label where one may stand, and without the root's
+/// dot at its end: a certificate's names are written without it (RFC 5280 4.2.1.6).
+fn checkDns(value: []const u8, wildcard: bool) Error!void {
     @setRuntimeSafety(true);
-    var rest = value;
-    if (std.mem.startsWith(u8, rest, "*.")) rest = rest[2..];
-    if (rest.len == 0 or value.len > 253) return error.InvalidName;
-    var labels = std.mem.splitScalar(u8, rest, '.');
-    while (labels.next()) |label| {
-        if (label.len == 0 or label.len > 63 or label[0] == '-' or label[label.len - 1] == '-') return error.InvalidName;
-        for (label) |c| if (!std.ascii.isAlphanumeric(c) and c != '-') return error.InvalidName;
-    }
+    if (std.mem.endsWith(u8, value, ".")) return error.InvalidName;
+    _ = Name.canonicalDns(value, wildcard) catch return error.InvalidName; // the name it gives is `value`
 }
 
 /// An absolute URI: a scheme (RFC 3986 3.1), a colon, and printable ASCII.

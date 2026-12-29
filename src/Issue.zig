@@ -181,7 +181,8 @@ fn refuseRepeated(gpa: std.mem.Allocator, revoked: []const Template.Revoked) (st
     for (serials[0 .. serials.len - 1], serials[1..]) |a, b| if (std.mem.eql(u8, a, b)) return error.InvalidSerial;
 }
 
-/// Writes and signs a PKCS#10 certification request for `key`'s public half saying `template`.
+/// Writes and signs a PKCS#10 certification request for `key`'s public half saying `template`. A
+/// template `Request.parse` would refuse is refused by the error that says why, as `issue` does.
 pub fn request(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Request, key: PrivateKey, algorithm: ?Algorithm.Signature) Error![]u8 {
     @setRuntimeSafety(true);
     if (template.key_usage) |usage| if (!identity.usageFits(key.publicKey(), @as(u9, @bitCast(usage)))) return error.InvalidTemplate;
@@ -202,7 +203,12 @@ pub fn request(gpa: std.mem.Allocator, io: std.Io, template: *const Template.Req
     try b.close(outer);
     const der = try b.toOwnedSlice();
     errdefer gpa.free(der);
-    const made = Request.parse(der, .{}) catch return error.SigningFailed;
+    // What leaves is what cloak reads. What the reader refuses of the template it names; the
+    // structure around that is written here, and no template makes it `InvalidRequest`.
+    const made = Request.parse(der, .{}) catch |err| switch (err) {
+        error.InvalidRequest => return error.SigningFailed,
+        else => |e| return e,
+    };
     verifyRequest(&made) catch return error.SigningFailed;
     return der;
 }

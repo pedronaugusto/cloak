@@ -138,6 +138,10 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `verify.verify` does. (Also under `certificates`.)
 - A trust anchor whose basicConstraints says it is no CA is good for itself and vouches for no other certificate (RFC 5280
   section 4.2.1.9). One without basicConstraints is an anchor like any other.
+- `certificates.request` refuses a template that `Request.parse` would not read by the error that says why, as
+  `certificates.issue` does: `error.InvalidName` for a wildcard before a single label, an A-label that does not decode, a
+  mailbox at a wildcard and a URI that does not parse, `error.InvalidTemplate` for a key usage that states nothing or
+  states encipherOnly or decipherOnly without keyAgreement. Both refuse these before anything is signed.
 
 ## [0.26.0] - 2026-12-25
 

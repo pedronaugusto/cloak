@@ -389,6 +389,46 @@ test "a request signed here parses, proves its key, and a leaf issued from it ve
     try expect.failure(error.InvalidSignature, Issue.verifyRequest(&tampered));
 }
 
+test "a request's template is held to what a request's reader takes, as a certificate's is" {
+    var key = try PrivateKey.generate(gpa, io, .p256);
+    defer key.deinit();
+    const plain: Template.Certificate = .{ .subject = .{ .attributes = &.{.{ .common_name = "x" }} }, .not_before = year_before, .not_after = year_after };
+    for ([_]Template.AltName{
+        // A wildcard stands before two labels at least.
+        .{ .dns = "*.localhost" },
+        .{ .dns = "*.com" },
+        // An A-label that encodes nothing.
+        .{ .dns = "xn--.example.com" },
+        // The root's dot, which a certificate's names are written without.
+        .{ .dns = "example.com." },
+        // No mailbox is at a wildcard.
+        .{ .email = "a@*.example.com" },
+        // A port is a number.
+        .{ .uri = "https://example.com:port/" },
+    }) |name| {
+        const names: []const Template.AltName = &.{name};
+        var template = plain;
+        template.names = names;
+        try expect.failure(error.InvalidName, Template.checkCertificate(&template));
+        try expect.failure(error.InvalidName, Issue.request(gpa, io, &.{ .subject = plain.subject, .names = names }, key, null));
+    }
+    for ([_]Template.KeyUsage{ .{}, .{ .digital_signature = true, .encipher_only = true }, .{ .decipher_only = true } }) |usage| {
+        var template = plain;
+        template.key_usage = usage;
+        try expect.failure(error.InvalidTemplate, Template.checkCertificate(&template));
+        try expect.failure(error.InvalidTemplate, Issue.request(gpa, io, &.{ .subject = plain.subject, .key_usage = usage }, key, null));
+    }
+    // What only the reader looks at is refused by the reader's own error: a purpose stated twice.
+    try expect.failure(error.InvalidCertificate, Issue.request(gpa, io, &.{ .subject = plain.subject, .purposes = &.{ .server_auth, .server_auth } }, key, null));
+    // Beside them, what the reader takes.
+    const der = try Issue.request(gpa, io, &.{
+        .subject = plain.subject,
+        .names = &.{ .{ .dns = "*.example.com" }, .{ .dns = "xn--bcher-kva.example" }, .{ .email = "a@example.com" }, .{ .uri = "https://example.com:443/" } },
+        .key_usage = .{ .key_agreement = true, .encipher_only = true },
+    }, key, null);
+    gpa.free(der);
+}
+
 test "an issuer refuses a key not its certificate's, a certificate that is no CA, and a template a verifier would" {
     var c = try chain(.p256, .p256);
     defer c.deinit();
