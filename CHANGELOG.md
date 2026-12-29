@@ -86,6 +86,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Changed
 
+- A request of as many certificates as `types.Limits.certificates` allows, in any order, each with one issuer among them,
+  is within the default `types.Limits.candidates`: repeated ones are taken out once, before the search.
 - `verify.verify` takes any number of anchors: it finds them by subject in an index it makes for the call, as
   `verify.indexed` does in one the caller keeps. An anchor given twice is held to the first of its policies. (Also as
   `certificates.verify.verify`.)

@@ -16,6 +16,12 @@ pub const Request = T.Request;
 pub const VerifyError = C.ParseError || identity.Error || signatures.Error || constraints.Error || policies.Error || revocation.Error || transparency.Error || V.InitError || error{ VerificationLimit, NoTrustedPath, InvalidValidity, InvalidCa, InvalidAnchorPolicy };
 const Work = @import("Work.zig");
 const Counters = struct { candidates: usize = 0, parses: usize = 0, signatures: usize = 0, rejected: usize = 0, parsed_bytes: usize = 0 };
+/// Where the search looks for issuers.
+const Sources = struct {
+    /// The request's certificates after the leaf, each once.
+    chain: []const []const u8,
+    anchors: *const C.Issuers,
+};
 const Search = struct {
     gpa: std.mem.Allocator,
     request: T.Request,
@@ -68,12 +74,12 @@ const Search = struct {
         return error.NoTrustedPath;
     }
 
-    /// Whether a path from the last certificate reaches one of `anchors`.
-    fn search(self: *Search, anchors: *const C.Issuers) VerifyError!bool {
+    /// Whether a path from the last certificate reaches one of the anchors.
+    fn search(self: *Search, sources: *const Sources) VerifyError!bool {
         @setRuntimeSafety(true);
         const child = &self.path[self.count - 1];
         // Charge every discovery, including unmatched same-subject floods.
-        for (try self.anchorsNamed(anchors, child.subject)) |anchor| {
+        for (try self.anchorsNamed(sources.anchors, child.subject)) |anchor| {
             try self.charge("candidates", 1);
             if (std.mem.eql(u8, anchor.der, child.der)) {
                 if (try self.accept(anchor.index)) return true;
@@ -83,7 +89,7 @@ const Search = struct {
         if (self.count >= self.path.len) return false;
         // Consistent AKI/SKI candidates first; hint mismatch never suppresses a path.
         for (0..2) |priority| {
-            for (try self.anchorsNamed(anchors, child.issuer)) |anchor| {
+            for (try self.anchorsNamed(sources.anchors, child.issuer)) |anchor| {
                 try self.charge("candidates", 1);
                 if (self.cycle(anchor.der)) continue;
                 const issuer = self.parse(anchor.der) catch |err| {
@@ -100,9 +106,9 @@ const Search = struct {
                 if (accepted) return true;
                 try self.charge("rejected", 1);
             }
-            for (self.request.chain[1..], 0..) |der, index| {
+            for (sources.chain) |der| {
                 try self.charge("candidates", 1);
-                if (try self.duplicate(self.request.chain[1..], index) or self.cycle(der)) continue;
+                if (self.cycle(der)) continue;
                 const issuer = self.parse(der) catch |err| {
                     if (err == error.VerificationLimit) return err;
                     try self.charge("rejected", 1);
@@ -113,7 +119,7 @@ const Search = struct {
                 if (!try self.link(child, &issuer, false)) continue;
                 self.path[self.count] = issuer;
                 self.count += 1;
-                const accepted = try self.search(anchors);
+                const accepted = try self.search(sources);
                 self.count -= 1;
                 if (accepted) return true;
                 try self.charge("rejected", 1);
@@ -127,15 +133,24 @@ const Search = struct {
         try self.charge("candidates", 1);
         return anchors.find(name);
     }
-    fn duplicate(self: *Search, candidates: []const []const u8, index: usize) VerifyError!bool {
+    /// `candidates`, each once and in their order, in `out`, which has room for them all. Done once,
+    /// before the search, so that a pass over them is charged one for each, and the default
+    /// `Limits.candidates` has room for the default `Limits.certificates` in any order, each with one
+    /// issuer among them. Each is charged once here too: what comparing one costs is bounded by the
+    /// caller's own limits on the count and the bytes of a chain.
+    fn distinct(self: *Search, candidates: []const []const u8, out: [][]const u8) VerifyError![]const []const u8 {
         @setRuntimeSafety(true);
-        // Each comparison is charged, including same-subject/identical floods.
-        if (bound.over(candidates[index].len, self.request.limits.chain_bytes)) return false;
-        for (candidates[0..index]) |prior| {
+        var count: usize = 0;
+        for (candidates) |der| {
             try self.charge("candidates", 1);
-            if (std.mem.eql(u8, prior, candidates[index])) return true;
+            for (out[0..count]) |prior| {
+                if (std.mem.eql(u8, prior, der)) break;
+            } else {
+                out[count] = der;
+                count += 1;
+            }
         }
-        return false;
+        return out[0..count];
     }
     fn cycle(self: *const Search, der: []const u8) bool {
         @setRuntimeSafety(true);
@@ -262,7 +277,9 @@ pub fn indexed(gpa: std.mem.Allocator, request: T.Request, index: *const C.Issue
     try identity.pins(&state.path[0], request.pins);
     if (request.mode == .none) return V.init(gpa, request, request.chain[0..1], false, T.RealSeconds.fromRaw(state.path[0].not_after).toTimestamp());
     try leafFloors(&state.path[0], request);
-    if (!try state.search(index)) return state.failure();
+    const buffer = try gpa.alloc([]const u8, request.chain.len - 1);
+    defer gpa.free(buffer);
+    if (!try state.search(&.{ .chain = try state.distinct(request.chain[1..], buffer), .anchors = index })) return state.failure();
     return state.receipt.?;
 }
 /// Whether `cert` is valid at `time`, both ends included, to the whole second its times count.

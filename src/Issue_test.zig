@@ -251,6 +251,60 @@ fn verdict(result: Verifier.VerifyError!T.Verification, asked: T.Request, accept
     try receipt.check(asked);
 }
 
+test "sixteen certificates in any order are within the default limits" {
+    // A leaf under six intermediates and a root, the most a depth of eight holds, and nine more that
+    // lead nowhere. Each intermediate comes after all that a pass looks at in vain.
+    const steps = 6;
+    const most = 16;
+    var key = try PrivateKey.generate(gpa, io, .ed25519);
+    defer key.deinit();
+    var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+    const own = spki(key, &buffer);
+    var made: [most][]u8 = undefined;
+    var count: usize = 0;
+    defer for (made[0..count]) |der| gpa.free(der);
+    // The root, then each CA below it, then the ones that lead nowhere, issued by themselves.
+    for (0..made.len) |i| {
+        var name: [32]u8 = undefined;
+        const under: ?[]const u8 = if (i == 0 or i > steps) null else made[i - 1];
+        made[i] = try Issue.issue(gpa, io, &.{
+            .subject = .{ .attributes = &.{.{ .common_name = try std.mem.print(&name, "authority {d}", .{i}) }} },
+            .not_before = year_before,
+            .not_after = year_after,
+            .ca = .{},
+        }, own, .{ .key = key, .certificate = under });
+        count += 1;
+    }
+    const leaf = try Issue.issue(gpa, io, &.{
+        .subject = .{ .attributes = &.{.{ .common_name = "example.com" }} },
+        .not_before = year_before,
+        .not_after = year_after,
+        .names = &.{.{ .dns = "example.com" }},
+    }, own, .{ .key = key, .certificate = made[steps] });
+    defer gpa.free(leaf);
+    var presented: [most][]const u8 = undefined;
+    presented[0] = leaf;
+    for (made[steps + 1 ..], presented[1..][0 .. most - 1 - steps]) |der, *slot| slot.* = der;
+    for (made[1 .. steps + 1], presented[most - steps ..]) |der, *slot| slot.* = der;
+    var asked: T.Request = .{ .chain = &presented, .identity = .{ .dns = "example.com" }, .time = now, .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
+    var receipt = try Verifier.verify(gpa, asked, &.{made[0]});
+    defer receipt.deinit();
+    try expect.equal(@as(usize, steps + 2), receipt.path.len);
+    try receipt.check(asked);
+    // The other way round, and one presented over and over in place of the rest.
+    std.mem.reverse([]const u8, presented[1..]);
+    var turned = try Verifier.verify(gpa, asked, &.{made[0]});
+    defer turned.deinit();
+    try turned.check(asked);
+    @memset(presented[1 + steps ..], made[1]);
+    var repeated = try Verifier.verify(gpa, asked, &.{made[0]});
+    defer repeated.deinit();
+    try repeated.check(asked);
+    // The passes are still charged.
+    asked.limits.candidates = .fromRaw(most);
+    try expect.failure(error.VerificationLimit, Verifier.verify(gpa, asked, &.{made[0]}));
+}
+
 test "a path the system chose names each certificate's issuer by its subject" {
     var c = try chain(.ed25519, .ed25519);
     defer c.deinit();
