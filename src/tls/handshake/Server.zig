@@ -1735,7 +1735,7 @@ fn openEch(self: *Server, wire: []const u8, outer: *const ClientHello, second: b
         if (second and e.status == .accepted) return error.MissingExtension;
         return null;
     };
-    const offer = switch (Ech.parseOffer(body) catch |err| return err) {
+    const offer = switch (try Ech.parseOffer(body)) {
         // An inner hello comes only out of an outer one, never from the network.
         .inner => return error.IllegalParameter,
         .outer => |o| o,

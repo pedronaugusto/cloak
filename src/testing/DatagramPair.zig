@@ -347,7 +347,7 @@ fn deliver(self: *Pair, side: *Side) !bool {
             .admit => |admission| try self.startServer(admission),
         }
     }
-    side.dtls.receive(packet.bytes, self.now) catch |err| return err;
+    try side.dtls.receive(packet.bytes, self.now);
     while (side.dtls.read()) |plain| try side.received.append(self.gpa, try self.gpa.dupe(u8, plain));
     return true;
 }
