@@ -1676,6 +1676,9 @@ fn onAlert(self: *Connection) ReceiveError!void {
     // refused as such (the peer's warning ended nothing).
     const ignorable = alert == .user_canceled or (alert != .close_notify and self.hs.warningsAllowed());
     if (ignorable and warning) {
+        // TLS 1.3: nothing comes between a handshake message's fragments (RFC 8446 section 5.1), nor
+        // between the messages of a client's answer after the handshake (section 4.6.2).
+        if (!self.hs.warningsAllowed() and (self.message_total != 0 or self.header_have != 0 or self.midAuth())) return error.UnexpectedRecord;
         if (self.alerts_ignored == 4) return error.ControlFlood;
         self.alerts_ignored += 1;
         return;

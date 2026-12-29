@@ -248,6 +248,7 @@ test "F90 catalogue_post_handshake_auth_context_and_action_gate (nothing counts 
         .{ .how = .{ .sign_without_request = true }, .err = error.BadSignature, .alert = .decrypt_error },
         // Nothing may come between an answer's messages (RFC 8446 section 4.6.2).
         .{ .how = .{ .between = .application }, .err = error.UnexpectedRecord, .alert = .unexpected_message },
+        .{ .how = .{ .between = .user_canceled }, .err = error.UnexpectedRecord, .alert = .unexpected_message },
         .{ .how = .{ .between = .key_update }, .err = error.UnexpectedMessage, .alert = .unexpected_message },
     };
     for (cases) |case| {

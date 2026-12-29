@@ -119,7 +119,7 @@ pub const Answer = struct {
     /// last key update replaced.
     finished_key: enum { current, handshake, previous } = .current,
     /// A record between the Certificate and the rest of the answer.
-    between: enum { none, application, key_update } = .none,
+    between: enum { none, application, key_update, user_canceled } = .none,
 };
 
 pub fn ClientPeer(comptime suite: Suite13) type {
@@ -808,6 +808,7 @@ pub fn ClientPeer(comptime suite: Suite13) type {
                 .none => {},
                 .application => try self.sealOne(.application, "between"),
                 .key_update => try self.keyUpdate(false),
+                .user_canceled => try self.sealOne(.alert, "\x01\x5a"),
             }
             if (how.present) {
                 const digest = transcript.digest();

@@ -118,6 +118,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   (RFC 6347 section 4.2.6), and goes on.
 - A DTLS or QUIC client takes a fully qualified `identity` with its trailing dot as the host without it, as a stream's
   does: the server name sent and the name verified are the same.
+- In TLS 1.3 a `user_canceled` warning between a handshake message's fragments, or between the messages of a client's
+  post-handshake answer, is `error.UnexpectedRecord`, as any other record there is (RFC 8446 sections 5.1 and 4.6.2).
 
 ## [0.26.0] - 2026-12-25
 

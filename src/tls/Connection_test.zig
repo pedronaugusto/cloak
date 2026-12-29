@@ -671,6 +671,30 @@ test "F133 catalogue_warning_flood_refused_here (past the warnings passed over, 
     try expect.equal(@as(?Alert, .unexpected_message), pair.conn.diagnostics().alert_sent);
 }
 
+test "a user_canceled warning comes between handshake messages, never inside one" {
+    const ticket = [_]u8{ 4, 0, 0, 18, 0, 0, 0x1c, 0x20, 0x12, 0x34, 0x56, 0x78, 1, 7, 0, 4, 't', 'k', 't', '!', 0, 0 };
+    var buf: [8]u8 = undefined;
+    // Inside the message's header, then inside its body.
+    for ([_]usize{ 2, 10 }) |cut| {
+        const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tickets = 0 }, .{});
+        defer pair.deinit();
+        try pair.handshake();
+        try pair.peer.sealOne(.handshake, ticket[0..cut]);
+        try pair.peer.sealOne(.alert, "\x01\x5a");
+        try pair.peer.sealOne(.handshake, ticket[cut..]);
+        try expect.failure(error.UnexpectedRecord, pair.read(&buf));
+        try expect.equal(@as(?Alert, .unexpected_message), pair.conn.diagnostics().alert_sent);
+    }
+    const pair = try Pair(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .tickets = 0 }, .{});
+    defer pair.deinit();
+    try pair.handshake();
+    try pair.peer.sealOne(.handshake, &ticket);
+    try pair.peer.sealOne(.alert, "\x01\x5a");
+    try pair.peer.sealOne(.handshake, &ticket);
+    try pair.peer.sealOne(.application, "ok");
+    try expect.equal(@as(usize, 2), try pair.read(&buf));
+}
+
 test "F137 catalogue_empty_plaintext_record_unexpected (a plaintext change_cipher_spec, alert or handshake record of no bytes is unexpected_message)" {
     // RFC 8446 section 5: a change_cipher_spec other than the single byte 0x01 is
     // unexpected_message; section 5.1 and RFC 5246 section 6.2.1: handshake and alert fragments
