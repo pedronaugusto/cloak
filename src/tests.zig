@@ -28,6 +28,7 @@ test {
     _ = @import("credentials/Rsa.zig");
     _ = @import("credentials/Des3.zig");
     _ = @import("credentials/Pem.zig");
+    _ = @import("credentials/Blocks.zig");
     _ = @import("credentials/Cbc.zig");
     _ = @import("credentials/Parser_test.zig");
     _ = @import("Verification.zig");
