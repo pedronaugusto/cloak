@@ -461,8 +461,9 @@ pub fn client(gpa: std.mem.Allocator, options: Options) InitError!Datagram {
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
     try checkCommon(options.mtu, options.timing);
+    const identity = Client.reference(options.identity);
     const sni: []const u8 = switch (options.server_name) {
-        .identity => switch (options.identity) {
+        .identity => switch (identity) {
             .dns => |name| name,
             else => "",
         },
@@ -493,7 +494,7 @@ pub fn client(gpa: std.mem.Allocator, options: Options) InitError!Datagram {
         .grease = options.grease,
         .ech = options.ech,
         .permute_extensions = options.permute_extensions,
-        .identity = options.identity,
+        .identity = identity,
         .verify = options.verify,
         .credentials = options.credentials,
         .limits = options.limits.handshake,

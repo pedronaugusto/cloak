@@ -49,6 +49,16 @@ test "DTLS 1.2 completes between cloak ends for every ECDSA suite and carries da
     }
 }
 
+test "a DTLS client takes a fully qualified name's trailing dot as the same host" {
+    for (both_versions) |list| {
+        const pair = try Pair.init(gpa, .{ .client_suites = list, .server_suites = list, .server_name = "example.com." });
+        defer pair.deinit();
+        try pair.run();
+        try std.testing.expect(pair.client.dtls.info().?.peer_authenticated);
+        try std.testing.expectEqualStrings("example.com", pair.server.dtls.info().?.server_name);
+    }
+}
+
 test "raw public keys over DTLS, both versions, and CoAP's raw-key profile: DTLS 1.2, ECDHE_ECDSA_WITH_AES_128_CCM_8, P-256, both ends by their keys" {
     const cases = [_]struct { suite: suites.Suite, version: suites.Version, max: suites.Version }{
         .{ .suite = .ecdhe_ecdsa_aes_128_ccm_8, .version = .tls12, .max = .tls12 },

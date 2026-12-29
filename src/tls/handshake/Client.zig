@@ -192,6 +192,16 @@ pub fn alertFor(err: anyerror) Alert {
     };
 }
 
+/// The identity a client holds its server to and takes the server name from: the caller's, a fully
+/// qualified name without its trailing dot. It names the same host, and neither the server name
+/// sent (RFC 6066 section 3) nor a certificate's names carry it.
+pub fn reference(identity: types.Identity) types.Identity {
+    return switch (identity) {
+        .dns => |name| if (name.len > 1 and name[name.len - 1] == '.') .{ .dns = name[0 .. name.len - 1] } else identity,
+        else => identity,
+    };
+}
+
 const Client = @This();
 
 gpa: std.mem.Allocator,

@@ -19,6 +19,8 @@ pub const pki = peer_module.pki;
 pub const Options = struct {
     seed: u64 = 11,
     client_suites: []const suites.Suite = suites.Suite.default,
+    /// The host the client names and verifies.
+    server_name: []const u8 = "example.com",
     server_suites: []const suites.Suite = suites.Suite.default,
     client_min: suites.Version = .tls12,
     client_max: suites.Version = .tls13,
@@ -156,7 +158,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Pair {
     errdefer if (self.client_auth) |auth| auth.deinit();
     errdefer if (self.client_key) |held| held.deinit();
     self.client = .{ .dtls = try Datagram.client(gpa, .{
-        .identity = .{ .dns = "example.com" },
+        .identity = .{ .dns = options.server_name },
         .verify = if (options.psk_only) .none else if (options.raw_keys) .{ .raw_key = .{ .pins = &self.server_pin } } else .{ .full = .{ .trust_generation = self.snapshot.generation() } },
         .external_psks = options.client_psks,
         .record_size_limit = options.client_record_size_limit,

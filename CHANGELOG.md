@@ -116,6 +116,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - A TLS 1.2 server that cannot allocate for the identity of a provisioned key it knows ends with `error.OutOfMemory`.
 - A DTLS 1.2 client counts a HelloRequest that comes while it negotiates in the numbering its transcript is hashed under
   (RFC 6347 section 4.2.6), and goes on.
+- A DTLS or QUIC client takes a fully qualified `identity` with its trailing dot as the host without it, as a stream's
+  does: the server name sent and the name verified are the same.
 
 ## [0.26.0] - 2026-12-25
 

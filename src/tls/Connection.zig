@@ -294,12 +294,7 @@ pub fn client(gpa: std.mem.Allocator, options: ClientOptions) InitError!Connecti
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
     const max_fragment = try RecordLimits.fragment(options.max_fragment);
-    // A fully qualified name's trailing dot names the same host; neither the server name
-    // sent (RFC 6066 section 3) nor a certificate's names carry it.
-    const identity: types.Identity = switch (options.identity) {
-        .dns => |name| if (name.len > 1 and name[name.len - 1] == '.') .{ .dns = name[0 .. name.len - 1] } else options.identity,
-        else => options.identity,
-    };
+    const identity = Client.reference(options.identity);
     const sni: []const u8 = switch (options.server_name) {
         .identity => switch (identity) {
             .dns => |name| name,

@@ -196,8 +196,9 @@ pub fn client(gpa: std.mem.Allocator, options: Options) InitError!Handshake {
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
     if (options.alpn.len == 0) return error.InvalidOptions;
+    const identity = Client.reference(options.identity);
     const sni: []const u8 = switch (options.server_name) {
-        .identity => switch (options.identity) {
+        .identity => switch (identity) {
             .dns => |name| name,
             else => "",
         },
@@ -225,7 +226,7 @@ pub fn client(gpa: std.mem.Allocator, options: Options) InitError!Handshake {
         .external_psks = options.external_psks,
         .grease = options.grease,
         .permute_extensions = options.permute_extensions,
-        .identity = options.identity,
+        .identity = identity,
         .verify = options.verify,
         .credentials = options.credentials,
         .limits = options.limits,

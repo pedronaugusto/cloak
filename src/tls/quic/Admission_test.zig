@@ -29,6 +29,14 @@ test "F92 catalogue_quic_transport_admission_boundary (the caller's CRYPTO bytes
     }
 }
 
+test "a QUIC client takes a fully qualified name's trailing dot as the same host" {
+    const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .server_name = "example.com." });
+    defer pair.deinit();
+    try pair.run();
+    try std.testing.expect(pair.client.hs.info().?.peer_authenticated);
+    try std.testing.expectEqualStrings("example.com", pair.server.hs.info().?.server_name);
+}
+
 test "F92 catalogue_quic_transport_admission_boundary (a byte at a time holds no more than whole flights: one partial message, at one level)" {
     const Counting = shakedown.alloc.Counting;
     var peaks: [2]usize = undefined;
