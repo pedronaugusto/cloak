@@ -129,6 +129,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   as `PrivateKey.decrypt` does.
 - A QUIC client takes a session ticket's early_data limit only as 0xffffffff (RFC 9001 section 4.6.1): another value is
   `error.IllegalParameter`.
+- A certificate or a request with an extension cloak does not read, and that is not critical, is read whatever the
+  extension's value is, and `extension` gives the value back as bytes (RFC 5280 section 4.2). A critical one is
+  `error.UnknownCriticalExtension`.
 - A trust anchor whose basicConstraints says it is no CA is good for itself and vouches for no other certificate (RFC 5280
   section 4.2.1.9). One without basicConstraints is an anchor like any other.
 

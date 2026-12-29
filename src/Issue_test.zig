@@ -251,6 +251,35 @@ fn verdict(result: Verifier.VerifyError!T.Verification, asked: T.Request, accept
     try receipt.check(asked);
 }
 
+test "a certificate with an extension cloak does not read parses and verifies, its value given back as bytes" {
+    var c = try chain(.ed25519, .ed25519);
+    defer c.deinit();
+    var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+    const oid = "\x2a\x03\x04\x05";
+    // [701] EXPLICIT NULL: a tag number in the long form.
+    const value = "\xbf\x85\x3d\x02\x05\x00";
+    var extension: Template.Extension = .{ .oid = oid, .value = value };
+    var template: Template.Certificate = .{
+        .subject = .{ .attributes = &.{.{ .common_name = "example.com" }} },
+        .not_before = year_before,
+        .not_after = year_after,
+        .names = &.{.{ .dns = "example.com" }},
+        .extensions = &.{extension},
+    };
+    const issuer: Issue.Issuer = .{ .key = c.middle_key, .certificate = c.middle };
+    const leaf = try Issue.issue(gpa, io, &template, spki(c.leaf_key, &buffer), issuer);
+    defer gpa.free(leaf);
+    const read = (try certificate.parse(leaf, .{})).extension(oid).?;
+    try std.testing.expect(!read.critical);
+    try expect.equalSlices(u8, value, read.value);
+    const path: [2][]const u8 = .{ leaf, c.middle };
+    var verified = try Verifier.verify(gpa, request(&path, "example.com"), &.{c.root});
+    verified.deinit();
+    extension.critical = true;
+    template.extensions = &.{extension};
+    try expect.failure(error.UnknownCriticalExtension, Issue.issue(gpa, io, &template, spki(c.leaf_key, &buffer), issuer));
+}
+
 test "a request signed here parses, proves its key, and a leaf issued from it verifies" {
     var c = try chain(.p256, .p256);
     defer c.deinit();

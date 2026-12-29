@@ -43,6 +43,25 @@ test "F20 catalogue_crldp_generalname_and_expansion_budget (distribution points 
     try std.testing.expect(std.meta.isError(E.general(try Der.single("\xa5\x05\xa1\x03\x02\x01\x01", 0xa5), false)));
 }
 
+test "an extension cloak does not read is bytes: taken as it is, and refused when critical" {
+    const unknown = "\x2a\x03\x04\x05";
+    // [701] EXPLICIT NULL, a tag number in the long form; no DER at all; nothing.
+    for ([_][]const u8{ "\xbf\x85\x3d\x02\x05\x00", "raw \xff bytes", "" }) |value| {
+        try E.validate(.{ .oid = unknown, .critical = false, .value = value }, .{});
+        try expect.failure(error.UnknownCriticalExtension, E.validate(.{ .oid = unknown, .critical = true, .value = value }, .{}));
+    }
+    // One it reads is DER: revocation locations, the TLS feature list, OCSP's no-check, the embedded
+    // SCT list and DelegationUsage, none critical.
+    for ([_][]const u8{
+        "\x55\x1d\x1f",
+        "\x2b\x06\x01\x05\x05\x07\x01\x01",
+        "\x2b\x06\x01\x05\x05\x07\x01\x18",
+        "\x2b\x06\x01\x05\x05\x07\x30\x01\x05",
+        "\x2b\x06\x01\x04\x01\xd6\x79\x02\x04\x02",
+        "\x2b\x06\x01\x04\x01\x82\xda\x4b\x2c",
+    }) |known| try expect.failure(error.InvalidDer, E.validate(.{ .oid = known, .critical = false, .value = "\x05\x01" }, .{}));
+}
+
 test "a DNS name constraint of no labels is one, and no other empty name is" {
     try E.nameConstraints("\x30\x06\xa1\x04\x30\x02\x82\x00");
     try E.nameConstraints("\x30\x06\xa0\x04\x30\x02\x82\x00");

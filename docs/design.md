@@ -147,6 +147,10 @@ An anchor is trusted because the caller says so, and is still held to what its o
 its path length, key usage, purposes and name constraints, and basicConstraints that say it is no CA,
 which leave it good for itself alone. What it does not say restricts nothing.
 
+An extension is read or it is bytes. The ones cloak reads anywhere are listed in one place
+(`certificate/Extensions.zig`) and held to DER and to their own form when a certificate is parsed; any
+other is refused when critical, and otherwise its value is neither looked at nor a reason to refuse.
+
 The native service owns one bounded copied request and an independent completion
 with one caller and one executor handle. The executor must run and release its
 retained handle, even after abandonment or shutdown. A job takes no timeout: a

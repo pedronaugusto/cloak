@@ -39,8 +39,41 @@ pub fn sequence(value: []const u8) Error!Der.Reader {
     @setRuntimeSafety(true);
     return (try Der.single(value, 0x30)).reader();
 }
+/// The extensions whose values cloak reads or holds to their form, by their OIDs' content bytes: one
+/// that gains a reader anywhere in cloak goes in here.
+const read_oids = [_][]const u8{
+    "\x55\x1d\x0e", // subjectKeyIdentifier
+    "\x55\x1d\x0f", // keyUsage
+    "\x55\x1d\x11", // subjectAltName
+    "\x55\x1d\x12", // issuerAltName
+    "\x55\x1d\x13", // basicConstraints
+    "\x55\x1d\x1e", // nameConstraints
+    "\x55\x1d\x1f", // cRLDistributionPoints
+    "\x55\x1d\x20", // certificatePolicies
+    "\x55\x1d\x21", // policyMappings
+    "\x55\x1d\x23", // authorityKeyIdentifier
+    "\x55\x1d\x24", // policyConstraints
+    "\x55\x1d\x25", // extKeyUsage
+    "\x55\x1d\x36", // inhibitAnyPolicy
+    "\x2b\x06\x01\x05\x05\x07\x01\x01", // authorityInfoAccess
+    "\x2b\x06\x01\x05\x05\x07\x01\x18", // TLS feature (RFC 7633)
+    "\x2b\x06\x01\x05\x05\x07\x30\x01\x05", // id-pkix-ocsp-nocheck (RFC 6960 4.2.2.2.1)
+    "\x2b\x06\x01\x04\x01\xd6\x79\x02\x04\x02", // the embedded SCT list (RFC 6962 3.3)
+    "\x2b\x06\x01\x04\x01\x82\xda\x4b\x2c", // DelegationUsage (RFC 9345 4.2)
+};
+fn isRead(oid: []const u8) bool {
+    @setRuntimeSafety(true);
+    for (read_oids) |known| if (std.mem.eql(u8, known, oid)) return true;
+    return false;
+}
+/// Holds an extension to its form. One cloak does not read is bytes: refused when critical, and
+/// otherwise taken whatever its value is (RFC 5280 4.2).
 pub fn validate(e: Cert.Extension, limits: Cert.Limits) Error!void {
     @setRuntimeSafety(true);
+    if (!isRead(e.oid)) {
+        if (e.critical) return error.UnknownCriticalExtension;
+        return;
+    }
     if (std.mem.eql(u8, e.oid, "\x55\x1d\x0e") or std.mem.eql(u8, e.oid, "\x55\x1d\x23")) {
         if (e.critical) return error.InvalidCertificate;
     }
