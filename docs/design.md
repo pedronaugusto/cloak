@@ -145,7 +145,9 @@ included.
 
 An anchor is trusted because the caller says so, and is still held to what its own certificate says:
 its path length, key usage, purposes and name constraints, and basicConstraints that say it is no CA,
-which leave it good for itself alone. What it does not say restricts nothing.
+which leave it good for itself alone. What it does not say restricts nothing. Its own signature is
+never verified, so an algorithm cloak verifies nothing by (`Algorithm.Signature.unsupported`) keeps no
+anchor out.
 
 An extension is read or it is bytes. The ones cloak reads anywhere are listed in one place
 (`certificate/Extensions.zig`) and held to DER and to their own form when a certificate is parsed; any

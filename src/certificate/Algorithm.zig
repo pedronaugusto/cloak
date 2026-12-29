@@ -70,6 +70,9 @@ pub fn eql(a: []const u8, b: []const u8) bool {
     @setRuntimeSafety(true);
     return std.mem.eql(u8, a, b);
 }
+/// The signature algorithm an AlgorithmIdentifier names. One cloak does not verify is `unsupported`,
+/// whatever it is, so a certificate signed with it is read and only a verification of that signature
+/// refused: a trust anchor's is never verified (RFC 5280 section 6.1).
 pub fn signature(encoded: []const u8) Error!Signature {
     @setRuntimeSafety(true);
     var r = (try Der.single(encoded, 0x30)).reader();
@@ -80,7 +83,10 @@ pub fn signature(encoded: []const u8) Error!Signature {
         if (param != null) return error.InvalidDer;
         return .ed25519;
     }
-    if (eql(id, pss_oid)) return .{ .pss = try pssParameters(param orelse return error.InvalidDer) };
+    if (eql(id, pss_oid)) return .{ .pss = pssParameters(param orelse return error.InvalidDer) catch |err| switch (err) {
+        error.UnsupportedAlgorithm => return .{ .unsupported = id },
+        else => |e| return e,
+    } };
     if (mldsaOf(id)) |level| {
         // The parameters are absent (RFC 9881 section 2).
         if (param != null) return error.InvalidDer;
@@ -108,7 +114,8 @@ pub fn signature(encoded: []const u8) Error!Signature {
     }
     return .{ .unsupported = id };
 }
-fn hashAlgorithm(encoded: []const u8) Error!Hash {
+/// The hash an AlgorithmIdentifier names, or null for one cloak verifies nothing by.
+fn hashAlgorithm(encoded: []const u8) Error!?Hash {
     @setRuntimeSafety(true);
     var r = (try Der.single(encoded, 0x30)).reader();
     const id = (try r.expect(6)).value;
@@ -118,25 +125,37 @@ fn hashAlgorithm(encoded: []const u8) Error!Hash {
     }
     try r.finish();
     const prefix = "\x60\x86\x48\x01\x65\x03\x04\x02";
-    if (id.len != 9 or !eql(id[0..8], prefix)) return error.UnsupportedAlgorithm;
+    if (id.len != 9 or !eql(id[0..8], prefix)) return null;
     return switch (id[8]) {
         1 => .sha256,
         2 => .sha384,
         3 => .sha512,
-        else => error.UnsupportedAlgorithm,
+        else => null,
     };
 }
-/// Defaults are SHA-1, which this policy does not permit. Modern hashes must be explicit.
+/// The hash under MGF1 a MaskGenAlgorithm names, or null for another function or hash.
+fn maskHash(encoded: []const u8) Error!?Hash {
+    @setRuntimeSafety(true);
+    var r = (try Der.single(encoded, 0x30)).reader();
+    if (eql((try r.expect(6)).value, "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x08")) {
+        const hash = try hashAlgorithm((try r.expect(0x30)).encoded);
+        try r.finish();
+        return hash;
+    }
+    // Another function's parameters are its own.
+    if (!r.empty()) _ = try r.next(); // only that it is one element is asked
+    try r.finish();
+    return null;
+}
+/// Reads RSASSA-PSS-params (RFC 4055 section 3.1). Parameters that are well formed and name, or leave
+/// at its default, a hash cloak verifies nothing by are `UnsupportedAlgorithm`: both defaults are
+/// SHA-1's. Malformed ones are `InvalidDer`, whatever they name.
 pub fn pssParameters(e: Der.Element) Error!Pss {
     @setRuntimeSafety(true);
     if (e.tag != 0x30) return error.InvalidDer;
     var r = e.reader();
-    const h = try r.expect(0xa0);
-    const hash = try hashAlgorithm(h.value);
-    var mgf = (try Der.single((try r.expect(0xa1)).value, 0x30)).reader();
-    if (!eql((try mgf.expect(6)).value, "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x08")) return error.UnsupportedAlgorithm;
-    const mgf_hash = try hashAlgorithm((try mgf.expect(0x30)).encoded);
-    try mgf.finish();
+    const hash = if (r.peek() == 0xa0) try hashAlgorithm((try r.next()).value) else null;
+    const mgf_hash = if (r.peek() == 0xa1) try maskHash((try r.next()).value) else null;
     var salt: usize = 20;
     if (r.peek() == 0xa2) {
         salt = try Der.number((try Der.single((try r.next()).value, 2)).value);
@@ -145,7 +164,7 @@ pub fn pssParameters(e: Der.Element) Error!Pss {
     // trailerField DEFAULT 1: an explicitly encoded default is not DER.
     if (!r.empty()) return error.InvalidDer;
     if (salt > 512) return error.DerLimit;
-    return .{ .hash = hash, .mgf_hash = mgf_hash, .salt_length = salt };
+    return .{ .hash = hash orelse return error.UnsupportedAlgorithm, .mgf_hash = mgf_hash orelse return error.UnsupportedAlgorithm, .salt_length = salt };
 }
 /// The checks every EC public key gets, from a certificate, a raw key or built by a caller (a
 /// JWK's x and y): an uncompressed SEC 1 point of the curve's length, on the curve, not the

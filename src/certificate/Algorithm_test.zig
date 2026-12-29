@@ -43,6 +43,64 @@ test "F24 catalogue_algorithm_identifier_and_empty_point (keys and signature ide
     try expect.failure(error.InvalidCertificate, Certificate.parse(&altered, .{}));
 }
 
+const pss_oid = "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0a";
+const sha256 = "\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01\x05\x00";
+const sha224 = "\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x04\x05\x00";
+const sha1 = "\x30\x09\x06\x05\x2b\x0e\x03\x02\x1a\x05\x00";
+const mgf1_oid = "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x08";
+
+/// A constructed element of `tag` around `value`, short enough for a length of one byte.
+fn tagged(comptime tag: u8, comptime value: []const u8) []const u8 {
+    return comptime blk: {
+        if (value.len >= 0x80) @compileError("the length takes the long form");
+        break :blk &[_]u8{ tag, value.len } ++ value;
+    };
+}
+
+/// RSASSA-PSS's AlgorithmIdentifier with the parameters' fields given.
+fn pss(comptime fields: []const u8) []const u8 {
+    return comptime tagged(0x30, pss_oid ++ tagged(0x30, fields));
+}
+
+const pss_hash = tagged(0xa0, sha256);
+const pss_mask = tagged(0xa1, tagged(0x30, mgf1_oid ++ sha256));
+const pss_salt = "\xa2\x03\x02\x01\x20";
+
+test "RSASSA-PSS parameters outside what cloak verifies are an unsupported algorithm, malformed ones none at all" {
+    try expect.equal(A.Signature{ .pss = .{ .hash = .sha256, .mgf_hash = .sha256, .salt_length = 32 } }, try A.signature(pss(pss_hash ++ pss_mask ++ pss_salt)));
+    // RFC 4055 section 3.1: an absent hash is SHA-1, an absent mask function MGF1 with SHA-1, and
+    // SHA-1 written out is the same.
+    const outside = comptime [_][]const u8{
+        "",
+        pss_salt,
+        pss_hash ++ pss_salt,
+        pss_mask ++ pss_salt,
+        tagged(0xa0, sha1) ++ tagged(0xa1, tagged(0x30, mgf1_oid ++ sha1)),
+        tagged(0xa0, sha224) ++ tagged(0xa1, tagged(0x30, mgf1_oid ++ sha224)) ++ "\xa2\x03\x02\x01\x1c",
+        // A mask function that is not MGF1 (1.2.3), with parameters of its own and without.
+        pss_hash ++ tagged(0xa1, tagged(0x30, "\x06\x02\x2a\x03\x04\x01\x00")) ++ pss_salt,
+        pss_hash ++ tagged(0xa1, tagged(0x30, "\x06\x02\x2a\x03")) ++ pss_salt,
+    };
+    inline for (outside) |fields| {
+        const algorithm = try A.signature(pss(fields));
+        try expect.equalSlices(u8, pss_oid[2..], algorithm.unsupported);
+    }
+    const malformed = comptime [_][]const u8{
+        // Fields out of order, a field twice, one that is no field, and a byte that is no element.
+        pss_mask ++ pss_hash ++ pss_salt,
+        pss_salt ++ pss_salt,
+        "\xa4\x03\x02\x01\x01",
+        "\xa2",
+        // The default salt length written out, and one that is no INTEGER.
+        "\xa2\x03\x02\x01\x14",
+        "\xa2\x03\x04\x01\x20",
+        // SHA-1 with parameters that are not NULL, and MGF1 without its hash.
+        tagged(0xa0, "\x30\x0a\x06\x05\x2b\x0e\x03\x02\x1a\x02\x01\x01"),
+        pss_hash ++ tagged(0xa1, tagged(0x30, mgf1_oid)) ++ pss_salt,
+    };
+    inline for (malformed) |fields| try expect.failure(error.InvalidDer, A.signature(pss(fields)));
+}
+
 test "checkEc: each curve's generator passes; another length, a compressed or off-curve point fails" {
     const p256 = std.crypto.ecc.P256.basePoint.toUncompressedSec1();
     const p384 = std.crypto.ecc.P384.basePoint.toUncompressedSec1();

@@ -149,6 +149,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   passphrase and a salt: raised past their defaults, they hold for PBES2 and PBMAC1 too.
 - `certificates.pem.write` writes a private key as PEM without a table looked up by its bytes, as `PrivateKey.parse`
   reads one.
+- A certificate signed with RSASSA-PSS under a hash or a mask function cloak does not verify, SHA-1 by default among them,
+  is read, its `signature_algorithm` `unsupported`: `Trust.addDer` and `Trust.addPem` take it as an anchor, whose own
+  signature is never verified (RFC 5280 section 6.1). Where the signature is verified it is refused.
 
 ## [0.26.0] - 2026-12-25
 

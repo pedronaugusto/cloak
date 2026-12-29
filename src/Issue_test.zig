@@ -11,6 +11,8 @@ const Der = @import("wire/Der.zig");
 const Request = @import("certificate/Request.zig");
 const Verifier = @import("verify/Verifier.zig");
 const revocation = @import("verify/revocation.zig");
+const Trust = @import("Trust.zig");
+const Pem = @import("credentials/Pem.zig");
 const T = @import("types.zig");
 const testdata = @import("testdata");
 
@@ -249,6 +251,58 @@ fn verdict(result: Verifier.VerifyError!T.Verification, asked: T.Request, accept
     var receipt = try result;
     defer receipt.deinit();
     try receipt.check(asked);
+}
+
+/// `der` with `algorithm`, an AlgorithmIdentifier's contents, for its signature's, where the
+/// certificate names it and where its signed part does. Its own signature no longer holds.
+fn withAlgorithm(der: []const u8, algorithm: []const u8) ![]u8 {
+    var b = Builder.init(gpa);
+    defer b.deinit();
+    var outer = (try Der.single(der, 0x30)).reader();
+    var signed = (try outer.expect(0x30)).reader();
+    const whole = try b.open(0x30);
+    const part = try b.open(0x30);
+    try b.raw((try signed.expect(0xa0)).encoded);
+    try b.raw((try signed.expect(2)).encoded);
+    try b.element((try signed.expect(0x30)).tag, algorithm);
+    while (!signed.empty()) try b.raw((try signed.next()).encoded);
+    try b.close(part);
+    try b.element((try outer.expect(0x30)).tag, algorithm);
+    try b.raw((try outer.expect(3)).encoded);
+    try outer.finish();
+    try b.close(whole);
+    return b.toOwnedSlice();
+}
+
+test "a trust anchor is read whatever algorithm it was signed with, and an intermediate is held to its own" {
+    var c = try chain(.ed25519, .p256);
+    defer c.deinit();
+    // RSASSA-PSS with every parameter at its default, SHA-1 among them (RFC 4055 section 3.1).
+    const defaults = "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0a\x30\x00";
+    const anchor = try withAlgorithm(c.root, defaults);
+    defer gpa.free(anchor);
+    const path: [2][]const u8 = .{ c.leaf, c.middle };
+    {
+        var trust = Trust.init(gpa);
+        defer trust.deinit();
+        try trust.addDer(anchor, .{});
+        var verified = try Verifier.verify(gpa, request(&path, "example.com"), trust.roots.items);
+        verified.deinit();
+    }
+    // A bundle that holds it beside another is read whole.
+    {
+        var bundle: std.Io.Writer.Allocating = .init(gpa);
+        defer bundle.deinit();
+        for ([_][]const u8{ c.root, anchor }) |der| try Pem.write(&bundle.writer, "CERTIFICATE", der);
+        var trust = Trust.init(gpa);
+        defer trust.deinit();
+        try trust.addPem(bundle.written(), .{});
+        try expect.equal(@as(usize, 2), trust.roots.items.len);
+    }
+    // An intermediate's signature is verified, and that algorithm verifies nothing.
+    const middle = try withAlgorithm(c.middle, defaults);
+    defer gpa.free(middle);
+    try expect.failure(error.NoTrustedPath, Verifier.verify(gpa, request(&.{ c.leaf, middle }, "example.com"), &.{c.root}));
 }
 
 test "sixteen certificates in any order are within the default limits" {
