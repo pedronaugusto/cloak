@@ -261,10 +261,11 @@ pub fn finished(message: []const u8, len: usize) ParseError![]const u8 {
 /// Lifetimes above seven days are illegal (RFC 8446 section 4.6.1).
 pub const max_ticket_lifetime = 7 * 24 * 60 * 60;
 
-pub const Ticket = struct { lifetime: u32, age_add: u32, nonce: []const u8, ticket: []const u8 };
+/// `early_data` is the ticket's max_early_data_size, when it permits early data.
+pub const Ticket = struct { lifetime: u32, age_add: u32, nonce: []const u8, ticket: []const u8, early_data: ?u32 = null };
 
-/// Validates a NewSessionTicket. Unknown extensions are ignored; early_data must be
-/// exactly a four-byte limit because the client never uses it.
+/// Validates a NewSessionTicket. Unknown extensions are ignored; early_data is its four-byte limit,
+/// which the client never uses and whose value the transport may hold it to.
 pub fn newSessionTicket(message: []const u8) ParseError!Ticket {
     @setRuntimeSafety(true);
     const parsed = try body(message);
@@ -279,8 +280,12 @@ pub fn newSessionTicket(message: []const u8) ParseError!Ticket {
     // ticket<1..2^16-1> (RFC 8446 section 4.6.1): an empty one is out of range.
     if (ticket.len == 0) return error.InvalidLength;
     if (lifetime > max_ticket_lifetime) return error.IllegalParameter;
-    while (try ext.next()) |item| if (item.id == 42 and item.bytes.len != 4) return error.InvalidMessage;
-    return .{ .lifetime = lifetime, .age_add = age_add, .nonce = nonce, .ticket = ticket };
+    var early_data: ?u32 = null;
+    while (try ext.next()) |item| if (item.id == 42) {
+        if (item.bytes.len != 4) return error.InvalidMessage;
+        early_data = std.mem.readInt(u32, item.bytes[0..4], .big);
+    };
+    return .{ .lifetime = lifetime, .age_add = age_add, .nonce = nonce, .ticket = ticket, .early_data = early_data };
 }
 
 /// Returns whether the peer asks for an update in return.

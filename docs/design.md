@@ -1200,7 +1200,8 @@ data skips the client's early records: when it answered with a retry request, ev
 record before the second hello (and nothing after it); otherwise each record that fails to open
 under the handshake keys, until one opens; at most 64 KiB in all, past which the connection ends with unexpected_message. An
 EndOfEarlyData is an unexpected message. QUIC resumes through the same engine (tickets travel at
-the application level) and offers no 0-RTT; its early packets are the QUIC stack's to drop.
+the application level) and offers no 0-RTT; its early packets are the QUIC stack's to drop. A ticket over QUIC
+that permits early data names the limit 0xffffffff and no other (RFC 9001 section 4.6.1).
 
 TLS 1.2 resumes from session tickets (RFC 5077) when both ends ask: `Resumption.tls12` on the
 client, `tls12_tickets` on the server, from the same cache and ring. An abbreviated TLS 1.2

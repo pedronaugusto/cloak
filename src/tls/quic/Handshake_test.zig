@@ -173,6 +173,25 @@ test "quic post-handshake messages: tickets accepted, key updates and requests r
     }
 }
 
+test "a QUIC ticket's early data limit is the one value RFC 9001 gives it" {
+    // Section 4.6.1: 0xffffffff, or no early_data extension at all.
+    const head = "\x04\x00\x00\x1a\x00\x00\x1c\x20\x12\x34\x56\x78\x01\x07\x00\x04tkt!\x00\x08\x00\x2a\x00\x04";
+    const P = QuicPair(.aes_128_gcm_sha256);
+    {
+        const pair = try P.init(std.testing.allocator, .{ .alpn = "h3" }, .{});
+        defer pair.deinit();
+        try pair.run();
+        const ticket = head ++ "\xff\xff\xff\xff";
+        try expect.equal(ticket.len, try pair.hs.receive(.application, ticket));
+    }
+    for ([_][]const u8{ head ++ "\x00\x00\x40\x00", head ++ "\x00\x00\x00\x00", head ++ "\xff\xff\xff\xfe" }) |ticket| {
+        const pair = try P.init(std.testing.allocator, .{ .alpn = "h3" }, .{});
+        defer pair.deinit();
+        try pair.run();
+        try expect.failure(error.IllegalParameter, pair.hs.receive(.application, ticket));
+    }
+}
+
 test "quic client certificate response goes out at the handshake level" {
     const gpa = std.testing.allocator;
     const certificates = @import("../../certificates.zig");

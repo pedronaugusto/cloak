@@ -2141,6 +2141,9 @@ fn onTicket(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) Error!
     @setRuntimeSafety(true);
     try self.state.advance(.ticket, epoch, .parsed, boundary);
     const ticket = try Messages.newSessionTicket(msg);
+    // QUIC has its own limits on early data, and a ticket's says only that it is taken (RFC 9001
+    // section 4.6.1).
+    if (self.state.mode == .quic) if (ticket.early_data) |limit| if (limit != 0xffffffff) return error.IllegalParameter;
     try self.storeTicket(&ticket);
     try self.push(.ticket);
 }

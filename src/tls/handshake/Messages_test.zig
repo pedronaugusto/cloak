@@ -104,6 +104,9 @@ test "messages ticket lifetime nonce and early data bounds" {
     try expect.failure(error.InvalidLength, M.newSessionTicket(message(4, &.{ 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, &buf)));
     const early_bad = [_]u8{ 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'k', 0, 6, 0, 42, 0, 2, 0, 1 };
     try expect.failure(error.InvalidMessage, M.newSessionTicket(message(4, &early_bad, &buf)));
+    try expect.equal(@as(?u32, null), ticket.early_data);
+    const early = [_]u8{ 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'k', 0, 8, 0, 42, 0, 4, 0, 0, 0x40, 0 };
+    try expect.equal(@as(?u32, 16384), (try M.newSessionTicket(message(4, &early, &buf))).early_data);
     for (0..body.len + 4) |len| {
         const wire = message(4, &body, &buf);
         try std.testing.expect(len >= wire.len or std.meta.isError(M.newSessionTicket(wire[0..len])));
