@@ -113,6 +113,7 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   6.1.4), so a chain meets `required_policies` by the policies its anchor's domain gave it.
 - A client with a provisioned TLS 1.3 key sends psk_key_exchange_modes in its second hello as in its first, also when the
   retry request's suite or a rejected Encrypted Client Hello leaves it no key to offer.
+- A TLS 1.2 server that cannot allocate for the identity of a provisioned key it knows ends with `error.OutOfMemory`.
 
 ## [0.26.0] - 2026-12-25
 

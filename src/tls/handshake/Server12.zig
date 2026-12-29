@@ -535,7 +535,7 @@ fn onPskKeyExchange(self: anytype, msg: []const u8, epoch: Epoch, boundary: bool
     const scratch = self.scratch.?;
     const identity = try Messages12.pskClientKeyExchange(msg);
     try scratch.transcripts.commit(msg);
-    const known = knownKey(self, identity);
+    const known = try knownKey(self, identity);
     self.authenticated = known != null;
     var premaster_owner: Secret([Messages12.max_premaster]u8) = .init(undefined);
     defer premaster_owner.deinit();
@@ -544,7 +544,7 @@ fn onPskKeyExchange(self: anytype, msg: []const u8, epoch: Epoch, boundary: bool
 }
 
 /// The key the caller's lookup holds for a TLS 1.2 identity, exactly as named; null for none.
-fn knownKey(self: anytype, identity: []const u8) ?[]const u8 {
+fn knownKey(self: anytype, identity: []const u8) std.mem.Allocator.Error!?[]const u8 {
     @setRuntimeSafety(true);
     if (identity.len == 0 or identity.len > Psk.max_identity) return null;
     const scratch = self.scratch.?;
@@ -552,7 +552,7 @@ fn knownKey(self: anytype, identity: []const u8) ?[]const u8 {
     const query: Psk.Query = .{ .identity = identity, .server_name = scratch.server_name[0..scratch.server_name_len], .alpn = self.alpn, .transport = self.options.transport, .version = .tls12 };
     const found = lookup.find(lookup, query) orelse return null;
     if (!query.takes(found)) return null;
-    self.psk_identity = self.gpa.dupe(u8, identity) catch return null;
+    self.psk_identity = try self.gpa.dupe(u8, identity);
     return found.secret;
 }
 

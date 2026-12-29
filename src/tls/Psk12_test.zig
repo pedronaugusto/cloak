@@ -139,6 +139,27 @@ test "F95 catalogue_psk12_identity_probe_and_offline_guess: a wrong key and an u
     }
 }
 
+test "TLS 1.2 PSK: a server short of memory says so, whichever allocation fails" {
+    const psk = key12("dev", &key16);
+    for (0..1000) |fail_index| {
+        var table: Table = .{ .entries = &.{psk} };
+        var failing: std.testing.FailingAllocator = .init(gpa, .{ .fail_index = fail_index });
+        var opts = options(psk_suites, &psk, &table);
+        opts.server_gpa = failing.allocator();
+        const duo = Duo.init(gpa, opts) catch |err| {
+            try expect.equal(error.OutOfMemory, err);
+            continue;
+        };
+        defer duo.deinit();
+        duo.handshake() catch |err| {
+            try expect.equal(error.OutOfMemory, err);
+            continue;
+        };
+        if (!failing.has_induced_failure) return;
+    }
+    return error.NeverCompleted;
+}
+
 test "F95 catalogue_psk12_identity_probe_and_offline_guess: a key's version, length (no password-like key) and suites are checked before anything is sent" {
     var table: Table = .{ .entries = &.{} };
     // TLS 1.2 keys are 16 to 64 bytes, SHA-256's.
