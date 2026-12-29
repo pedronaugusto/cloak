@@ -109,6 +109,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `accept_delegated`, a `peer_schemes` that names none of `tls.delegated_credentials.schemes` is `error.InvalidOptions`.
 - A subjectAltName's SmtpUTF8Mailbox is held to a CA's rfc822Name constraints by its host, as RFC 9598 section 6 says;
   under one, a value that is no mailbox at a DNS name is `error.NameConstraintViolation`.
+- A policy mapping applies to anyPolicy only where the policy tree has no node of the mapped policy (RFC 5280 section
+  6.1.4), so a chain meets `required_policies` by the policies its anchor's domain gave it.
 
 ## [0.26.0] - 2026-12-25
 

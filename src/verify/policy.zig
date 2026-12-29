@@ -176,6 +176,12 @@ fn mapped(encoded: []const u8, issuer: []const u8, work: *Work) Error!bool {
     }
     return false;
 }
+/// Whether one of `nodes` is `policy`'s own.
+fn holds(nodes: []const Node, policy: []const u8, work: *Work) Error!bool {
+    @setRuntimeSafety(true);
+    for (nodes) |node| if (try work.equal(node.valid, policy)) return true;
+    return false;
+}
 fn applyMappings(encoded: []const u8, nodes: []Node, count: *usize, work: *Work) Error!void {
     @setRuntimeSafety(true);
     // Snapshot before expanding one-to-many mappings. Newly mapped nodes cannot
@@ -184,6 +190,9 @@ fn applyMappings(encoded: []const u8, nodes: []Node, count: *usize, work: *Work)
     for (0..before) |i| {
         try work.charge(1);
         const node = nodes[i];
+        // An anyPolicy node stands for a mapped policy only where no node is that policy's own
+        // (RFC 5280 section 6.1.4 (b)(1)).
+        const wild = try work.equal(node.valid, any);
         var r = try C.Extensions.sequence(encoded);
         var first = true;
         while (!r.empty()) {
@@ -191,9 +200,9 @@ fn applyMappings(encoded: []const u8, nodes: []Node, count: *usize, work: *Work)
             var m = (try r.expect(0x30)).reader();
             const issuer = (try m.expect(6)).value;
             const subject = (try m.expect(6)).value;
-            if (try work.equal(issuer, node.valid) or try work.equal(node.valid, any)) {
+            if (if (wild) !try holds(nodes[0..before], issuer, work) else try work.equal(issuer, node.valid)) {
                 const mapped_node: Node = .{ .valid = issuer, .origin = try origin(node.origin, issuer, work), .expected = subject };
-                if (first and !try work.equal(node.valid, any)) {
+                if (first and !wild) {
                     nodes[i] = mapped_node;
                     first = false;
                 } else try add(nodes, count, work, mapped_node);
