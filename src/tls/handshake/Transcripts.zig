@@ -129,6 +129,12 @@ pub fn choose12(self: *Self) void {
     datagram.shadow = null;
 }
 
+/// The peer sent a message that is no part of the transcript (a HelloRequest, RFC 5246 section
+/// 7.4.1.1): DTLS 1.2 numbers it like any other.
+pub fn pass(self: *Self) void {
+    if (self.datagram12) |*datagram| datagram.peer +%= 1;
+}
+
 /// A HelloVerifyRequest arrived (DTLS 1.2): the first hello and the request leave the
 /// transcript (RFC 6347 section 4.2.1); the numbering goes on, the request counted.
 pub fn restart(self: *Self) void {

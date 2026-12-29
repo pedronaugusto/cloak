@@ -217,6 +217,35 @@ test "the DTLS 1.2 transcript hashes the twelve-byte header, as if unfragmented"
     try expect.equalSlices(u8, &whole.finalResult(), both.digestOf(&out, 32));
 }
 
+test "a HelloRequest while negotiating DTLS 1.2 is numbered, and is no part of the transcript" {
+    const only12: []const suites.Suite = &.{.ecdhe_ecdsa_aes_128_gcm_sha256};
+    // Before the Certificate, the ServerKeyExchange and the ServerHelloDone.
+    for (1..4) |place| {
+        const pair = try Pair.init(gpa, .{ .client_suites = only12, .server_suites = only12 });
+        defer pair.deinit();
+        for (0..16) |_| {
+            if (pair.client.inbox.items.len != 0) break;
+            _ = try pair.step();
+        } else return error.Stalled;
+        try expect.equal(@as(usize, 4), pair.server.sent.items.len);
+        // The server's transcript as one that sent the request there numbers it.
+        const held = &pair.server.machine.state.server.scratch.?.transcripts;
+        var numbered: Transcripts = .{};
+        numbered.startDatagram(0, 0, false);
+        try numbered.commit(pair.client.sent.items[0]);
+        for (pair.server.sent.items, 0..) |message, i| {
+            if (i == place) numbered.datagram12.?.own += 1;
+            try numbered.commitOwn(message);
+        }
+        held.deinit();
+        numbered.moveInto(held);
+        try pair.client.inbox.insert(gpa, place, .{ .bytes = try gpa.dupe(u8, "\x00\x00\x00\x00"), .epoch = .initial, .ccs = false });
+        try pair.run();
+        try expect.equal(suites.Version.tls12, pair.client.machine.info().?.version);
+        try exportersAgree(pair);
+    }
+}
+
 test "a datagram hello's cookie field is refused on a stream, and a long one anywhere" {
     var buffer: [2048]u8 = undefined;
     const share: [32]u8 = @splat(5);

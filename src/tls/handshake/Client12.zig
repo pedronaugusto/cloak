@@ -111,7 +111,7 @@ pub fn receive(self: anytype, kind: Messages.Type, msg: []const u8, epoch: Epoch
         // is ignored, as RFC 5246 section 7.4.1.1 says, and afterwards refused with a warning.
         .hello_request => {
             if (msg.len != 4) return error.DecodeError;
-            if (self.established) try self.push(.refuse_renegotiation);
+            if (self.established) try self.push(.refuse_renegotiation) else self.scratch.?.transcripts.pass();
         },
         else => return error.UnexpectedMessage,
     }
