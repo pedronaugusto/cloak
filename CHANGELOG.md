@@ -142,6 +142,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `certificates.issue` does: `error.InvalidName` for a wildcard before a single label, an A-label that does not decode, a
   mailbox at a wildcard and a URI that does not parse, `error.InvalidTemplate` for a key usage that states nothing or
   states encipherOnly or decipherOnly without keyAgreement. Both refuse these before anything is signed.
+- An X25519 key's certificate states no key usage but keyAgreement, alone or with one of encipherOnly and decipherOnly
+  (RFC 8410 section 5): `certificates.issue` answers `error.InvalidTemplate` for another, and a verification refuses a
+  certificate that states one.
 
 ## [0.26.0] - 2026-12-25
 

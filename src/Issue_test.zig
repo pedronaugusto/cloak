@@ -475,6 +475,23 @@ test "an issuer refuses a key not its certificate's, a certificate that is no CA
     defer agree.deinit();
     var own: [PrivateKey.max_public_key_info]u8 = undefined;
     try expect.failure(error.UnsupportedAlgorithm, Issue.issue(gpa, io, &plain, spki(agree, &own), .{ .key = agree }));
+    // Nor is it stated to: its usage is keyAgreement, with one of the two bits that narrow it at most.
+    for ([_]Template.KeyUsage{
+        .{ .digital_signature = true },
+        .{ .digital_signature = true, .key_agreement = true },
+        .{ .key_encipherment = true, .key_agreement = true },
+        .{ .key_agreement = true, .encipher_only = true, .decipher_only = true },
+    }) |usage| {
+        var signs = plain;
+        signs.key_usage = usage;
+        try expect.failure(error.InvalidTemplate, Issue.issue(gpa, io, &signs, spki(agree, &own), .{ .key = c.middle_key, .certificate = c.middle }));
+    }
+    for ([_]Template.KeyUsage{ .{ .key_agreement = true }, .{ .key_agreement = true, .encipher_only = true }, .{ .key_agreement = true, .decipher_only = true } }) |usage| {
+        var agrees = plain;
+        agrees.key_usage = usage;
+        const der = try Issue.issue(gpa, io, &agrees, spki(agree, &own), .{ .key = c.middle_key, .certificate = c.middle });
+        gpa.free(der);
+    }
 }
 
 fn at(seconds: i64) std.Io.Timestamp {

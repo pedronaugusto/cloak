@@ -43,10 +43,12 @@ pub fn pins(cert: *const C.Certificate, set: []const [32]u8) Error!void {
 /// Whether a certificate of `key` may state `usage` (`Extensions.keyUsage`'s bits). A
 /// signature-only key (Ed25519, RFC 8410 section 5; ML-DSA, RFC 9881 section 5) asserts no
 /// encipherment or agreement: keyEncipherment, dataEncipherment, keyAgreement, encipherOnly,
-/// decipherOnly.
+/// decipherOnly. An X25519 key only agrees: keyAgreement, alone or with one of encipherOnly and
+/// decipherOnly (RFC 8410 section 5).
 pub fn usageFits(key: C.PublicKey, usage: u16) bool {
     return switch (key) {
         .ed25519, .mldsa => usage & 0x19c == 0,
+        .x25519 => usage == 0x10 or usage == 0x90 or usage == 0x110,
         else => true,
     };
 }

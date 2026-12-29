@@ -441,7 +441,7 @@ when it states key usage): the issuer Name from that certificate, the AKI from i
 7093 method 1 over its key), a random 16-byte positive serial unless one is given, UTCTime
 through 2049 and GeneralizedTime from 2050, extensions in Go's order. A template a verifier would
 refuse (backwards validity, keyCertSign or name constraints off a CA, encipherment or agreement
-usage on a key that only signs, a name cloak's verifier would not match, an extension the
+usage on a key that only signs, any usage but agreement on one that only agrees, a name cloak's verifier would not match, an extension the
 template owns given raw) is refused before anything is written. What `issue`
 returns it has parsed and verified under the issuer's key. `certificates.request` writes a
 PKCS#10 request; `Request.parse` reads one as hostile input and `verifyRequest` checks that its
