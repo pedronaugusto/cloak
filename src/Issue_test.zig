@@ -251,6 +251,26 @@ fn verdict(result: Verifier.VerifyError!T.Verification, asked: T.Request, accept
     try receipt.check(asked);
 }
 
+test "a path the system chose names each certificate's issuer by its subject" {
+    var c = try chain(.ed25519, .ed25519);
+    defer c.deinit();
+    var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+    // The root's key under another name: it signed the intermediate, which does not name it.
+    const renamed = try Issue.issue(gpa, io, &.{
+        .subject = .{ .attributes = &.{.{ .common_name = "another root" }} },
+        .not_before = year_before,
+        .not_after = year_after,
+        .ca = .{},
+    }, spki(c.root_key, &buffer), .{ .key = c.root_key });
+    defer gpa.free(renamed);
+    const path: [2][]const u8 = .{ c.leaf, c.middle };
+    const asked = request(&path, "example.com");
+    var receipt = try Verifier.nativePath(gpa, asked, &.{ c.leaf, c.middle, c.root });
+    defer receipt.deinit();
+    try receipt.check(asked);
+    try expect.failure(error.InvalidCa, Verifier.nativePath(gpa, asked, &.{ c.leaf, c.middle, renamed }));
+}
+
 test "a certificate with an extension cloak does not read parses and verifies, its value given back as bytes" {
     var c = try chain(.ed25519, .ed25519);
     defer c.deinit();

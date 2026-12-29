@@ -304,7 +304,8 @@ test {
 }
 
 /// The driver must first establish OS policy success with retrieval disabled.
-/// This checks its selected chain; it never searches or authorizes an anchor.
+/// This checks its selected chain, each certificate's issuer named and its signature good; it never
+/// searches or authorizes an anchor.
 pub fn nativePath(gpa: std.mem.Allocator, request: T.Request, selected_chain: []const []const u8) VerifyError!V {
     @setRuntimeSafety(true);
     return nativePathTo(gpa, request, selected_chain, &.{});
@@ -332,7 +333,11 @@ pub fn nativePathTo(gpa: std.mem.Allocator, request: T.Request, selected_chain: 
         if (index != selected_chain.len - 1 or index == 0) {
             if (!validAt(&state.path[index], request.time)) return error.InvalidValidity;
         }
-        if (index > 0 and !try state.link(&state.path[index - 1], &state.path[index], index == selected_chain.len - 1)) return error.InvalidCa;
+        if (index > 0) {
+            const child = &state.path[index - 1];
+            const issuer = &state.path[index];
+            if (!C.Name.equal(child.issuer, issuer.subject) or !try state.link(child, issuer, index == selected_chain.len - 1)) return error.InvalidCa;
+        }
         state.count = index + 1;
     }
     try leafFloors(&state.path[0], request);
