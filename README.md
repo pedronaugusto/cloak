@@ -7,7 +7,7 @@ Work in progress: credentials, certificate verification and a TLS 1.3 and TLS 1.
 Requires Zig 0.17.1. The fetch pins the release by its hash:
 
 ```sh
-zig fetch --save "git+https://github.com/pedronaugusto/cloak#v0.26.0"
+zig fetch --save "git+https://github.com/pedronaugusto/cloak#v0.27.0"
 ```
 
 The package a project fetches is cloak's build files, its Zig sources and the s2n-bignum

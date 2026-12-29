@@ -4,6 +4,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-29
+
 ### Breaking
 
 - `tls.Connection.Service` has `choose`, and its answer, `tls.Connection.Answer`, has `chosen`: a `switch` over the first
@@ -39,6 +41,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `tls.Session.chooser`, `tls.Session.read_failure_code`, `tls.Session.write_failure_code`, `tls.Session.paused`,
   `tls.dtls.Datagram.cid_requests_waiting`, `tls.SessionCache.Entry.lasting` and `tls.SessionCache.Fields.lasting` are
   new fields of cloak's own, each with a default: nothing to change.
+- `accept_delegated` with a `peer_schemes` that names none of `tls.delegated_credentials.schemes` is `error.InvalidOptions`:
+  see Fixed.
 
 ### Added
 
@@ -93,6 +97,7 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `certificates.verify.verify`.)
 - Text after a PEM file's last block is skipped, as text before a block is (RFC 7468 section 5.2), so a chain saved from
   `openssl s_client` is read as it is. A file that ends inside a BEGIN marker is still `error.InvalidPem`.
+- Pins aegis 0.7.0, almanac 0.3.0 and ladar 0.2.0.
 
 ### Fixed
 
