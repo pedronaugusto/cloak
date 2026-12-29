@@ -12,6 +12,8 @@ entries: []const Entry,
 pub const Entry = struct { key: [32]u8, der: []const u8, index: usize };
 pub const Limits = struct { anchors: usize = 4096, bytes: usize = 16 * 1024 * 1024 };
 pub const InitError = Certificate.ParseError || std.mem.Allocator.Error || error{VerificationLimit};
+/// Indexes `anchors` by subject, each once: of one given twice, the entry is the first's, so `Entry.index`
+/// is the lowest place it has in `anchors`. One that does not parse is left out.
 pub fn init(gpa: std.mem.Allocator, anchors: []const []const u8, limits: Limits) InitError!Issuers {
     @setRuntimeSafety(true);
     if (anchors.len > limits.anchors) return error.VerificationLimit;

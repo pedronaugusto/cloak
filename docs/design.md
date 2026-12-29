@@ -139,6 +139,10 @@ mismatched comparisons. Request limits, identity, generations, time and token
 participate in receipt binding. Neither a diagnostic nor an OS verdict alone
 is an authorization receipt.
 
+Anchors are found one way, by subject in a `certificate.Issuers`: a trust snapshot keeps one, and
+`verify.verify` makes one for its call. An anchor given twice is the first of the two, its policy
+included.
+
 An anchor is trusted because the caller says so, and is still held to what its own certificate says:
 its path length, key usage, purposes and name constraints, and basicConstraints that say it is no CA,
 which leave it good for itself alone. What it does not say restricts nothing.

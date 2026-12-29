@@ -142,7 +142,7 @@ fn corpus(comptime batch: usize) !void {
         if (case_index % 8 != batch) continue;
         try check(case, &tally);
     }
-    std.debug.print("LIMBO batch {d}/8 matched {d} flat and {d} indexed, mismatches {d}\n", .{ batch + 1, tally.passed, tally.indexed_passed, tally.mismatches });
+    std.debug.print("LIMBO batch {d}/8 matched {d} by verify and {d} by indexed, mismatches {d}\n", .{ batch + 1, tally.passed, tally.indexed_passed, tally.mismatches });
     try expect.equal(selected, tally.passed);
     try expect.equal(selected, tally.indexed_passed);
     try expect.equal(@as(usize, 0), tally.mismatches);
@@ -176,7 +176,8 @@ pub fn family(names: []const []const u8) !void {
 
 const Tally = struct { passed: usize = 0, indexed_passed: usize = 0, mismatches: usize = 0 };
 
-/// Verifies one case flat and through the issuer index, each against its expected verdict.
+/// Verifies one case with the anchors indexed for the call and with an index the caller keeps, each
+/// against its expected verdict.
 fn check(case: Case, tally: *Tally) !void {
     @setRuntimeSafety(true);
     var item = std.heap.ArenaAllocator.init(std.testing.allocator);

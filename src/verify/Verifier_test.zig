@@ -95,17 +95,42 @@ test "portable verifier reports bounded common heap and releases path scratch" {
     try expect.equal(@as(usize, 0), counting.live_bytes);
 }
 
-test "portable indexed verification accepts large stores within discovery budget" {
+test "verification accepts large stores within its discovery budget, indexed for the call or by the caller" {
     const roots: [512][]const u8 = @splat(root);
     var index = try C.Issuers.init(std.testing.allocator, &roots, .{});
     defer index.deinit();
     var receipt = try V.indexed(std.testing.allocator, request(), &index);
     defer receipt.deinit();
     try receipt.check(request());
-    try expect.failure(error.VerificationLimit, V.verify(std.testing.allocator, request(), &roots));
+    var once = try V.verify(std.testing.allocator, request(), &roots);
+    defer once.deinit();
+    try once.check(request());
     var limited = request();
     limited.limits.candidates = .fromRaw(0);
+    try expect.failure(error.VerificationLimit, V.verify(std.testing.allocator, limited, &roots));
     try expect.failure(error.VerificationLimit, V.indexed(std.testing.allocator, limited, &index));
+}
+
+test "an anchor given twice is held to the first of its policies, and one that does not parse stops no other" {
+    const gpa = std.testing.allocator;
+    var req = request();
+    // The first and the last are one anchor; the second is none.
+    const anchors: []const []const u8 = &.{ root, "\x30\x00", root };
+    var index = try C.Issuers.init(gpa, anchors, .{});
+    defer index.deinit();
+    req.anchor_policies = &.{ .{}, .{ .server = false }, .{ .server = false } };
+    var receipt = try V.verify(gpa, req, anchors);
+    defer receipt.deinit();
+    try receipt.check(req);
+    var kept = try V.indexed(gpa, req, &index);
+    defer kept.deinit();
+    try kept.check(req);
+    req.anchor_policies = &.{ .{ .server = false }, .{}, .{} };
+    try expect.failure(error.NoTrustedPath, V.verify(gpa, req, anchors));
+    try expect.failure(error.NoTrustedPath, V.indexed(gpa, req, &index));
+    // One policy for each anchor given, the repeated and the unread among them.
+    req.anchor_policies = &.{ .{}, .{} };
+    try expect.failure(error.InvalidAnchorPolicy, V.verify(gpa, req, anchors));
 }
 
 test "F23 catalogue_native_receipt_path_token_and_clock (portable and native selected leaves share strict serial and issuer metadata floors)" {

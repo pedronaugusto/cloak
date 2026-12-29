@@ -86,6 +86,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Changed
 
+- `verify.verify` takes any number of anchors: it finds them by subject in an index it makes for the call, as
+  `verify.indexed` does in one the caller keeps. An anchor given twice is held to the first of its policies. (Also as
+  `certificates.verify.verify`.)
 - Text after a PEM file's last block is skipped, as text before a block is (RFC 7468 section 5.2), so a chain saved from
   `openssl s_client` is read as it is. A file that ends inside a BEGIN marker is still `error.InvalidPem`.
 

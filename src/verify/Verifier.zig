@@ -19,8 +19,6 @@ const Counters = struct { candidates: usize = 0, parses: usize = 0, signatures: 
 const Search = struct {
     gpa: std.mem.Allocator,
     request: T.Request,
-    anchors: []const []const u8,
-    issuer_index: ?*const C.Issuers = null,
     path: []C.Certificate,
     count: usize = 0,
     work: Counters = .{},
@@ -34,13 +32,13 @@ const Search = struct {
     constraint_work: Work,
     policy_work: Work,
 
-    fn init(gpa: std.mem.Allocator, request: T.Request, anchors: []const []const u8, index: ?*const C.Issuers, capacity: usize) VerifyError!*Search {
+    fn init(gpa: std.mem.Allocator, request: T.Request, capacity: usize) VerifyError!*Search {
         @setRuntimeSafety(true);
         const self = try gpa.create(Search);
         errdefer gpa.destroy(self);
         const path = try gpa.alloc(C.Certificate, capacity);
         errdefer gpa.free(path);
-        self.* = .{ .gpa = gpa, .request = request, .anchors = anchors, .issuer_index = index, .path = path, .constraint_work = .{ .remaining = request.limits.constraint_work.raw() }, .policy_work = .{ .remaining = request.limits.policy_work.raw() } };
+        self.* = .{ .gpa = gpa, .request = request, .path = path, .constraint_work = .{ .remaining = request.limits.constraint_work.raw() }, .policy_work = .{ .remaining = request.limits.policy_work.raw() } };
         return self;
     }
     fn deinit(self: *Search) void {
@@ -70,31 +68,25 @@ const Search = struct {
         return error.NoTrustedPath;
     }
 
-    fn search(self: *Search) VerifyError!bool {
+    /// Whether a path from the last certificate reaches one of `anchors`.
+    fn search(self: *Search, anchors: *const C.Issuers) VerifyError!bool {
         @setRuntimeSafety(true);
         const child = &self.path[self.count - 1];
         // Charge every discovery, including unmatched same-subject floods.
-        var direct = try self.anchorCandidates(child.subject);
-        while (direct.next()) |candidate| {
-            const der = candidate.der;
-            const index = candidate.index;
+        for (try self.anchorsNamed(anchors, child.subject)) |anchor| {
             try self.charge("candidates", 1);
-            if (self.issuer_index == null and try self.duplicate(self.anchors, index)) continue;
-            if (std.mem.eql(u8, der, child.der)) {
-                if (try self.accept(index)) return true;
+            if (std.mem.eql(u8, anchor.der, child.der)) {
+                if (try self.accept(anchor.index)) return true;
                 try self.charge("rejected", 1);
             }
         }
         if (self.count >= self.path.len) return false;
         // Consistent AKI/SKI candidates first; hint mismatch never suppresses a path.
         for (0..2) |priority| {
-            var issuers = try self.anchorCandidates(child.issuer);
-            while (issuers.next()) |candidate| {
-                const der = candidate.der;
-                const index = candidate.index;
+            for (try self.anchorsNamed(anchors, child.issuer)) |anchor| {
                 try self.charge("candidates", 1);
-                if (self.cycle(der) or (self.issuer_index == null and try self.duplicate(self.anchors, index))) continue;
-                const issuer = self.parse(der) catch |err| {
+                if (self.cycle(anchor.der)) continue;
+                const issuer = self.parse(anchor.der) catch |err| {
                     if (err == error.VerificationLimit) return err;
                     try self.charge("rejected", 1);
                     continue;
@@ -103,7 +95,7 @@ const Search = struct {
                 if (!try self.link(child, &issuer, true)) continue;
                 self.path[self.count] = issuer;
                 self.count += 1;
-                const accepted = try self.accept(index);
+                const accepted = try self.accept(anchor.index);
                 self.count -= 1;
                 if (accepted) return true;
                 try self.charge("rejected", 1);
@@ -121,7 +113,7 @@ const Search = struct {
                 if (!try self.link(child, &issuer, false)) continue;
                 self.path[self.count] = issuer;
                 self.count += 1;
-                const accepted = try self.search();
+                const accepted = try self.search(anchors);
                 self.count -= 1;
                 if (accepted) return true;
                 try self.charge("rejected", 1);
@@ -129,10 +121,11 @@ const Search = struct {
         }
         return false;
     }
-    fn anchorCandidates(self: *Search, name: []const u8) VerifyError!AnchorIterator {
+    /// The anchors whose subject is `name`. The lookup is charged, whatever it finds.
+    fn anchorsNamed(self: *Search, anchors: *const C.Issuers, name: []const u8) VerifyError![]const C.Issuers.Entry {
         @setRuntimeSafety(true);
         try self.charge("candidates", 1);
-        return .{ .anchors = self.anchors, .selected = if (self.issuer_index) |index| try index.find(name) else null };
+        return anchors.find(name);
     }
     fn duplicate(self: *Search, candidates: []const []const u8, index: usize) VerifyError!bool {
         @setRuntimeSafety(true);
@@ -243,48 +236,33 @@ const Search = struct {
         return true;
     }
 };
-const AnchorIterator = struct {
-    anchors: []const []const u8,
-    selected: ?[]const C.Issuers.Entry,
-    offset: usize = 0,
-    fn next(self: *AnchorIterator) ?struct { der: []const u8, index: usize } {
-        @setRuntimeSafety(true);
-        if (self.selected) |entries| {
-            if (self.offset == entries.len) return null;
-            const entry = entries[self.offset];
-            self.offset += 1;
-            return .{ .der = entry.der, .index = entry.index };
-        }
-        if (self.offset == self.anchors.len) return null;
-        const index = self.offset;
-        self.offset += 1;
-        return .{ .der = self.anchors[index], .index = index };
-    }
-};
-/// Use an immutable index retained by the trust owner for large root stores.
-pub fn indexed(gpa: std.mem.Allocator, request: T.Request, index: *const C.Issuers) VerifyError!V {
-    @setRuntimeSafety(true);
-    return run(gpa, request, index.anchors, index);
-}
+/// Checks `request` against `anchors`, of which there may be any number: they are indexed by subject for
+/// this call. An anchor given twice is held to the first of its policies in `Request.anchor_policies`,
+/// and one that does not parse is no anchor and stops none of the others. For several requests against
+/// the same anchors, keep a `certificate.Issuers` and call `indexed`.
 pub fn verify(gpa: std.mem.Allocator, request: T.Request, anchors: []const []const u8) VerifyError!V {
     @setRuntimeSafety(true);
-    return run(gpa, request, anchors, null);
+    // The caller gave these anchors: the index takes them all.
+    var index = try C.Issuers.init(gpa, anchors, .{ .anchors = anchors.len, .bytes = std.math.maxInt(usize) });
+    defer index.deinit();
+    return indexed(gpa, request, &index);
 }
-fn run(gpa: std.mem.Allocator, request: T.Request, anchors: []const []const u8, index: ?*const C.Issuers) VerifyError!V {
+/// `verify` against the anchors of an index the caller keeps, as a trust snapshot does.
+pub fn indexed(gpa: std.mem.Allocator, request: T.Request, index: *const C.Issuers) VerifyError!V {
     @setRuntimeSafety(true);
-    try bounds(request, anchors.len);
+    try bounds(request, index.anchors.len);
     try identity.validate(request.identity, request.purpose);
     // Portable paths use supplied candidates plus at most one explicit anchor.
     // The depth cap is at most sixteen, so the addition below cannot overflow.
     const capacity = if (bound.reached(request.chain.len, request.limits.depth)) request.limits.depth.raw() else request.chain.len + 1;
-    const state = try Search.init(gpa, request, anchors, index, capacity);
+    const state = try Search.init(gpa, request, capacity);
     defer state.deinit();
     state.path[0] = try state.parse(request.chain[0]);
     state.count = 1;
     try identity.pins(&state.path[0], request.pins);
     if (request.mode == .none) return V.init(gpa, request, request.chain[0..1], false, T.RealSeconds.fromRaw(state.path[0].not_after).toTimestamp());
     try leafFloors(&state.path[0], request);
-    if (!try state.search()) return state.failure();
+    if (!try state.search(index)) return state.failure();
     return state.receipt.?;
 }
 /// Whether `cert` is valid at `time`, both ends included, to the whole second its times count.
@@ -346,7 +324,7 @@ pub fn nativePathTo(gpa: std.mem.Allocator, request: T.Request, selected_chain: 
         if (std.mem.eql(u8, der, last)) break index;
     } else return error.InvalidAnchorPolicy;
     try identity.validate(request.identity, request.purpose);
-    const state = try Search.init(gpa, request, &.{}, null, selected_chain.len);
+    const state = try Search.init(gpa, request, selected_chain.len);
     defer state.deinit();
     for (selected_chain, 0..) |der, index| {
         state.path[index] = try state.parse(der);
