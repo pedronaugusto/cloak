@@ -36,8 +36,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `certificates.ClientAuth.initExternalPem`, `certificates.Trust.addPem`, `certificates.Trust.addFile`,
   `certificates.Trust.addDir`, `certificates.Trust.addSystem`). Put each marker on a line of its own and take the
   blanks out of the base64, or write the file anew with `openssl x509` for a certificate and `openssl pkey` for a key.
-- `tls.Session.chooser`, `tls.SessionCache.Entry.lasting` and `tls.SessionCache.Fields.lasting` are new fields of cloak's
-  own, each with a default: nothing to change.
+- `tls.Session.chooser`, `tls.Session.read_failure_code`, `tls.Session.write_failure_code`, `tls.Session.paused`,
+  `tls.SessionCache.Entry.lasting` and `tls.SessionCache.Fields.lasting` are new fields of cloak's own, each with a
+  default: nothing to change.
 
 ### Added
 
@@ -95,6 +96,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - A mail name constraint, permitted or excluded, holds for a subject's legacy `emailAddress` whatever the attribute holds:
   a value that a subjectAltName could not hold as an address, its host no DNS name for one, is
   `error.NameConstraintViolation` under it.
+- `tls.Session.failure` answers `Canceled` for a call canceled with the session left whole only until something fails,
+  and then what failed; a canceled transport write, which ends the writing, stays its cause. `tls.Session.readEnd` and
+  `tls.Session.writeEnd` each state the cause of their own half.
 
 ## [0.26.0] - 2026-12-25
 

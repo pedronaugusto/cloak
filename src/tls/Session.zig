@@ -18,7 +18,8 @@
 //! A transport write that fails or is canceled ends the session's writing: how much of the sealed
 //! records the transport took is not known, so nothing more is sealed or sent, and every later
 //! write, flush, key update or `finish` is `WriteFailed` with the first cause in `failure`. What
-//! the peer sent can still be read.
+//! the peer sent can still be read. A read that is canceled, or a wait for the other task, leaves the
+//! session whole: the next call goes on, and a failure after it is `failure`'s answer.
 //!
 //! The session stores `io` for the entropy and clock requests and for the adapters' vtables; open it
 //! in place and do not move it afterwards.
@@ -296,6 +297,12 @@ key_log_relay: KeyLogRelay = .{},
 /// The first failure behind a `ReadFailed` or `WriteFailed` from an adapter, as an error's
 /// integer; zero for none. Read it with `failure`.
 failure_code: aegis.Atomic(Code) = .init(.none),
+/// The first failure of the reading and the first of the writing, as `failure_code`: the causes
+/// `readEnd` and `writeEnd` state. A failure of the connection is one of both.
+read_failure_code: aegis.Atomic(Code) = .init(.none),
+write_failure_code: aegis.Atomic(Code) = .init(.none),
+/// Whether a call was canceled that left the session whole: the cause until something fails.
+paused: aegis.Atomic(Paused) = .init(.never),
 /// The verifier's refusal of the peer's chain, as an error's integer; zero for none.
 verification_code: aegis.Atomic(Code) = .init(.none),
 /// The transport's two ends, which say why a read or a write on them failed (`noteFailure`
@@ -636,19 +643,39 @@ pub fn closeNotified(session: *const Session) bool {
     return session.conn.readClosed();
 }
 
-/// The first failure behind a `ReadFailed` or `WriteFailed` from the reader or the writer.
+/// The first failure behind a `ReadFailed` or `WriteFailed` from the reader or the writer. A call
+/// canceled with the session left whole is `Canceled` here only until something fails; a canceled
+/// transport write ends the writing, and is a failure as any other. Where the reading and the
+/// writing failed each of its own cause, `readEnd` and `writeEnd` state both.
 pub fn failure(session: *const Session) ?anyerror {
-    const code = session.failure_code.load(.acquire);
-    if (code == .none) return null;
-    return @errorFromInt(@backingInt(code));
+    if (noted(&session.failure_code)) |err| return err;
+    return if (session.paused.load(.acquire) == .canceled) error.Canceled else null;
 }
 
 /// An error as its integer, for an atomic cell; zero for none.
 const Code = enum(u16) { none = 0, _ };
 
-/// Keeps the first failure; a later one, from the other task, does not replace it.
-fn noteFailure(session: *Session, err: anyerror) void {
-    _ = session.failure_code.cmpxchgStrong(.none, @fromBackingInt(@intFromError(err)), .acq_rel, .acquire);
+fn noted(cell: *const aegis.Atomic(Code)) ?anyerror {
+    const code = cell.load(.acquire);
+    return if (code == .none) null else @errorFromInt(@backingInt(code));
+}
+
+const Paused = enum(u8) { never, canceled };
+
+/// Notes a cancel that left the session whole.
+fn notePause(session: *Session) void {
+    session.paused.store(.canceled, .release);
+}
+
+/// What a failure ended: the reading, the writing, or the connection and so both.
+const Ended = enum { reading, writing, both };
+
+/// Keeps the first failure, of the session and of what it ended; a later one does not replace it.
+fn noteFailure(session: *Session, ended: Ended, err: anyerror) void {
+    const code: Code = @fromBackingInt(@intFromError(err));
+    if (ended != .writing) _ = session.read_failure_code.cmpxchgStrong(.none, code, .acq_rel, .acquire);
+    if (ended != .reading) _ = session.write_failure_code.cmpxchgStrong(.none, code, .acq_rel, .acquire);
+    _ = session.failure_code.cmpxchgStrong(.none, code, .acq_rel, .acquire);
 }
 
 /// RFC 5705/8446 keying material; see `Connection.exportKeyingMaterial`.
@@ -662,20 +689,32 @@ pub fn rebind(session: *Session, io: std.Io) void {
     session.io = io;
 }
 
-/// The session's plaintext reader as an end that states its cause (`failure`), for a layer
-/// above that takes ends.
+/// The session's plaintext reader as an end that states its cause, for a layer above that takes
+/// ends: why the reading failed, whatever ended the writing.
 pub fn readEnd(session: *Session) aegis.io.ReadEnd {
-    return .init(&session.reader_interface, session, sessionCause);
+    return .init(&session.reader_interface, session, readCause);
 }
 
-/// The session's plaintext writer as an end that states its cause (`failure`).
+/// The session's plaintext writer as an end that states its cause: why the writing failed,
+/// whatever ended the reading.
 pub fn writeEnd(session: *Session) aegis.io.WriteEnd {
-    return .init(&session.writer_interface, session, sessionCause);
+    return .init(&session.writer_interface, session, writeCause);
 }
 
-fn sessionCause(context: *const anyopaque) ?anyerror {
+fn readCause(context: *const anyopaque) ?anyerror {
     const session: *const Session = @ptrCast(@alignCast(context));
-    return session.failure();
+    return session.causeIn(&session.read_failure_code);
+}
+
+fn writeCause(context: *const anyopaque) ?anyerror {
+    const session: *const Session = @ptrCast(@alignCast(context));
+    return session.causeIn(&session.write_failure_code);
+}
+
+/// The failure `half` holds; without one the half goes on, and what stopped it was a cancel.
+fn causeIn(session: *const Session, half: *const aegis.Atomic(Code)) ?anyerror {
+    if (noted(half)) |err| return err;
+    return if (session.paused.load(.acquire) == .canceled) error.Canceled else session.failure();
 }
 
 pub fn reader(session: *Session) *std.Io.Reader {
@@ -697,7 +736,7 @@ fn handshake(session: *Session) OpenError!void {
         // A failed handshake leaves an alert queued; the peer is owed it, best effort.
         var held = session.writing.acquireUncancelable(session.io);
         defer held.deinit(session.io);
-        if (session.pushOutput(held.value().*)) {} else |push_err| session.noteFailure(push_err);
+        if (session.pushOutput(held.value().*)) {} else |push_err| session.noteFailure(.writing, push_err);
         return err;
     };
 }
@@ -736,22 +775,27 @@ fn handshakeLoop(session: *Session) OpenError!void {
 }
 
 fn transportFailedWith(session: *Session, err: anyerror) error{ReadFailed} {
-    session.noteFailure(err);
+    session.noteFailure(.both, err);
     return error.ReadFailed;
 }
 
 /// A transport read or write that failed: the end's cause is recorded (the interface's error where
 /// the end records none), and a cancel comes out as `error.Canceled`, which owes the peer nothing.
-/// A failed write, reported under the write lock, is the last.
+/// A failed write, canceled or not, is the last, and is reported under the write lock; a canceled
+/// read took nothing, and the next goes on.
 fn transportFailed(session: *Session, err: error{ ReadFailed, WriteFailed }) (@TypeOf(err) || std.Io.Cancelable) {
     const cause = switch (err) {
         error.ReadFailed => session.input_end.failure(),
         error.WriteFailed => session.output_end.failure(),
     };
-    if (err == error.WriteFailed) session.write_failed = true;
-    session.noteFailure(cause orelse err);
-    if (cause) |c| if (c == error.Canceled) return error.Canceled;
-    return err;
+    const canceled = if (cause) |c| c == error.Canceled else false;
+    if (err == error.WriteFailed) {
+        session.write_failed = true;
+        session.noteFailure(.writing, cause orelse err);
+    } else if (canceled) {
+        session.notePause();
+    } else session.noteFailure(.reading, cause orelse err);
+    return if (canceled) error.Canceled else err;
 }
 
 /// Answers every open request. Returns whether any was answered.
@@ -933,7 +977,7 @@ fn pushOwed(session: *Session) std.Io.Cancelable!void {
     if (session.write_failed) return;
     session.pushOutput(held.value().*) catch |err| switch (err) {
         error.Canceled => return error.Canceled,
-        else => session.noteFailure(err),
+        else => session.noteFailure(.writing, err),
     };
 }
 
@@ -942,14 +986,14 @@ fn pushOwed(session: *Session) std.Io.Cancelable!void {
 /// alert there, the write's own failure or the reader's: the peer is given it first, best effort.
 fn releaseWrite(session: *Session, held: *@TypeOf(session.writing).Guard) void {
     if (session.conn.phase() == .failed and !session.write_failed) {
-        session.pushOutput(held.value().*) catch |err| session.noteFailure(err);
+        session.pushOutput(held.value().*) catch |err| session.noteFailure(.writing, err);
     }
     held.deinit(session.io);
     while (session.conn.owes()) {
         var again = session.writing.tryAcquire() orelse return;
         const pushed = session.pushOutput(again.value().*);
         again.deinit(session.io);
-        pushed catch |err| return session.noteFailure(err);
+        pushed catch |err| return session.noteFailure(.writing, err);
     }
 }
 
@@ -963,15 +1007,20 @@ fn fromReader(r: *std.Io.Reader) *Session {
 
 fn readerStream(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
     const session = fromReader(r);
-    var held = session.reading.acquire(session.io) catch |err| {
-        session.noteFailure(err);
-        return error.ReadFailed;
+    var held = session.reading.acquire(session.io) catch |err| switch (err) {
+        error.Canceled => {
+            session.notePause();
+            return error.ReadFailed;
+        },
     };
     defer held.deinit(session.io);
-    const view = session.plaintext(held.value().*) catch |err| return switch (err) {
-        error.EndOfStream => error.EndOfStream,
-        error.Canceled => session.remember(error.Canceled),
-        else => error.ReadFailed,
+    const view = session.plaintext(held.value().*) catch |err| switch (err) {
+        error.EndOfStream => return error.EndOfStream,
+        error.Canceled => {
+            session.notePause();
+            return error.ReadFailed;
+        },
+        else => return error.ReadFailed,
     };
     const n = limit.minInt(view.len);
     const written = try w.write(view[0..n]);
@@ -1003,7 +1052,7 @@ fn readMore(session: *Session, input: *std.Io.Reader) (ReadError || OpenError)!v
     const data = input.peekGreedy(1) catch |err| switch (err) {
         error.EndOfStream => {
             if (session.eof == .allow) return error.EndOfStream;
-            session.conn.receiveEof() catch |eof_err| return session.remember(eof_err);
+            session.conn.receiveEof() catch |eof_err| return session.transportFailedWith(eof_err);
             return error.EndOfStream;
         },
         error.ReadFailed => return session.transportFailed(error.ReadFailed),
@@ -1027,8 +1076,8 @@ fn answerPeer(session: *Session) (ReadError || OpenError)!void {
 /// A read that ends the connection: its cause is recorded, and the peer sent the fatal alert it
 /// owes.
 fn failRead(session: *Session, err: anyerror) error{ReadFailed} {
-    session.noteFailure(err);
-    session.pushOwed() catch |push_err| session.noteFailure(push_err);
+    session.noteFailure(.both, err);
+    session.pushOwed() catch |push_err| session.noteFailure(.writing, push_err);
     return error.ReadFailed;
 }
 
@@ -1064,7 +1113,7 @@ pub fn takeArrived(session: *Session) std.Io.Cancelable!Arrived {
         _ = session.serveUpTo(.at_once) catch |err| switch (err) {
             error.Canceled => return error.Canceled,
             else => {
-                session.noteFailure(err);
+                session.noteFailure(.both, err);
                 return .failed;
             },
         };
@@ -1073,7 +1122,7 @@ pub fn takeArrived(session: *Session) std.Io.Cancelable!Arrived {
             // The request just answered let a close_notify behind it through.
             .closed => return .closed,
             else => {
-                session.noteFailure(err);
+                session.noteFailure(.both, err);
                 return .failed;
             },
         };
@@ -1139,11 +1188,6 @@ pub fn awaitCertificate(session: *Session, number: u64) AwaitError!Connection.Po
     }
 }
 
-fn remember(session: *Session, err: anyerror) error{ReadFailed} {
-    session.noteFailure(err);
-    return error.ReadFailed;
-}
-
 // ---------------------------------------------------------------- writing
 
 const writer_vtable: std.Io.Writer.VTable = .{ .drain = writerDrain, .flush = writerFlush };
@@ -1154,9 +1198,11 @@ fn fromWriter(w: *std.Io.Writer) *Session {
 
 fn writerDrain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
     const session = fromWriter(w);
-    var held = session.writing.acquire(session.io) catch |err| {
-        session.noteFailure(err);
-        return error.WriteFailed;
+    var held = session.writing.acquire(session.io) catch |err| switch (err) {
+        error.Canceled => {
+            session.notePause();
+            return error.WriteFailed;
+        },
     };
     defer session.releaseWrite(&held);
     const output = held.value().*;
@@ -1249,9 +1295,11 @@ const Pieces = struct {
 
 fn writerFlush(w: *std.Io.Writer) std.Io.Writer.Error!void {
     const session = fromWriter(w);
-    var held = session.writing.acquire(session.io) catch |err| {
-        session.noteFailure(err);
-        return error.WriteFailed;
+    var held = session.writing.acquire(session.io) catch |err| switch (err) {
+        error.Canceled => {
+            session.notePause();
+            return error.WriteFailed;
+        },
     };
     defer session.releaseWrite(&held);
     return session.flushLocked(held.value().*);
@@ -1262,7 +1310,7 @@ fn flushLocked(session: *Session, output: *std.Io.Writer) std.Io.Writer.Error!vo
     session.sendAll(output, w.buffer[0..w.end]) catch return error.WriteFailed;
     w.end = 0;
     _ = session.flushOutput(output) catch |err| {
-        session.noteFailure(err);
+        session.noteFailure(.writing, err);
         return error.WriteFailed;
     };
     session.flushTransport(output) catch return error.WriteFailed;
@@ -1276,7 +1324,7 @@ fn sendAll(session: *Session, output: *std.Io.Writer, bytes: []const u8) !void {
     var rest = bytes;
     while (rest.len != 0) {
         const n = session.conn.send(rest) catch |err| {
-            session.noteFailure(err);
+            session.noteFailure(if (session.conn.phase() == .failed) .both else .writing, err);
             return err;
         };
         if (n == 0) {

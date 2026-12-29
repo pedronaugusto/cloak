@@ -1029,6 +1029,107 @@ fn FailingWrite(comptime PeerType: type) type {
     };
 }
 
+/// A `Loopback` whose next reads fail, one for each of `fails`; reads after them go through.
+fn FailingRead(comptime PeerType: type) type {
+    return struct {
+        const Self = @This();
+
+        inner: Loopback(PeerType) = undefined,
+        reader: std.Io.Reader = .{ .vtable = &.{ .stream = stream }, .buffer = &.{}, .seek = 0, .end = 0 },
+        fails: []const anyerror = &.{},
+        err: ?anyerror = null,
+
+        fn stream(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+            const self: *Self = @fieldParentPtr("reader", r);
+            if (self.fails.len == 0) return self.inner.reader.vtable.stream(&self.inner.reader, w, limit);
+            self.err = self.fails[0];
+            self.fails = self.fails[1..];
+            return error.ReadFailed;
+        }
+
+        fn readEnd(self: *Self) aegis.io.ReadEnd {
+            return .init(&self.reader, self, cause);
+        }
+
+        fn cause(context: *const anyopaque) ?anyerror {
+            const self: *const Self = @ptrCast(@alignCast(context));
+            return self.err;
+        }
+    };
+}
+
+test "a canceled read is the session's failure until another is: the transport's, or a record that does not open" {
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    for ([_]anyerror{ error.ConnectionResetByPeer, error.BadRecord }) |fails| {
+        var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{});
+        defer peer.deinit();
+        var transport: FailingRead(@TypeOf(peer)) = .{};
+        transport.inner.init(&peer, &.{}, &.{});
+        var transport_read: [4096]u8 = undefined;
+        transport.reader.buffer = &transport_read;
+        var session: Session = undefined;
+        var read_buffer: [256]u8 = undefined;
+        var write_buffer: [256]u8 = undefined;
+        try session.open(gpa, std.testing.io, transport.readEnd(), aegis.io.WriteEnd.causeless(&transport.inner.writer), &read_buffer, &write_buffer, options(snapshot));
+        defer session.deinit();
+        var line: [8]u8 = undefined;
+        transport.fails = &.{error.Canceled};
+        try expect.failure(error.ReadFailed, session.reader().readSliceShort(line[0..5]));
+        try expect.equal(@as(?anyerror, error.Canceled), session.failure());
+        try expect.equal(@as(?anyerror, error.Canceled), session.readEnd().failure());
+        // The next read goes on.
+        try peer.send("whole");
+        try expect.equalSlices(u8, "whole", line[0..try session.reader().readSliceShort(line[0..5])]);
+        if (fails == error.BadRecord) {
+            try peer.send("damaged");
+            peer.out.items[peer.out.items.len - 1] ^= 1;
+        } else transport.fails = &.{error.ConnectionResetByPeer};
+        try expect.failure(error.ReadFailed, session.reader().readSliceShort(&line));
+        try expect.equal(@as(?anyerror, fails), session.failure());
+        try expect.equal(@as(?anyerror, fails), session.readEnd().failure());
+        // A cancel later on does not take its place.
+        transport.fails = &.{error.Canceled};
+        try expect.failure(error.ReadFailed, session.reader().readSliceShort(&line));
+        try expect.equal(@as(?anyerror, fails), session.failure());
+    }
+}
+
+test "a canceled transport write stays the writing's cause, and the reading states its own" {
+    const gpa = std.testing.allocator;
+    var trust = certificates.Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(pki.ca, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    var peer = peer_module.Peer(.aes_128_gcm_sha256).init(gpa, .{});
+    defer peer.deinit();
+    var transport: FailingWrite(@TypeOf(peer)) = .{};
+    var transport_read: [4096]u8 = undefined;
+    transport.inner.init(&peer, &transport_read, &.{});
+    var session: Session = undefined;
+    var read_buffer: [256]u8 = undefined;
+    var write_buffer: [256]u8 = undefined;
+    try session.open(gpa, std.testing.io, aegis.io.ReadEnd.causeless(&transport.inner.reader), transport.writeEnd(), &read_buffer, &write_buffer, options(snapshot));
+    defer session.deinit();
+    try session.writer().writeAll("PAY 100");
+    transport.takes = 0;
+    try expect.failure(error.WriteFailed, session.writer().flush());
+    try expect.equal(@as(?anyerror, error.Canceled), session.writeEnd().failure());
+    try peer.send("damaged");
+    peer.out.items[peer.out.items.len - 1] ^= 1;
+    var line: [8]u8 = undefined;
+    try expect.failure(error.ReadFailed, session.reader().readSliceShort(&line));
+    try expect.equal(@as(?anyerror, error.BadRecord), session.readEnd().failure());
+    try expect.failure(error.WriteFailed, session.writer().flush());
+    try expect.equal(@as(?anyerror, error.Canceled), session.writeEnd().failure());
+    try expect.equal(@as(?anyerror, error.Canceled), session.failure());
+}
+
 test "a transport write that is canceled is the session's last, and the peer's data can still be read" {
     const gpa = std.testing.allocator;
     var trust = certificates.Trust.init(gpa);

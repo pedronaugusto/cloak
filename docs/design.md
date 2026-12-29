@@ -897,7 +897,11 @@ option would hold only where the transport already enforces one. Bound a handsha
 the transport's deadline (reactor's streams do) or by cancelling the task running
 `open` or `accept`: a cancelled read or write comes back as `error.Canceled` and the peer is
 sent nothing, `open` has already released the connection, and one caller deadline covers every
-flight and service.
+flight and service. In an open session a canceled read, or a canceled wait for the other task, ends
+nothing: `failure` says `Canceled` until something fails and then says that, for a cancel belongs to
+the call it stopped. A canceled transport write ended the writing and is kept as any failure is. The
+two ends a layer above takes (`readEnd`, `writeEnd`) each state their own half's cause, so a write's
+cancel is not told to the task that reads.
 
 A kept connection is looked at with `Session.takeArrived`: the reading task takes in what the
 transport's reader already holds, whole records and the start of one, and hears whether the session
