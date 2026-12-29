@@ -12,6 +12,7 @@ const Server = @import("../tls/handshake/Server.zig");
 const Machine = @import("../tls/handshake/Machine.zig");
 const Flight = @import("../tls/handshake/Flight.zig");
 const Services = @import("../tls/handshake/Services.zig");
+const Ech = @import("../tls/handshake/Ech.zig");
 
 pub const pki = peer_module.pki;
 
@@ -20,10 +21,15 @@ pub const Options = struct {
     client_suites: []const suites.Suite = suites.Suite.default,
     server_suites: []const suites.Suite = suites.Suite.default,
     groups: []const Group = &.{ .x25519_mlkem768, .x25519, .p256, .p384 },
+    /// The server's groups; `groups` when null.
+    server_groups: ?[]const Group = null,
     client_auth: Server.Auth = .none,
     seed: u64 = 7,
     /// The OCSP response the server's credential staples for a client that asks.
     server_ocsp: []const u8 = "",
+    /// Encrypted Client Hello at the client and the server.
+    client_ech: Ech.Mode = .off,
+    server_ech: []const Ech.Key = &.{},
 };
 
 /// A message or a ChangeCipherSpec, as a carrier would deliver it.
@@ -75,18 +81,25 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Pair {
     defer key.deinit();
     self.identity = try certificates.Identity.init(gpa, &.{ pki.p256, pki.ca }, key, .{});
     errdefer self.identity.deinit();
+    // QUIC names a protocol and carries transport parameters, whatever they say.
+    const alpn: []const []const u8 = if (options.transport == .quic) &.{"h3"} else &.{};
+    const parameters: []const u8 = if (options.transport == .quic) "parameters" else "";
     const client = try Client.init(gpa, .{
-        .hello = .{ .transport = options.transport, .suites = options.client_suites, .groups = options.groups, .sni = "example.com" },
+        .hello = .{ .transport = options.transport, .suites = options.client_suites, .groups = options.groups, .sni = "example.com", .alpn = alpn, .parameters = parameters },
         .identity = .{ .dns = "example.com" },
         .verify = .{ .full = .{ .trust_generation = self.snapshot.generation() } },
         .compat = options.transport == .stream,
+        .ech = options.client_ech,
         .generation = .fromRaw(3),
     });
     errdefer client.deinit();
     const server = try Server.init(gpa, .{
         .transport = options.transport,
         .suites = options.server_suites,
-        .groups = options.groups,
+        .groups = options.server_groups orelse options.groups,
+        .alpn = alpn,
+        .parameters = parameters,
+        .ech_keys = options.server_ech,
         .credentials = &.{.{ .identity = self.identity, .ocsp = options.server_ocsp }},
         .client_auth = options.client_auth,
         .generation = .fromRaw(5),
@@ -108,7 +121,13 @@ pub fn deinit(self: *Pair) void {
 
 fn serve(self: *Pair, side: *Side) !bool {
     var answered = false;
-    while (side.services.request(side.machine)) |request| {
+    while (true) {
+        if (side.machine.need() == .parameters) {
+            try side.machine.provideParameters(true);
+            answered = true;
+            continue;
+        }
+        const request = side.services.request(side.machine) orelse break;
         answered = true;
         switch (request.service) {
             .entropy => |len| {

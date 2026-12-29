@@ -1568,8 +1568,9 @@ fn onServerHello(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) E
     if (parsed.retry) return self.onRetry(msg, parsed, epoch, boundary);
     try self.state.advance(.server_hello, epoch, .parsed, boundary);
     self.noteConnectionId(parsed.connection_id);
-    if (self.options.ech == .config_list and self.scratch.?.ech.status.current() != .rejected) try self.decideEch(msg, parsed);
+    // The suite is the retry request's (RFC 8446 section 4.1.4), whose hash the transcripts run.
     if (self.retry_suite) |suite| if (suite != parsed.suite) return error.IllegalParameter;
+    if (self.options.ech == .config_list and self.scratch.?.ech.status.current() != .rejected) try self.decideEch(msg, parsed);
     // A ticket not taken is spent all the same: it is never offered again.
     defer self.releaseOffer();
     var psk: ?[]const u8 = null;

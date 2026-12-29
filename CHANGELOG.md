@@ -102,6 +102,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - DTLS 1.3: connection-ID messages may cross. A peer that takes a `newConnectionIds` for the answer to a request it had
   on its way may ask again, and `connectionIdsRequested` is what it asked for last. `error.TooManyConnectionIdsRequested`
   is for more than eight requests with no `newConnectionIds` between them.
+- A client that a retry request answered holds the ServerHello to that request's suite first of all (RFC 8446 section
+  4.1.4), with Encrypted Client Hello as without it: another suite is `error.IllegalParameter`.
 
 ## [0.26.0] - 2026-12-25
 

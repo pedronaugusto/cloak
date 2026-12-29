@@ -10,6 +10,9 @@ const Ech = @import("handshake/Ech.zig");
 const SessionCache = @import("resumption/SessionCache.zig");
 const TicketKeys = @import("resumption/TicketKeys.zig");
 const Suite = @import("crypto/Suite.zig").Suite;
+const Transport = @import("crypto/Suite.zig").Transport;
+const Hello = @import("handshake/Hello.zig");
+const MachinePair = @import("../testing/MachinePair.zig");
 const Alert = @import("wire/Alert.zig").Alert;
 const pki = Duo.pki;
 const gpa = std.testing.allocator;
@@ -370,6 +373,34 @@ test "F75 a retry request that accepted ECH binds the ServerHello to accept it t
 }
 
 fn unchanged(_: []u8) void {}
+
+test "after a retry request that accepted ECH the ServerHello names the request's suite, over every transport" {
+    var keys: Keys = undefined;
+    try keys.init(15, 9, public_name);
+    defer keys.deinit();
+    // The retry request's suite, then the ServerHello's: of the other hash both ways, and of the same.
+    const cases = [_][2]Suite{
+        .{ .aes_128_gcm_sha256, .aes_256_gcm_sha384 },
+        .{ .aes_256_gcm_sha384, .aes_128_gcm_sha256 },
+        .{ .aes_128_gcm_sha256, .chacha20_poly1305_sha256 },
+    };
+    for ([_]Transport{ .stream, .datagram, .quic }) |transport| for (cases) |case| {
+        const pair = try MachinePair.init(gpa, .{ .transport = transport, .server_suites = case[0..1], .server_groups = &.{.p256}, .client_ech = .{ .config_list = keys.list }, .server_ech = &.{keys.key()} });
+        defer pair.deinit();
+        const inbox = &pair.client.inbox;
+        for (0..16) |_| {
+            if (inbox.items.len != 0 and inbox.items[0].bytes[0] == 2 and !std.mem.eql(u8, inbox.items[0].bytes[6..38], &Hello.retry_random)) break;
+            _ = try pair.step();
+        } else return error.Stalled;
+        try std.testing.expect(pair.client.machine.state.client.scratch.?.ech.status.current() == .accepted_retry);
+        // The suite follows the version, the random and the echoed session id.
+        const message = inbox.items[0].bytes;
+        const at = 4 + 2 + 32 + 1 + @as(usize, message[4 + 2 + 32]);
+        try expect.equal(@backingInt(case[0]), std.mem.readInt(u16, message[at..][0..2], .big));
+        std.mem.writeInt(u16, message[at..][0..2], @backingInt(case[1]), .big);
+        try expect.failure(error.IllegalParameter, pair.step());
+    };
+}
 
 test "ECH server: a tampered outer hello is not decrypted, a tampered second one is fatal" {
     var keys: Keys = undefined;
