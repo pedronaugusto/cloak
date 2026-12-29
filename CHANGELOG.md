@@ -92,6 +92,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 - `Trust.addDir` and `Trust.addSystem` answer `error.NameTooLong` on Linux too, whatever the build mode, for a link in a certificate directory to a name longer than the file system's names may be.
 - `Trust.addDir` answers `error.BadPathName` on Windows, whatever the build mode, for a link in a certificate directory whose name Windows cannot have.
+- A mail name constraint, permitted or excluded, holds for a subject's legacy `emailAddress` whatever the attribute holds:
+  a value that a subjectAltName could not hold as an address, its host no DNS name for one, is
+  `error.NameConstraintViolation` under it.
 
 ## [0.26.0] - 2026-12-25
 

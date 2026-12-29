@@ -32,7 +32,8 @@ fn imposed(cert: *const C.Certificate, encoded: []const u8, work: *Work) Error!v
         var names = try C.Extensions.sequence(san.value);
         while (!names.empty()) try checkName(try names.next(), permitted, excluded, work);
     } else {
-        // Legacy emailAddress attributes are constrained too; never used for identity.
+        // Legacy emailAddress attributes are constrained too; never used for identity. A mail
+        // constraint holds them to the address a subjectAltName would (`email`).
         var dn = (try Der.single(cert.subject, 0x30)).reader();
         while (!dn.empty()) {
             var set = (try dn.expect(0x31)).reader();
@@ -40,10 +41,18 @@ fn imposed(cert: *const C.Certificate, encoded: []const u8, work: *Work) Error!v
                 var attr = (try set.expect(0x30)).reader();
                 const id = (try attr.expect(6)).value;
                 const value = try attr.next();
-                if (std.mem.eql(u8, id, "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x01")) try checkName(.{ .tag = 0x81, .encoded = &.{}, .value = value.value }, permitted, excluded, work);
+                if (std.mem.eql(u8, id, "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x01")) try checkName(.{ .tag = 0x81, .encoded = &.{}, .value = asciiBytes(value) }, permitted, excluded, work);
             }
         }
     }
+}
+/// The bytes of a string whose ASCII characters are its bytes: UTF8String, TeletexString, IA5String
+/// and VisibleString. Any other value is no address, and is given as an empty one.
+fn asciiBytes(value: Der.Element) []const u8 {
+    return switch (value.tag) {
+        12, 20, 22, 26 => value.value,
+        else => "",
+    };
 }
 fn checkName(name: Der.Element, permitted: []const u8, excluded: []const u8, work: *Work) Error!void {
     @setRuntimeSafety(true);
@@ -120,9 +129,12 @@ fn ip(name: []const u8, base: []const u8) bool {
     for (name, base[0..name.len], base[name.len..]) |n, b, mask| if (n & mask != b & mask) return false;
     return true;
 }
-fn email(name: []const u8, base: []const u8) bool {
+/// Whether an address is under a mail constraint. One that a subjectAltName could not hold, its host
+/// no DNS name or its bytes no printable ASCII, answers to no constraint and is refused.
+fn email(name: []const u8, base: []const u8) Error!bool {
     @setRuntimeSafety(true);
-    const at = std.mem.findScalarLast(u8, name, '@') orelse return false;
+    C.Extensions.general(.{ .tag = 0x81, .encoded = &.{}, .value = name }, false) catch return error.NameConstraintViolation;
+    const at = std.mem.findScalar(u8, name, '@') orelse return error.NameConstraintViolation;
     if (std.mem.findScalar(u8, base, '@')) |b| return std.mem.eql(u8, name[0..at], base[0..b]) and sameHost(name[at + 1 ..], base[b + 1 ..]);
     if (base.len != 0 and base[0] == '.') return dns(name[at + 1 ..], base, false);
     return sameHost(name[at + 1 ..], base);

@@ -104,6 +104,58 @@ test "a URI's or a mailbox's host is held to its constraint with a final dot and
     try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
 }
 
+test "a subject's emailAddress is held to a mail constraint, and refused under one when it is no address" {
+    var work: Work = .{ .remaining = 4 * 1024 * 1024 };
+    var leaf = try C.parse(testdata.file("verify/fixtures/vectors/leaf.der"), .{});
+    // Without a subjectAltName the attribute is what a mail constraint applies to.
+    for (leaf.extensions[0..leaf.extension_count]) |*e| if (std.mem.eql(u8, e.oid, "\x55\x1d\x11")) {
+        e.oid = "\x2a\x03";
+    };
+    var ca = try C.parse(testdata.file("verify/fixtures/vectors/p256.der"), .{});
+    const limits = &ca.extensions[ca.extension_count];
+    limits.* = .{ .oid = "\x55\x1d\x1e", .critical = true, .value = "" };
+    ca.extension_count += 1;
+    const domain = subtree(0xa1, 0x81, ".evil.example");
+    const host = subtree(0xa1, 0x81, "evil.example");
+    const Case = struct { subject: []const u8, excluded: []const u8, refused: bool };
+    for ([_]Case{
+        .{ .subject = mailSubject(22, "a@mail.good.example"), .excluded = domain, .refused = false },
+        .{ .subject = mailSubject(12, "a@good.example"), .excluded = host, .refused = false },
+        .{ .subject = mailSubject(20, "a@good.example"), .excluded = host, .refused = false },
+        .{ .subject = mailSubject(22, "a@mail.evil.example"), .excluded = domain, .refused = true },
+        .{ .subject = mailSubject(12, "a@evil.example"), .excluded = host, .refused = true },
+        // Hosts that are no DNS name, no address at all, and text that is not one byte a character.
+        .{ .subject = mailSubject(22, "a@x_y.evil.example"), .excluded = domain, .refused = true },
+        .{ .subject = mailSubject(12, "a@evil.example "), .excluded = host, .refused = true },
+        .{ .subject = mailSubject(12, "a@evil.example,b@good.example"), .excluded = host, .refused = true },
+        .{ .subject = mailSubject(12, "a@\xc3\xa9.evil.example"), .excluded = domain, .refused = true },
+        .{ .subject = mailSubject(22, "evil.example"), .excluded = host, .refused = true },
+        .{ .subject = mailSubject(30, "\x00a\x00@\x00e\x00v\x00i\x00l\x00.\x00e\x00x\x00a\x00m\x00p\x00l\x00e"), .excluded = host, .refused = true },
+        .{ .subject = mailSubject(30, "a@good.example"), .excluded = host, .refused = true },
+    }) |case| {
+        leaf.subject = case.subject;
+        limits.value = case.excluded;
+        const checked = constraints.check(&.{ leaf, ca }, &.{}, &work);
+        if (case.refused) try expect.failure(error.NameConstraintViolation, checked) else try checked;
+        // Under a constraint of another form alone the attribute answers to none.
+        limits.value = subtree(0xa1, 0x82, "evil.example");
+        try constraints.check(&.{ leaf, ca }, &.{}, &work);
+    }
+    // A permitted domain takes the addresses under it and no other value.
+    limits.value = subtree(0xa0, 0x81, "good.example");
+    leaf.subject = mailSubject(22, "a@good.example");
+    try constraints.check(&.{ leaf, ca }, &.{}, &work);
+    leaf.subject = mailSubject(30, "a@good.example");
+    try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
+}
+
+/// A Name of one emailAddress attribute (PKCS #9), its value a string of type `tag`.
+fn mailSubject(comptime tag: u8, comptime address: []const u8) []const u8 {
+    const oid = "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x01";
+    const pair = oid ++ [_]u8{ tag, address.len } ++ address;
+    return [_]u8{ 0x30, pair.len + 4, 0x31, pair.len + 2, 0x30, pair.len } ++ pair;
+}
+
 /// A SEQUENCE of the one element of `tag` holding `value`.
 fn element(comptime tag: u8, comptime value: []const u8) []const u8 {
     return [_]u8{ 0x30, value.len + 2, tag, value.len } ++ value;
