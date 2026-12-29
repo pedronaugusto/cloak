@@ -952,7 +952,8 @@ peer takes is not chosen. The schemes an end takes from its peer are cloak's unl
 its own (`peer_schemes`, either role and every carrier, at most 16: BoringSSL's verify
 preferences, the lists a FIPS or CNSA policy allows): they then restrict and reorder cloak's
 for the version and never add to them, in the hello's signature_algorithms, every
-CertificateRequest, and every check of the peer's CertificateVerify or ServerKeyExchange; a list
+CertificateRequest, every check of the peer's CertificateVerify or ServerKeyExchange, and what a
+delegated credential is offered and checked by (its key's scheme and the delegation's); a list
 that leaves a hello, or a CertificateRequest of a version the server speaks, nothing to name is
 refused at init (a server's needs one version it speaks to name some, TLS 1.3 when it asks after
 the handshake; a handshake of a version its list leaves nothing ends with handshake_failure).
@@ -1484,7 +1485,8 @@ TLS 1.2 has none and ignores the extension.
 Receiving. A client taking one (`accept_delegated`) lists in its hello's delegated_credential the
 schemes a credential's key may use: the TLS 1.3 CertificateVerify schemes but rsa_pss_rsae_*, an
 rsaEncryption key never being a credential's (RFC 9345 section 4), and ML-DSA's alone under
-`require_pq_auth`. A server taking a client's lists the same in its CertificateRequest. Taking one
+`require_pq_auth`, each only where `peer_schemes` names it. A server taking a client's lists the same
+in its CertificateRequest. A `peer_schemes` that names none of them is refused at init. Taking one
 needs `.full` verification: the credential's lifetime counts from the certificate's notBefore, and
 the clock and the verified chain are what a check stands on, so a pinned raw key or `verify = .none`
 has nothing to check it against (the raw-key namespace never meets a credential). The Certificate

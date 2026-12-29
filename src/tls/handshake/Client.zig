@@ -1133,7 +1133,9 @@ pub fn provideVerification(self: *Client, token: types.Token, receipt: *const ty
     if (self.scratch.?.delegated) |bytes| {
         const view = Delegation.parse(bytes) catch return error.IllegalParameter;
         const hello = self.options.hello;
-        self.scratch.?.delegated_key = try Delegation.check(self.gpa, view, self.scratch.?.chain[0], .server, types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw(), Hello.verifySchemes(hello), Delegation.offered(hello.require_pq_auth));
+        var signing: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
+        var credential: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
+        self.scratch.?.delegated_key = try Delegation.check(self.gpa, view, self.scratch.?.chain[0], .server, types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw(), Hello.peerSchemes(hello.peer_schemes, Hello.verifySchemes(hello), &signing), Delegation.offered(hello.peer_schemes, hello.require_pq_auth, &credential));
     }
     if (self.options.keep_peer_chain) self.scratch.?.peer_chain = try PeerChain.init(self.gpa, .{ .leaf = self.options.keep_peer_leaf, .chain = true }, self.scratch.?.chain[0..self.scratch.?.chain_len], receipt.path);
     try self.state.advance(.verify_chain, self.verifyEpoch(), .chain, true);

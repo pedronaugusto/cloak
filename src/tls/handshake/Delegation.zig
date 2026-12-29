@@ -33,7 +33,8 @@ pub const Role = enum {
 
 /// The schemes a credential's key may use (dc_cert_verify_algorithm); Hello owns the tables.
 pub const schemes = Hello.credential_schemes;
-/// The credential schemes an extension lists under a policy.
+/// The credential schemes an extension lists, and `check` takes, under a policy and the caller's
+/// own list.
 pub const offered = Hello.credentialSchemes;
 
 /// Whether a credential's key may use `scheme`.

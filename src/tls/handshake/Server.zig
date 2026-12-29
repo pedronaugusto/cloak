@@ -143,7 +143,8 @@ pub const Options = struct {
     /// `Authorities.max_bytes` on the wire.
     certificate_authorities: []const []const u8 = &.{},
     /// The CertificateRequest takes a client's delegated credential (RFC 9345 section 4.1.2):
-    /// TLS 1.3, with full verification of the client's chain.
+    /// TLS 1.3, with full verification of the client's chain. Its key signs under the schemes of
+    /// `delegated_credentials.schemes` that `peer_schemes` names; one that names none is refused.
     accept_delegated: bool = false,
     /// Session tickets: issued after each TLS 1.3 handshake and resumed from (PSK-DHE). The
     /// ring is shared, and must outlive the connections using it.
@@ -463,6 +464,10 @@ fn validate(options: Options, stage: enum { made, final }) InitError!void {
         if (credential.ocsp.len != 0 and (credential.ocsp.len > Credential.max_ocsp or credential.identity.form() != .x509 or !ocspResponse(credential.ocsp))) return error.InvalidOptions;
     }
     if (options.accept_delegated and (options.client_auth == .none or options.client_verify != .full or options.max_version != .tls13)) return error.InvalidOptions;
+    if (options.accept_delegated) {
+        var taken: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
+        if (Delegation.offered(options.peer_schemes, options.require_pq_auth, &taken).len == 0) return error.InvalidOptions;
+    }
     if (asks and options.client_verify == .full and bound.none(options.client_verify.full.limits.certificates)) return error.InvalidOptions;
     if (options.limits.message < 1024 or options.limits.handshake < options.limits.message or options.limits.certificates == 0) return error.InvalidOptions;
     // The TLS 1.2 PSK suites are spoken only with provisioned keys to complete them.
@@ -693,7 +698,10 @@ pub fn provideVerification(self: *Server, token: types.Token, receipt: *const ty
     if (scratch.delegated) |bytes| {
         const view = Delegation.parse(bytes) catch return error.IllegalParameter;
         const pq = self.options.require_pq_auth;
-        scratch.delegated_key = try Delegation.check(self.gpa, view, scratch.chain[0], .client, types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw(), Hello.verifySchemes(.{ .require_pq_auth = pq }), Delegation.offered(pq));
+        const peer = self.options.peer_schemes;
+        var signing: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
+        var credential: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
+        scratch.delegated_key = try Delegation.check(self.gpa, view, scratch.chain[0], .client, types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw(), Hello.peerSchemes(peer, Hello.verifySchemes(.{ .require_pq_auth = pq }), &signing), Delegation.offered(peer, pq, &credential));
     }
     if (self.options.keep_peer_chain) scratch.peer_chain = try PeerChain.init(self.gpa, .{ .leaf = self.options.keep_peer_leaf, .chain = true }, scratch.chain[0..scratch.chain_len], receipt.path);
     try self.state.advance(.verify_chain, if (self.version == .tls12) .initial else .handshake, .chain, true);
@@ -1617,7 +1625,8 @@ fn sendRequest(self: *Server) Client.Error!void {
     if (allowed.len == 0) return error.NoSignatureScheme;
     var schemes: [Hello.schemes.len]u16 = undefined;
     for (allowed, schemes[0..allowed.len]) |scheme, *slot| slot.* = @backingInt(scheme);
-    const credential_list = if (self.options.accept_delegated) Delegation.offered(self.options.require_pq_auth) else &.{};
+    var credential: [Hello.max_peer_schemes]Hello.SignatureScheme = undefined;
+    const credential_list: []const Hello.SignatureScheme = if (self.options.accept_delegated) Delegation.offered(self.options.peer_schemes, self.options.require_pq_auth, &credential) else &.{};
     var delegated: [Delegation.schemes.len]u16 = undefined;
     for (credential_list, delegated[0..credential_list.len]) |scheme, *slot| slot.* = @backingInt(scheme);
     const dst = try self.reserve(128 + Authorities.wireLength(self.options.certificate_authorities));

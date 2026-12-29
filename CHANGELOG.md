@@ -104,6 +104,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   is for more than eight requests with no `newConnectionIds` between them.
 - A client that a retry request answered holds the ServerHello to that request's suite first of all (RFC 8446 section
   4.1.4), with Encrypted Client Hello as without it: another suite is `error.IllegalParameter`.
+- `peer_schemes` holds for a delegated credential as for a certificate, in both roles: `accept_delegated` lists only the
+  schemes it names, and the credential's own scheme and the delegation's signature are checked by it. With
+  `accept_delegated`, a `peer_schemes` that names none of `tls.delegated_credentials.schemes` is `error.InvalidOptions`.
 
 ## [0.26.0] - 2026-12-25
 

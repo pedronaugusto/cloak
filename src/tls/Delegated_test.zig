@@ -6,6 +6,8 @@ const certificates = @import("../certificates.zig");
 const Duo = @import("../testing/Duo.zig");
 const SessionCache = @import("resumption/SessionCache.zig");
 const TicketKeys = @import("resumption/TicketKeys.zig");
+const ClientHello = @import("handshake/ClientHello.zig");
+const Scheme = @import("handshake/Hello.zig").SignatureScheme;
 const pki = Duo.pki;
 const gpa = std.testing.allocator;
 
@@ -73,8 +75,52 @@ test "delegated credentials: options that cannot hold one are refused" {
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_accept_delegated = true, .client_max = .tls12 }));
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_accept_delegated = true }));
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_accept_delegated = true, .client_auth = .required, .server_max = .tls12 }));
+    // The schemes taken from the peer name one a credential's key may use.
+    const rsae: []const Scheme = &.{.rsa_pss_rsae_sha256};
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_accept_delegated = true, .client_peer_schemes = rsae }));
+    try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .server_accept_delegated = true, .client_auth = .required, .server_peer_schemes = rsae }));
     // A client's own needs its certificate and full verification of the server.
     try expect.failure(error.InvalidOptions, Duo.init(gpa, .{ .client_cert = true, .client_delegated = true, .client_verify_none = true }));
+}
+
+test "delegated credentials: the schemes an end takes from its peer are the ones it lists for credentials" {
+    // Each end's credential key signs ecdsa_p384_sha384, its certificate's ecdsa_p256_sha256.
+    const Case = struct { peer: []const Scheme, listed: []const u8, delegated: bool };
+    for ([_]Case{
+        .{ .peer = &.{ .ed25519, .rsa_pss_rsae_sha256, .ecdsa_p256_sha256 }, .listed = "\x08\x07\x04\x03", .delegated = false },
+        .{ .peer = &.{ .ecdsa_p256_sha256, .ecdsa_p384_sha384 }, .listed = "\x04\x03\x05\x03", .delegated = true },
+    }) |case| {
+        const duo = try Duo.init(gpa, .{ .client_auth = .required, .client_cert = true, .client_delegated = true, .server_accept_delegated = true, .server_peer_schemes = case.peer, .server_delegated = true, .client_accept_delegated = true, .client_peer_schemes = case.peer });
+        defer duo.deinit();
+        try duo.serveClient();
+        const record = duo.client.output();
+        const hello = try ClientHello.parse(record[5..][0..std.mem.readInt(u16, record[3..5], .big)], .stream);
+        try expect.equalSlices(u8, case.listed, hello.delegated.?);
+        try duo.handshake();
+        try expect.equal(case.delegated, duo.client.info().?.delegated_credential);
+        try expect.equal(case.delegated, duo.server.info().?.delegated_credential);
+    }
+}
+
+test "delegated credentials: a credential is checked by the schemes this end takes from its peer" {
+    // One list leaves out the credential key's scheme, the other the delegation's. The peer has
+    // already been offered both.
+    for ([_][]const Scheme{ &.{.ecdsa_p256_sha256}, &.{.ecdsa_p384_sha384} }) |taken| {
+        {
+            const duo = try Duo.init(gpa, .{ .server_delegated = true, .client_accept_delegated = true });
+            defer duo.deinit();
+            try duo.serveClient();
+            duo.client.hs.state.client.options.hello.peer_schemes = taken;
+            try expect.failure(error.IllegalParameter, duo.handshake());
+        }
+        {
+            const duo = try Duo.init(gpa, .{ .client_auth = .required, .client_cert = true, .client_delegated = true, .server_accept_delegated = true });
+            defer duo.deinit();
+            try duo.handshakeUntilServerFlight();
+            duo.server.hs.state.server.options.peer_schemes = taken;
+            try expect.failure(error.IllegalParameter, duo.handshake());
+        }
+    }
 }
 
 test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (delegation: resumption ends with the credential)" {

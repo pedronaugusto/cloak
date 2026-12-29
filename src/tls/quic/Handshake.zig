@@ -59,7 +59,9 @@ pub const Options = struct {
     /// borrowed. None by default; at most 8 KiB on the wire.
     certificate_authorities: []const []const u8 = &.{},
     /// Take a server's delegated credential (RFC 9345): its key proves possession for the
-    /// verified certificate that signed it. TLS 1.3, with full verification.
+    /// verified certificate that signed it. TLS 1.3, with full verification. Its key signs
+    /// under the schemes of `delegated_credentials.schemes` that `peer_schemes` names; a
+    /// `peer_schemes` that names none of them is `error.InvalidOptions`.
     accept_delegated: bool = false,
     /// TLS 1.3 session resumption from a ticket cache (no early data: QUIC 0-RTT is not offered).
     resumption: ?Client.Resumption = null,
@@ -109,7 +111,9 @@ pub const ServerOptions = struct {
     /// among its credentials; borrowed. None by default; at most 8 KiB on the wire.
     certificate_authorities: []const []const u8 = &.{},
     /// Take a client's delegated credential (RFC 9345): TLS 1.3, a client certificate asked for
-    /// and fully verified.
+    /// and fully verified. Its key signs
+    /// under the schemes of `delegated_credentials.schemes` that `peer_schemes` names; a
+    /// `peer_schemes` that names none of them is `error.InvalidOptions`.
     accept_delegated: bool = false,
     /// Session tickets to issue and resume from; tickets never permit 0-RTT.
     tickets: ?*Server.TicketKeys = null,

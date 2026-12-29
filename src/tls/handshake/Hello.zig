@@ -168,7 +168,8 @@ pub const Options = struct {
     /// Certificate decoders a client offers (RFC 8879), TLS 1.3 only.
     certificate_compression: []const *Compression.Codec = &.{},
     /// The client takes a server's delegated credential (RFC 9345), TLS 1.3 only: the hello's
-    /// delegated_credential lists the schemes a credential's key may use.
+    /// delegated_credential lists the schemes a credential's key may use, of those `peer_schemes`
+    /// names; a `peer_schemes` that names none of them is refused.
     accept_delegated: bool = false,
     /// The client asks for the server's SCTs (RFC 6962 section 3.3.1): set by `Client` when its
     /// verification requires Certificate Transparency.
@@ -271,12 +272,16 @@ const schemes_both = schemes12 ++ mldsa_schemes;
 
 /// The schemes a delegated credential's key may use (RFC 9345 section 4): the TLS 1.3
 /// CertificateVerify schemes but rsa_pss_rsae_*, a credential's RSA key never having the
-/// rsaEncryption OID; ML-DSA's alone under a post-quantum authentication policy.
+/// rsaEncryption OID; `credentialSchemes` is what an end lists and takes of them.
 pub const credential_schemes = withoutRsae(&schemes);
 const pq_credential_schemes = withoutRsae(&mldsa_schemes);
 
-pub fn credentialSchemes(require_pq_auth: bool) []const SignatureScheme {
-    return if (require_pq_auth) &pq_credential_schemes else &credential_schemes;
+/// The schemes an end takes from its peer's delegated credential, as its delegated_credential
+/// extension lists them and as the credential is checked: ML-DSA's alone under a post-quantum
+/// authentication policy, and of those the ones the caller's `peer` names (`peerSchemes`). Not
+/// empty when `accept_delegated` passed validation.
+pub fn credentialSchemes(peer: []const SignatureScheme, require_pq_auth: bool, out: *[max_peer_schemes]SignatureScheme) []const SignatureScheme {
+    return peerSchemes(peer, if (require_pq_auth) &pq_credential_schemes else &credential_schemes, out);
 }
 
 fn withoutRsae(comptime from: []const SignatureScheme) [countWithoutRsae(from)]SignatureScheme {
@@ -338,6 +343,7 @@ pub fn validate(options: Options) ValidateError!void {
     if (options.peer_schemes.len != 0) {
         var taken: [max_peer_schemes]SignatureScheme = undefined;
         if (peerSchemes(options.peer_schemes, if (!options.allows12()) verifySchemes(options) else if (options.allows13()) &schemes_both else &schemes12, &taken).len == 0) return error.InvalidOptions;
+        if (options.accept_delegated and credentialSchemes(options.peer_schemes, options.require_pq_auth, &taken).len == 0) return error.InvalidOptions;
     }
     if (options.suites.len == 0 or options.suites.len > std.enums.values(Suite).len or options.groups.len == 0 or options.groups.len > std.enums.values(Group).len or options.alpn.len > 32 or options.parameters.len > 65535) return error.InvalidOptions;
     // The suites, groups and profiles listed are ones cloak speaks: the types are open, so a
@@ -601,15 +607,16 @@ fn leadingOffers(w: *Writer, options: Options, tls13: bool) EncodeError!void {
 /// credential (RFC 9345, TLS 1.3), SCTs (RFC 6962) and a stapled OCSP status (RFC 6066), each
 /// asked for only when policy says so.
 fn evidenceExtensions(w: *Writer, options: Options, tls13: bool) EncodeError!void {
-    if (tls13 and options.accept_delegated) try delegatedExtension(w, options.require_pq_auth);
+    if (tls13 and options.accept_delegated) try delegatedExtension(w, options);
     if (options.request_scts) try extension(w, Messages.signed_certificate_timestamp, "");
     // CertificateStatusRequest: ocsp, no responder IDs, no request extensions.
     if (options.request_ocsp) try extension(w, Messages.status_request, &.{ 1, 0, 0, 0, 0 });
 }
 
-/// delegated_credential (RFC 9345 section 4.1.1): the schemes a credential's key may use.
-fn delegatedExtension(w: *Writer, require_pq_auth: bool) EncodeError!void {
-    const list = credentialSchemes(require_pq_auth);
+/// delegated_credential (RFC 9345 section 4.1.1): the schemes this end takes a credential's key by.
+fn delegatedExtension(w: *Writer, options: Options) EncodeError!void {
+    var taken: [max_peer_schemes]SignatureScheme = undefined;
+    const list = credentialSchemes(options.peer_schemes, options.require_pq_auth, &taken);
     try w.int(u16, Messages.delegated_credential);
     // Bounded by the scheme table.
     try w.int(u16, @intCast(2 + list.len * 2));
