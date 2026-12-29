@@ -131,6 +131,41 @@ test "Wycheproof rsa_oaep_misc, the other sizes" {
     inline for (.{ 1024, 1536, 8192, 2688, 3104, 4032 }) |size| _ = try campaign("rsa_oaep_misc_test.json", size);
 }
 
+/// Below what an encryption erases, in every build mode.
+const painted = 20 * 1024;
+
+noinline fn paint() void {
+    var area: [painted]u8 = undefined;
+    const volatile_area: *volatile [painted]u8 = &area;
+    for (volatile_area) |*byte| byte.* = 0x5c;
+}
+
+/// The longest run of painted bytes still below this frame. Inlined into a test that calls
+/// `@disableInstrumentation()`: a sanitizer's hooks run on the very stack being read.
+inline fn paintLeft() usize {
+    const window: [*]const volatile u8 = @ptrFromInt(@frameAddress() - painted);
+    var longest: usize = 0;
+    var run: usize = 0;
+    for (0..painted) |i| {
+        run = if (window[i] == 0x5c) run + 1 else 0;
+        longest = @max(longest, run);
+    }
+    return longest;
+}
+
+test "an encryption erases the stack below its caller" {
+    @disableInstrumentation();
+    const key = try PrivateKey.parse(gpa, testdata.file("crypto/testdata/rsa2048.der"), .{});
+    defer key.deinit();
+    var info: [PrivateKey.max_public_key_info]u8 = undefined;
+    const public = try C.parsePublicKey(key.publicKeyInfo(&info));
+    const seed: [32]u8 = @splat(1);
+    var out: [encryption.max_ciphertext]u8 = undefined;
+    paint();
+    _ = try encryption.encrypt(public, .{ .oaep = .{ .hash = .sha256, .mgf_hash = .sha256 } }, "message", &seed, &out);
+    try std.testing.expect(paintLeft() < 256);
+}
+
 test "encryption refuses what is not an RSA encryption key, and messages longer than the key carries" {
     const key = try PrivateKey.parse(gpa, testdata.file("crypto/testdata/rsa2048.der"), .{});
     defer key.deinit();

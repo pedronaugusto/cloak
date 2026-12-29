@@ -2,6 +2,8 @@
 //! `crypto/pkcs1.zig`'s and the public operation `crypto/rsa.zig`'s, as signature verification
 //! takes it.
 //! No private operation here: decryption is `PrivateKey.decrypt`'s.
+const std = @import("std");
+const builtin = @import("builtin");
 const aegis = @import("aegis");
 const Secret = aegis.Secret;
 const A = @import("../certificate/Algorithm.zig");
@@ -30,9 +32,17 @@ pub fn seedLength(scheme: A.Encryption) usize {
     };
 }
 
+/// Stack an encryption reaches below its entry, erased when it returns: the message, the seed and
+/// the masks made of it as the hashes and the public operation spill them. A test measures it.
+const stack: usize = if (builtin.optimize == .debug) 128 * 1024 else 24 * 1024;
+
 /// Encrypts `message` to `key` under `scheme`, `seed` exactly `seedLength(scheme)` fresh bytes.
 /// Returns the ciphertext, as long as the modulus, in `out`.
 pub fn encrypt(key: A.PublicKey, scheme: A.Encryption, message: []const u8, seed: []const u8, out: *[max_ciphertext]u8) Error![]const u8 {
+    return aegis.secret.scrubbed(stack, encryptMessage, .{ key, scheme, message, seed, out });
+}
+
+fn encryptMessage(key: A.PublicKey, scheme: A.Encryption, message: []const u8, seed: []const u8, out: *[max_ciphertext]u8) Error![]const u8 {
     @setRuntimeSafety(true);
     const rsa = switch (key) {
         .rsa => |rsa| if (rsa.pss_only) return error.UnsupportedAlgorithm else rsa,
@@ -53,4 +63,20 @@ pub fn encrypt(key: A.PublicKey, scheme: A.Encryption, message: []const u8, seed
         error.OutOfRange => aegis.assert.never("EM's leading byte is zero, so it is below n"),
     };
     return out[0..k];
+}
+
+test "an encryption reaches less stack than the depth that erases it" {
+    // Any odd modulus that is no fingerprinted one does: the operation is the public one.
+    const modulus: [max_ciphertext]u8 = @splat(0xff);
+    const key: A.PublicKey = .{ .rsa = .{ .modulus = &modulus, .exponent = "\x01\x00\x01" } };
+    const seed: [pkcs1.max_digest]u8 = @splat(0x53);
+    var out: [max_ciphertext]u8 = undefined;
+    var reached: usize = 0;
+    for ([_]pkcs1.Hash{ .sha1, .sha256, .sha384, .sha512 }) |hash| {
+        const scheme: A.Encryption = .{ .oaep = .{ .hash = hash, .mgf_hash = hash } };
+        _ = try encrypt(key, scheme, "message", seed[0..seedLength(scheme)], &out);
+        reached = @max(reached, aegis.secret.stackReach(4 * stack, encryptMessage, .{ key, scheme, "message", seed[0..seedLength(scheme)], &out }));
+    }
+    try std.testing.expect(reached != 0);
+    try std.testing.expect(reached < stack);
 }

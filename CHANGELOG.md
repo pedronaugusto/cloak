@@ -122,6 +122,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   post-handshake answer, is `error.UnexpectedRecord`, as any other record there is (RFC 8446 sections 5.1 and 4.6.2).
 - `Limits.control` bounds the control messages and the empty application records that come in a row: only a record with
   data ends the run.
+- `certificates.encryption.encrypt` erases the stack its computation used, where the seed and what it masks were spilled,
+  as `PrivateKey.decrypt` does.
 
 ## [0.26.0] - 2026-12-25
 
