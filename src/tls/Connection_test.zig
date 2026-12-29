@@ -542,6 +542,33 @@ test "F37 catalogue_keyupdate_flood_and_step_budget" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .key_update_flood }, .{}, error.ControlFlood, .unexpected_message);
 }
 
+test "empty application records are taken, and count with the control messages between data" {
+    const P = Pair(.aes_128_gcm_sha256);
+    var buf: [1]u8 = undefined;
+    {
+        const pair = try P.init(std.testing.allocator, .{ .tickets = 0 }, .{ .limits = .{ .control = 4 } });
+        defer pair.deinit();
+        try pair.handshake();
+        // Up to the limit between data, however often.
+        for (0..3) |_| {
+            for (0..4) |_| try pair.peer.send("");
+            try pair.peer.send("x");
+            try expect.equal(@as(usize, 1), try pair.read(&buf));
+        }
+        for (0..5) |_| try pair.peer.send("");
+        try expect.failure(error.ControlFlood, pair.read(&buf));
+        try expect.equal(@as(?Alert, .unexpected_message), pair.conn.diagnostics().alert_sent);
+    }
+    const pair = try P.init(std.testing.allocator, .{ .tickets = 0 }, .{ .limits = .{ .control = 4 } });
+    defer pair.deinit();
+    try pair.handshake();
+    for (0..5) |_| {
+        try pair.peer.keyUpdate(false);
+        try pair.peer.send("");
+    }
+    try expect.failure(error.ControlFlood, pair.read(&buf));
+}
+
 test "compatibility change_cipher_spec is tolerated once and nowhere else" {
     try fails(.aes_128_gcm_sha256, .{ .tamper = .ccs_after_finished }, .{}, error.UnexpectedRecord, .unexpected_message);
 }

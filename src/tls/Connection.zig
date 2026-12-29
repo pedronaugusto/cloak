@@ -57,7 +57,8 @@ pub const Limits = struct {
     bytes: u64 = 1 << 38,
     /// Committed ciphertext awaiting the transport.
     output: usize = 128 * 1024,
-    /// Control messages (tickets, key updates) accepted in a row without application data.
+    /// Control messages (tickets, key updates) and empty application records accepted in a row
+    /// without application data.
     control: usize = 64,
     /// Records processed by one `receive` before it returns.
     step_records: usize = 64,
@@ -1616,7 +1617,8 @@ fn openRecord(self: *Connection) Error!void {
             if (plain.content == .application) {
                 // Nothing comes between a handshake message's fragments (RFC 8446 section 5.1).
                 if (self.phase() != .connected or self.midAuth() or self.message_total != 0 or self.header_have != 0) return error.UnexpectedRecord;
-                self.control_run = 0;
+                // A record of no bytes is legal and gives the caller nothing: it is counted.
+                if (plain.bytes.len != 0) self.control_run = 0 else try self.onControl();
             }
             self.plain_kind = plain.content;
             self.plain_pos = self.offsetOf(plain.bytes);

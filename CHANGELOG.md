@@ -120,6 +120,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   does: the server name sent and the name verified are the same.
 - In TLS 1.3 a `user_canceled` warning between a handshake message's fragments, or between the messages of a client's
   post-handshake answer, is `error.UnexpectedRecord`, as any other record there is (RFC 8446 sections 5.1 and 4.6.2).
+- `Limits.control` bounds the control messages and the empty application records that come in a row: only a record with
+  data ends the run.
 
 ## [0.26.0] - 2026-12-25
 
