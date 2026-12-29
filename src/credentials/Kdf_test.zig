@@ -42,6 +42,12 @@ test "credential KDF PBKDF2-HMAC-SHA512 to 64 bytes matches std's" {
     var theirs: [64]u8 = undefined;
     try std.crypto.pwhash.pbkdf2(&theirs, "passphrase", "NaCl salt", 1000, std.crypto.auth.hmac.sha2.HmacSha512);
     try expect.equalSlices(u8, &theirs, &ours);
+    // How long a password and a salt may be is the caller's to say.
+    const password: [5000]u8 = @splat('p');
+    const salt: [2000]u8 = @splat('s');
+    try Kdf.derive(std.crypto.hash.sha2.Sha512, &ours, &password, &salt, 2);
+    try std.crypto.pwhash.pbkdf2(&theirs, &password, &salt, 2, std.crypto.auth.hmac.sha2.HmacSha512);
+    try expect.equalSlices(u8, &theirs, &ours);
     var too_long: [65]u8 = undefined;
     try expect.failure(error.KdfLimit, Kdf.derive(std.crypto.hash.sha2.Sha512, &too_long, "p", "s", 1));
 }

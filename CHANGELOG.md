@@ -145,6 +145,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - An X25519 key's certificate states no key usage but keyAgreement, alone or with one of encipherOnly and decipherOnly
   (RFC 8410 section 5): `certificates.issue` answers `error.InvalidTemplate` for another, and a verification refuses a
   certificate that states one.
+- `password_bytes` and `salt_bytes`, of `PrivateKey.parse` and of a PKCS#12 file's limits, are the only bounds on a
+  passphrase and a salt: raised past their defaults, they hold for PBES2 and PBMAC1 too.
 
 ## [0.26.0] - 2026-12-25
 

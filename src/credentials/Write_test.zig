@@ -106,6 +106,22 @@ test "a key's armour under a passphrase is read as any other program's" {
     try expectSecret(key, again);
 }
 
+test "a key under a longer passphrase than the default limit opens when the caller raises it" {
+    const key = try p256();
+    defer key.deinit();
+    const long: [5000]u8 = @splat('x');
+    // HMAC takes a key longer than its block by its hash (RFC 2104 section 2), so what is written
+    // under the hash is written under the passphrase.
+    var hashed: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(&long, &hashed, .{});
+    const der = try key.encryptedPkcs8(gpa, io, &hashed, .{ .iterations = rounds });
+    defer gpa.free(der);
+    try expect.failure(error.KdfLimit, PrivateKey.parse(gpa, der, .{ .passphrase = &long }));
+    const again = try PrivateKey.parse(gpa, der, .{ .passphrase = &long, .password_bytes = .literal("8KiB") });
+    defer again.deinit();
+    try expectSecret(key, again);
+}
+
 test "a passphrase that protects nothing, or too few rounds, is refused" {
     const key = try p256();
     defer key.deinit();

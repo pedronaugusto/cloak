@@ -5,10 +5,12 @@ const aegis = @import("aegis");
 pub const DeriveError = error{KdfLimit};
 /// The longest key `derive` makes: SHA-512's output, as PBMAC1 over HMAC-SHA-512 asks.
 pub const max_key = 64;
+/// PBKDF2 (RFC 8018 section 5.2) over HMAC-`Hash`: `out.len` bytes in `rounds` rounds. The password and
+/// the salt are of any length here: the caller has held both, and the rounds, to its own limits.
 pub fn derive(comptime Hash: type, out: []u8, password: []const u8, salt: []const u8, rounds: u32) DeriveError!void {
     @setRuntimeSafety(true);
     const bounded_rounds = aegis.int.Ranged(u32, 1, std.math.maxInt(u32)).init(rounds) catch return error.KdfLimit;
-    if (out.len == 0 or out.len > max_key or password.len > 4096 or salt.len > 1024) return error.KdfLimit;
+    if (out.len == 0 or out.len > max_key) return error.KdfLimit;
     // The password's pads absorbed once: every round costs two compressions, not four.
     var keyed_owner = aegis.Secret(Keyed(Hash)).init(undefined);
     defer keyed_owner.deinit();
