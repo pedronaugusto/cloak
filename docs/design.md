@@ -1878,10 +1878,11 @@ data is one record per datagram (`write`), and what `receive` opened is read in 
   handshake under application keys and only when the agreement allows them (NewConnectionId
   from a peer that takes IDs, RequestConnectionId from one that sends with this end's,
   unexpected_message otherwise); immediate usage switches at once, spares are kept (four, the
-  rest discarded), and a request while the peer's last one is unanswered is
-  too_many_cids_requested. The caller hands IDs out (`newConnectionIds`), since they are its
-  routing keys, sees how many the peer asked for, asks for more and moves to a spare on a new
-  path. Addresses are the caller's: `receivedNewest` says a datagram authenticated a record newer
+  rest discarded). A NewConnectionId names no request, so one that crosses a request is its answer
+  to the peer, which may ask again: a request that comes while another waits takes its place, and
+  more than eight with no NewConnectionId made between them are too_many_cids_requested. The
+  caller hands IDs out (`newConnectionIds`), since they are its routing keys, sees how many the
+  peer asked for, asks for more and moves to a spare on a new path. Addresses are the caller's: `receivedNewest` says a datagram authenticated a record newer
   than any before it, the condition RFC 9146 section 6 sets before following a peer to a new
   address, with the caller's own check that the address answers.
 - Invalid input is dropped, never fatal (RFC 9147 section 4.5.2): a record that fails to

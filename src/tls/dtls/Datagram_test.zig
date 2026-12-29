@@ -1352,7 +1352,32 @@ test "a request for connection IDs is answered by fewer than it asks for, or non
     try carriesData(pair);
 }
 
-test "connection ID messages: only after an agreement that allows them, and a request at a time" {
+test "a request for connection IDs may cross IDs handed out unasked, and the peer may ask again" {
+    // RFC 9147 section 9: nothing ties a NewConnectionId to a request, so the client takes the one
+    // that crossed its request as the answer.
+    const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "client", .server_cid = "server" });
+    defer pair.deinit();
+    try pair.run();
+    pair.settle = true;
+    try pair.client.dtls.requestConnectionIds(2);
+    try pair.server.dtls.newConnectionIds(&.{"spare1"}, .spare);
+    try pair.run();
+    try expect.equal(@as(usize, 1), pair.client.dtls.spareConnectionIds());
+    try expect.equal(@as(u8, 2), pair.server.dtls.connectionIdsRequested());
+    try pair.client.dtls.requestConnectionIds(1);
+    try pair.run();
+    try expect.equal(Datagram.Phase.connected, pair.client.dtls.phase());
+    try expect.equal(Datagram.Phase.connected, pair.server.dtls.phase());
+    // The newest request is the one that waits, and one NewConnectionId answers.
+    try expect.equal(@as(u8, 1), pair.server.dtls.connectionIdsRequested());
+    try pair.server.dtls.newConnectionIds(&.{"spare2"}, .spare);
+    try pair.run();
+    try expect.equal(@as(u8, 0), pair.server.dtls.connectionIdsRequested());
+    try expect.equal(@as(usize, 2), pair.client.dtls.spareConnectionIds());
+    try carriesData(pair);
+}
+
+test "connection ID messages: only after an agreement that allows them, and a bounded run of requests" {
     {
         const pair = try Pair.init(gpa, .{ .client_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .server_suites = &.{.ecdhe_ecdsa_aes_128_gcm_sha256}, .client_cid = "c", .server_cid = "s" });
         defer pair.deinit();
@@ -1375,13 +1400,22 @@ test "connection ID messages: only after an agreement that allows them, and a re
         try expect.equal(@import("../wire/Alert.zig").Alert.unexpected_message, pair.client.dtls.fatal_due.?);
     }
     {
-        // A second request while the first is unanswered ends the association.
+        // Eight requests may wait with no answer between them, and one more ends the association;
+        // an answer begins the count anew. A client that takes no answer into account asks them.
         const pair = try Pair.init(gpa, .{ .client_suites = suites.Suite.tls13_only, .server_suites = suites.Suite.tls13_only, .client_cid = "c", .server_cid = "s" });
         defer pair.deinit();
         try pair.run();
         pair.settle = true;
-        try pair.client.dtls.requestConnectionIds(3);
-        try pair.run();
+        for (0..2) |_| {
+            try pair.server.dtls.newConnectionIds(&.{}, .spare);
+            try pair.run();
+            for (0..8) |_| {
+                pair.client.dtls.cid_request_open = false;
+                try pair.client.dtls.requestConnectionIds(3);
+                try pair.run();
+            }
+            try expect.equal(@as(u8, 3), pair.server.dtls.connectionIdsRequested());
+        }
         pair.client.dtls.cid_request_open = false;
         try pair.client.dtls.requestConnectionIds(3);
         try expect.failure(error.TooManyConnectionIdsRequested, pair.run());

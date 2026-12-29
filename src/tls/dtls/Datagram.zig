@@ -223,7 +223,8 @@ pub const Error = Client.Error || Record.SealError || error{
     /// Connection IDs were not agreed, or not in the direction asked for, or one handed out
     /// differs in length from this end's own (the length its records are parsed by).
     NoConnectionIds,
-    /// The peer asked for connection IDs while its last request was still unanswered.
+    /// The peer asked for connection IDs more than eight times with no NewConnectionId of this
+    /// end's made between them.
     TooManyConnectionIdsRequested,
     /// The peer's connection ID leaves a datagram of this end's MTU no room for a record.
     MtuTooSmall,
@@ -248,6 +249,15 @@ const held_back = 16;
 const max_spare_cids = 4;
 /// A NewConnectionId hands out at most this many.
 pub const max_new_cids = 8;
+/// How many RequestConnectionIds may come with no NewConnectionId of this end made between them.
+/// RFC 9147 section 9 lets a peer ask again only once its request was fulfilled, and has no mark
+/// that ties a NewConnectionId to a request: one sent unasked that crosses a request is its answer
+/// to the peer, which may then ask again, and two wait here. This end keeps one NewConnectionId
+/// unacknowledged at a time, so two is what crossing makes; a peer that acknowledged several while
+/// it waited for a lost message before them takes them together and may ask once for each. Eight
+/// leaves room for that. Only the newest request is kept, so more of them take no memory; past
+/// eight the association ends with too_many_cids_requested, as section 9 allows.
+const max_waiting_requests = 8;
 
 /// A sent message or ChangeCipherSpec, kept until the peer's answer or ACK covers it.
 const Sent = struct {
@@ -435,8 +445,10 @@ received_newest: bool = false,
 spare_cids: [max_spare_cids][Record.max_cid]u8 = undefined,
 spare_cid_lens: [max_spare_cids]u8 = undefined,
 spare_cid_count: u8 = 0,
-/// What the peer's unanswered RequestConnectionId asks for.
+/// What the peer's unanswered RequestConnectionId asks for, the newest where several wait.
 cids_requested: u8 = 0,
+/// RequestConnectionIds since this end last made a NewConnectionId (`max_waiting_requests`).
+cid_requests_waiting: u8 = 0,
 /// This end's RequestConnectionId is unanswered.
 cid_request_open: bool = false,
 
@@ -1670,8 +1682,9 @@ fn onCidMessage(self: *Datagram, kind: u8, body: []const u8, epoch: u64) Error!v
         // The peer sends with this end's connection ID, so this end must have one.
         if (!self.cids_agreed or self.own_cid_len == 0) return error.UnexpectedMessage;
         if (body.len != 1) return error.InvalidLength;
-        // One request at a time: the last one must have been answered.
-        if (self.cids_requested != 0) return error.TooManyConnectionIdsRequested;
+        // One that comes while another waits takes its place: it is what the peer asks for now.
+        if (self.cid_requests_waiting == max_waiting_requests) return error.TooManyConnectionIdsRequested;
+        self.cid_requests_waiting += 1;
         self.cids_requested = body[0];
         return;
     }
@@ -1738,6 +1751,7 @@ pub fn newConnectionIds(self: *Datagram, cids: []const []const u8, usage: Usage)
     try self.queueOwn(.new_cid, self.messageEpoch(), buffer[0 .. at + 1]);
     // The peer's request is answered, whole or not: it may ask again (RFC 9147 section 9).
     self.cids_requested = 0;
+    self.cid_requests_waiting = 0;
 }
 
 /// DTLS 1.3: asks the peer for `count` connection IDs to send with (RFC 9147 section 9); they
@@ -1756,8 +1770,9 @@ pub fn requestConnectionIds(self: *Datagram, count: u8) Error!void {
     self.cid_request_open = true;
 }
 
-/// How many connection IDs the peer's unanswered request asks for; 0 once `newConnectionIds`
-/// answered it, with however many.
+/// How many connection IDs the peer's unanswered request asks for, the newest where a request
+/// crossed a `newConnectionIds` and another followed; 0 once `newConnectionIds` answered, with
+/// however many.
 pub fn connectionIdsRequested(self: *const Datagram) u8 {
     return self.cids_requested;
 }

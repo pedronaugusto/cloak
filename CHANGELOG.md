@@ -37,8 +37,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `certificates.Trust.addDir`, `certificates.Trust.addSystem`). Put each marker on a line of its own and take the
   blanks out of the base64, or write the file anew with `openssl x509` for a certificate and `openssl pkey` for a key.
 - `tls.Session.chooser`, `tls.Session.read_failure_code`, `tls.Session.write_failure_code`, `tls.Session.paused`,
-  `tls.SessionCache.Entry.lasting` and `tls.SessionCache.Fields.lasting` are new fields of cloak's own, each with a
-  default: nothing to change.
+  `tls.dtls.Datagram.cid_requests_waiting`, `tls.SessionCache.Entry.lasting` and `tls.SessionCache.Fields.lasting` are
+  new fields of cloak's own, each with a default: nothing to change.
 
 ### Added
 
@@ -99,6 +99,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `tls.Session.failure` answers `Canceled` for a call canceled with the session left whole only until something fails,
   and then what failed; a canceled transport write, which ends the writing, stays its cause. `tls.Session.readEnd` and
   `tls.Session.writeEnd` each state the cause of their own half.
+- DTLS 1.3: connection-ID messages may cross. A peer that takes a `newConnectionIds` for the answer to a request it had
+  on its way may ask again, and `connectionIdsRequested` is what it asked for last. `error.TooManyConnectionIdsRequested`
+  is for more than eight requests with no `newConnectionIds` between them.
 
 ## [0.26.0] - 2026-12-25
 
