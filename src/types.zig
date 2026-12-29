@@ -143,7 +143,8 @@ pub const AnchorPolicy = struct {
     check_validity: bool = false,
     server: bool = true,
     client: bool = true,
-    /// DER nameConstraints; empty adds no constraints to those in the certificate.
+    /// DER nameConstraints; empty adds no constraints to those in the certificate. They hold for the
+    /// certificates below the anchor: a leaf that is itself the anchor is trusted under the names it has.
     name_constraints: []const u8 = &.{},
     required_policies: []const []const u8 = &.{},
 };
