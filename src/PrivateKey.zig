@@ -91,11 +91,11 @@ pub const Components = union(enum) {
 
 pub const ComponentsError = std.mem.Allocator.Error || error{ InvalidKey, UnsupportedKey };
 
-pub fn fromComponents(gpa: std.mem.Allocator, components: Components) ComponentsError!PrivateKey {
-    return aegis.secret.scrubbed(parse_stack, buildKey, .{ gpa, components });
+pub fn fromComponents(gpa: std.mem.Allocator, numbers: Components) ComponentsError!PrivateKey {
+    return aegis.secret.scrubbed(parse_stack, buildKey, .{ gpa, numbers });
 }
 
-fn buildKey(gpa: std.mem.Allocator, components: Components) ComponentsError!PrivateKey {
+fn buildKey(gpa: std.mem.Allocator, numbers: Components) ComponentsError!PrivateKey {
     @setRuntimeSafety(true);
     const Build = struct {
         fn run(c: struct { std.mem.Allocator, Components }, state: *State) error{ InvalidKey, UnsupportedKey }!void {
@@ -114,7 +114,70 @@ fn buildKey(gpa: std.mem.Allocator, components: Components) ComponentsError!Priv
             };
         }
     };
-    return .{ .state = try .createInPlace(gpa, .{ gpa, components }, Build.run) };
+    return .{ .state = try .createInPlace(gpa, .{ gpa, numbers }, Build.run) };
+}
+
+/// A key's numbers, copied out of it: `numbers` borrows from the storage held here, which holds
+/// secrets and is erased by `deinit`. Release it as soon as the numbers are written.
+pub const OwnedComponents = struct {
+    numbers: Components,
+    /// Private: every number, one after another.
+    storage: aegis.SecretBytes,
+
+    /// `gpa` is the allocator `components` was given.
+    pub fn deinit(owned: *OwnedComponents, gpa: std.mem.Allocator) void {
+        @setRuntimeSafety(true);
+        owned.storage.deinit(gpa);
+        owned.* = undefined;
+    }
+};
+
+/// `UnsupportedKey`: an ML-DSA key read in its expanded form, which does not give the seed.
+pub const OwnedComponentsError = std.mem.Allocator.Error || error{UnsupportedKey};
+
+/// The key's numbers, as a JWK or another format writes them: what `fromComponents` builds the same
+/// key from, each public half given. For a format cloak does not write; `pkcs8` and
+/// `encryptedPkcs8` write the key whole.
+pub fn components(key: PrivateKey, gpa: std.mem.Allocator) OwnedComponentsError!OwnedComponents {
+    return aegis.secret.scrubbed(sign_stack, copyComponents, .{ key, gpa });
+}
+
+fn copyComponents(key: PrivateKey, gpa: std.mem.Allocator) OwnedComponentsError!OwnedComponents {
+    @setRuntimeSafety(true);
+    var rsa_owner: Secret(Rsa.Numbers) = .init(undefined);
+    defer rsa_owner.deinit();
+    var parts: [8][]const u8 = @splat("");
+    const material = key.state.get().material.expose();
+    switch (material.*) {
+        .rsa => |*rsa| {
+            const numbers = rsa_owner.exposeMut();
+            numbers.of(rsa);
+            parts = numbers.slices();
+        },
+        inline .p256, .p384, .p521, .x25519 => |*pair| parts[0..2].* = .{ &pair.secret, &pair.public },
+        .ed25519 => |*pair| parts[0..2].* = .{ pair.secret[0..32], pair.public() },
+        .mldsa => |*k| parts[0..2].* = .{ if (k.seed) |*seed| seed else return error.UnsupportedKey, k.publicKey() },
+    }
+    var length: usize = 0;
+    for (parts) |part| length += part.len; // safe: eight numbers of one key, 512 bytes each at most, or a seed and a public key
+    var storage: aegis.SecretBytes = try .initLength(gpa, length);
+    errdefer storage.deinit(gpa);
+    var left = storage.exposeMut();
+    for (&parts) |*part| {
+        @memcpy(left[0..part.len], part.*);
+        part.* = left[0..part.len];
+        left = left[part.len..];
+    }
+    const d, const public = parts[0..2].*;
+    return .{ .storage = storage, .numbers = switch (material.*) {
+        .rsa => .{ .rsa = .{ .n = parts[0], .e = parts[1], .d = parts[2], .p = parts[3], .q = parts[4], .dp = parts[5], .dq = parts[6], .qi = parts[7] } },
+        .p256 => .{ .ec = .{ .curve = .p256, .d = d, .public = public } },
+        .p384 => .{ .ec = .{ .curve = .p384, .d = d, .public = public } },
+        .p521 => .{ .ec = .{ .curve = .p521, .d = d, .public = public } },
+        .ed25519 => .{ .ed25519 = .{ .seed = d, .public = public } },
+        .x25519 => .{ .x25519 = .{ .d = d, .public = public } },
+        .mldsa => |*k| .{ .mldsa = .{ .level = k.level, .seed = d, .public = public } },
+    } };
 }
 
 /// The kinds of key `generate` makes. An X25519 key only agrees (`agree`): an ephemeral key for

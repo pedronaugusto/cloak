@@ -79,6 +79,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `cms.sign` signs content as one `Identity` or several, embedded or detached: SHA-2 by each key's strength, the
   certificate bound by `signingCertificateV2`, named by issuer and serial number or by key identifier, and the time the
   signer states when given. Each signature is verified before the result is returned.
+- `PrivateKey.components` gives a key's numbers back, as a JWK writes them and `PrivateKey.fromComponents` takes them, in
+  memory erased when it is released (`PrivateKey.OwnedComponents`). An ML-DSA key read without its seed has none.
 - `PrivateKey.defaultAlgorithm` is the signature algorithm a key is used with when none is named.
 
 ### Changed

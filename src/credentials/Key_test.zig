@@ -405,6 +405,36 @@ test "private keys from their components: the same key as parsed, and every chec
     try expect.failure(error.InvalidKey, PrivateKey.fromComponents(gpa, .{ .ed25519 = .{ .seed = seed[1..] } }));
 }
 
+test "a key's numbers build the same key again, for every kind; an expanded ML-DSA key without its seed has none" {
+    @setRuntimeSafety(true);
+    const gpa = std.testing.allocator;
+    for ([_]PrivateKey.Kind{ .p256, .p384, .p521, .ed25519, .x25519, .mldsa44, .mldsa65, .mldsa87, .{ .rsa = .@"2048" } }) |kind| {
+        const key = try PrivateKey.generate(gpa, std.testing.io, kind);
+        defer key.deinit();
+        var owned = try key.components(gpa);
+        defer owned.deinit(gpa);
+        // Every number given goes through the checks of `fromComponents`, the public half compared.
+        const again = try PrivateKey.fromComponents(gpa, owned.numbers);
+        defer again.deinit();
+        var before = try key.pkcs8(gpa);
+        defer before.deinit(gpa);
+        var after = try again.pkcs8(gpa);
+        defer after.deinit(gpa);
+        try expect.equalSlices(u8, before.expose(), after.expose());
+    }
+    const expanded = try PrivateKey.parse(gpa, testdata.file("credentials/testdata/mldsa87.expanded.pem"), .{});
+    defer expanded.deinit();
+    try expect.failure(error.UnsupportedKey, expanded.components(gpa));
+    const small = try PrivateKey.generate(gpa, std.testing.io, .p521);
+    defer small.deinit();
+    try std.testing.checkAllAllocationFailures(gpa, struct {
+        fn run(failing: std.mem.Allocator, key: PrivateKey) !void {
+            var owned = try key.components(failing);
+            owned.deinit(failing);
+        }
+    }.run, .{small});
+}
+
 test "P-521 private keys: SEC 1 and PKCS#8 read to one key, its SubjectPublicKeyInfo OpenSSL's, its components checked" {
     @setRuntimeSafety(true);
     const certificate = @import("../certificate.zig");

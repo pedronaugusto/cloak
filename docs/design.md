@@ -225,6 +225,8 @@ both routes check the scalar's range, derive the public half and compare it when
 that RSA's numbers agree (n = pq, the exponents and CRT values) and are minimal. An RSA key needs
 all eight: the private operation is CRT's, and a JWK with d alone (or more than two primes) is
 refused by its reader. The build runs in a scrubbed frame like a parse.
+The same numbers come back out by `PrivateKey.components`, for a caller that writes a JWK: all in one
+allocation, erased when it is released, since what they are copied from stays shared by the key.
 
 An RSA modulus with the ROCA fingerprint (CVE-2017-15361: Infineon's library made primes that
 anyone factors from the public key) is refused wherever cloak takes an RSA key: a certificate's
