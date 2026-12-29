@@ -603,8 +603,8 @@ test "a signature cloak makes is OpenSSL's, byte for byte" {
     defer key.deinit();
     const signer = try Identity.init(gpa, &.{testdata.file(openssl ++ "ed25519.der")}, key, .{});
     defer signer.deinit();
-    // 2026-12-28T19:25:41Z.
-    const der = try cms.sign(gpa, io, openssl_content, &.{.{ .identity = signer }}, .{ .time = instant(1_798_485_941) });
+    // 2026-12-28T19:59:00Z.
+    const der = try cms.sign(gpa, io, openssl_content, &.{.{ .identity = signer }}, .{ .time = instant(1_798_487_940) });
     defer gpa.free(der);
     try expect.equalSlices(u8, ed25519_signed, der);
 }

@@ -205,7 +205,7 @@ pub fn provideParameters(self: Machine, accept: bool) Error!void {
 /// none was.
 pub fn peerLeaf(self: Machine) []const u8 {
     return switch (self.state) {
-        inline else => |m| m.peer_leaf,
+        inline else => |m| if (m.peer) |kept| kept.leaf() orelse "" else "",
     };
 }
 
@@ -213,7 +213,7 @@ pub fn peerLeaf(self: Machine) []const u8 {
 /// (`Connection.peerChain`); null when none were kept.
 pub fn peerChain(self: Machine) ?PeerChain.View {
     return switch (self.state) {
-        inline else => |m| if (m.peer_chain) |chain| chain.view() else null,
+        inline else => |m| if (m.peer) |kept| kept.view() else null,
     };
 }
 

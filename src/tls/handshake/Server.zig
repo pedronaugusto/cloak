@@ -284,11 +284,10 @@ post_auth: ?*PostAuth = null,
 /// The client proved possession with its delegated credential.
 delegated_used: bool = false,
 peer_certificate: bool = false,
-/// The client's leaf certificate, kept once its chain passed and its key signed; owned, freed
-/// at deinit. Empty when none was proved, for a raw key, and on resumption.
-peer_leaf: []u8 = &.{},
-/// The client's certificates and the path verified, kept as `peer_leaf` is, with `keep_peer_chain`.
-peer_chain: ?PeerChain = null,
+/// What is kept of the client's certificates (`keep_peer_leaf`, `keep_peer_chain`), once its chain
+/// passed and its key signed; owned, freed at deinit. Null when none was proved, for a raw key, and on
+/// resumption.
+peer: ?*PeerChain = null,
 established: bool = false,
 retried: bool = false,
 /// The ClientHello is final (not answered by a retry request): the client may send nothing more
@@ -345,9 +344,9 @@ pub const Scratch = struct {
     retry_group: ?Group = null,
     chain: [Messages.max_certificates][]const u8 = undefined,
     chain_len: usize = 0,
-    /// The peer's chain and its verified path, copied as the verdict came, for `peer_chain` once its
+    /// The peer's chain and its verified path, copied as the verdict came, for `peer` once its
     /// key signs.
-    peer_chain: ?PeerChain = null,
+    peer_chain: ?*PeerChain = null,
     sign_content: aegis.Secret([Messages.max_signed]u8) = .init(@splat(0)),
     sign_content_len: u8 = 0,
     /// Fresh noise for the hedged signature, when the credential's key signs here.
@@ -524,8 +523,7 @@ pub fn deinit(self: *Server) void {
     self.wipe();
     releaseCredentials(gpa, self.options.credentials);
     if (self.post_auth) |post| post.deinit();
-    if (self.peer_leaf.len != 0) gpa.free(self.peer_leaf);
-    PeerChain.release(gpa, &self.peer_chain);
+    PeerChain.release(gpa, &self.peer);
     self.* = undefined;
     gpa.destroy(self);
 }
@@ -697,7 +695,7 @@ pub fn provideVerification(self: *Server, token: types.Token, receipt: *const ty
         const pq = self.options.require_pq_auth;
         scratch.delegated_key = try Delegation.check(self.gpa, view, scratch.chain[0], .client, types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw(), Hello.verifySchemes(.{ .require_pq_auth = pq }), Delegation.offered(pq));
     }
-    if (self.options.keep_peer_chain) scratch.peer_chain = try .init(self.gpa, scratch.chain[0..scratch.chain_len], receipt.path);
+    if (self.options.keep_peer_chain) scratch.peer_chain = try PeerChain.init(self.gpa, .{ .leaf = self.options.keep_peer_leaf, .chain = true }, scratch.chain[0..scratch.chain_len], receipt.path);
     try self.state.advance(.verify_chain, if (self.version == .tls12) .initial else .handshake, .chain, true);
     self.authenticated = true;
     // Tickets of this session authenticate the client no longer than the verdict, nor than the
@@ -1864,8 +1862,7 @@ fn onCertificateVerify(self: *Server, msg: []const u8, epoch: Epoch, boundary: b
     self.peer_scheme = @fromBackingInt(parsed.scheme);
     try self.state.advance(.certificate_verify, epoch, .possession, boundary);
     try scratch.transcripts.commit(msg);
-    if (self.options.keep_peer_leaf) try Possession.keepLeaf(self.gpa, &self.peer_leaf, scratch.chain[0], scratch.peer_raw);
-    if (self.options.keep_peer_chain) try PeerChain.prove(self.gpa, &self.peer_chain, &scratch.peer_chain, scratch.chain[0..scratch.chain_len], scratch.peer_raw);
+    try PeerChain.prove(self.gpa, .{ .leaf = self.options.keep_peer_leaf, .chain = self.options.keep_peer_chain }, &self.peer, &scratch.peer_chain, scratch.chain[0..scratch.chain_len], scratch.peer_raw);
     self.peer_certificate = true;
 }
 
@@ -1888,8 +1885,7 @@ fn onFinished(self: *Server, msg: []const u8, epoch: Epoch, boundary: bool) Clie
             // Every later exchange starts from the transcript through this Finished.
             if (self.options.post_handshake_auth and scratch.post_auth_offered) {
                 self.post_auth = try PostAuth.init(self.gpa, .server, tag, &scratch.transcripts, scratch.client_type == .raw_public_key, self.options.require_pq_auth, self.options.peer_schemes, self.options.certificate_authorities);
-                self.post_auth.?.keep_leaf = self.options.keep_peer_leaf;
-                self.post_auth.?.keep_chain = self.options.keep_peer_chain;
+                self.post_auth.?.keep = .{ .leaf = self.options.keep_peer_leaf, .chain = self.options.keep_peer_chain };
             }
         },
     }

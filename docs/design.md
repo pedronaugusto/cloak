@@ -1083,7 +1083,7 @@ root, or is verified through a cross-signed one), and only the second is what tr
 empty where no path was verified (`.none`, a pinned leaf key), and there is no chain for a raw key.
 Both are kept only once the peer's CertificateVerify proved the leaf's key, as `peerLeaf` is, and
 replaced by a post-handshake answer that proves another; a resumed session has none, since none was
-presented. They are copies in one allocation the connection owns, off by default: it is a chain's
+presented. They are copies the connection owns, held by one pointer, off by default: it is a chain's
 bytes twice for the life of the connection. QUIC and DTLS have it as the stream does.
 
 ## TLS 1.3 resumption

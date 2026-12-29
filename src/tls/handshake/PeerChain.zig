@@ -1,5 +1,6 @@
-//! A peer's certificates kept past the handshake (`keep_peer_chain`): what it presented and the path
-//! the verifier accepted, copied into one allocation of the connection's.
+//! A peer's certificates kept past the handshake: its leaf (`keep_peer_leaf`), and what it presented
+//! with the path the verifier accepted (`keep_peer_chain`). The connection's own copy, held by one
+//! pointer: a connection that keeps nothing pays that pointer.
 const std = @import("std");
 const aegis = @import("aegis");
 
@@ -15,59 +16,78 @@ pub const View = struct {
     verified: []const []const u8,
 };
 
-/// Private: the entries of both lists, then the bytes they point at.
-storage: []align(@alignOf([]const u8)) u8,
-/// Private: how many entries each list has.
-presented: u32,
-verified: u32,
+/// What a connection is asked to keep of its peer.
+pub const Keep = struct {
+    leaf: bool,
+    chain: bool,
 
-/// A copy of both; the peer's limits and the receipt's bound them.
-pub fn init(gpa: std.mem.Allocator, presented: []const []const u8, verified: []const []const u8) std.mem.Allocator.Error!PeerChain {
+    pub fn any(keep: Keep) bool {
+        return keep.leaf or keep.chain;
+    }
+};
+
+/// Private: what was presented, then the verified path, each entry a part of `bytes`.
+entries: [][]const u8,
+/// Private.
+bytes: []u8,
+/// Private: how many of the entries were presented.
+presented: usize,
+/// Private.
+keep: Keep,
+
+/// A copy of what `keep` asks for: of the leaf alone, the first presented, or of both lists. The
+/// peer's limits and the receipt's bound them.
+pub fn init(gpa: std.mem.Allocator, keep: Keep, presented: []const []const u8, verified: []const []const u8) std.mem.Allocator.Error!*PeerChain {
     @setRuntimeSafety(true);
-    // At most `Messages.max_certificates` presented and a receipt's depth verified.
-    if (presented.len > std.math.maxInt(u16) or verified.len > std.math.maxInt(u16)) return error.OutOfMemory;
-    const table = (presented.len + verified.len) * @sizeOf([]const u8);
-    var size = aegis.int.Checked(usize).init(table);
-    for ([_][]const []const u8{ presented, verified }) |list| for (list) |der| {
+    aegis.assert.invariant(presented.len != 0, "a peer that proved a certificate presented it");
+    const lists: [2][]const []const u8 = if (keep.chain) .{ presented, verified } else .{ presented[0..1], &.{} };
+    var size = aegis.int.Checked(usize).init(0);
+    for (lists) |list| for (list) |der| {
         size = size.add(der.len) catch return error.OutOfMemory;
     };
-    const storage = try gpa.alignedAlloc(u8, .of([]const u8), size.raw());
-    // safe: the storage is aligned for the entries, and `table` is a whole number of them.
-    const entries: [][]const u8 = @ptrCast(storage[0..table]);
-    var at = table;
-    for ([_][]const []const u8{ presented, verified }, [_]usize{ 0, presented.len }) |list, first| for (list, entries[first..][0..list.len]) |der, *entry| {
-        entry.* = storage[at..][0..der.len];
-        @memcpy(storage[at..][0..der.len], der);
-        at += der.len;
+    const chain = try gpa.create(PeerChain);
+    errdefer gpa.destroy(chain);
+    const entries = try gpa.alloc([]const u8, lists[0].len + lists[1].len);
+    errdefer gpa.free(entries);
+    chain.* = .{ .entries = entries, .bytes = try gpa.alloc(u8, size.raw()), .presented = lists[0].len, .keep = keep };
+    var left = chain.bytes;
+    for (lists, [_]usize{ 0, lists[0].len }) |list, first| for (list, entries[first..][0..list.len]) |der, *entry| {
+        @memcpy(left[0..der.len], der);
+        entry.* = left[0..der.len];
+        left = left[der.len..];
     };
-    // Both were held to a u16 above.
-    return .{ .storage = storage, .presented = @intCast(presented.len), .verified = @intCast(verified.len) };
+    return chain;
 }
 
-/// Both lists, valid until `deinit`.
-pub fn view(chain: PeerChain) View {
-    // safe: `init` laid the entries at the start of the storage, which is aligned for them.
-    const entries: [*]const []const u8 = @ptrCast(chain.storage.ptr);
-    return .{ .presented = entries[0..chain.presented], .verified = entries[chain.presented..][0..chain.verified] };
+/// The peer's leaf, where it was asked for; valid until `deinit`.
+pub fn leaf(chain: *const PeerChain) ?[]const u8 {
+    return if (chain.keep.leaf) chain.entries[0] else null;
+}
+
+/// Both lists, where they were asked for; valid until `deinit`.
+pub fn view(chain: *const PeerChain) ?View {
+    if (!chain.keep.chain) return null;
+    return .{ .presented = chain.entries[0..chain.presented], .verified = chain.entries[chain.presented..] };
 }
 
 pub fn deinit(chain: *PeerChain, gpa: std.mem.Allocator) void {
-    gpa.free(chain.storage);
-    chain.* = undefined;
+    gpa.free(chain.bytes);
+    gpa.free(chain.entries);
+    gpa.destroy(chain);
 }
 
 /// Releases the chain `kept` holds, when it holds one.
-pub fn release(gpa: std.mem.Allocator, kept: *?PeerChain) void {
-    if (kept.*) |*chain| chain.deinit(gpa);
+pub fn release(gpa: std.mem.Allocator, kept: *?*PeerChain) void {
+    if (kept.*) |chain| chain.deinit(gpa);
     kept.* = null;
 }
 
 /// The peer's leaf signed: `candidate`, made when its path was verified, is what `kept` holds from
-/// now on; with none (no path was checked) `presented` alone. A raw public key (RFC 7250) is no
-/// certificate, and keeps none.
-pub fn prove(gpa: std.mem.Allocator, kept: *?PeerChain, candidate: *?PeerChain, presented: []const []const u8, raw: bool) std.mem.Allocator.Error!void {
-    if (raw) return;
-    const proved = candidate.* orelse try init(gpa, presented, &.{});
+/// now on; with none (no path was checked, or the leaf alone is asked for) what `keep` asks of
+/// `presented`. A raw public key (RFC 7250) is no certificate, and keeps none.
+pub fn prove(gpa: std.mem.Allocator, keep: Keep, kept: *?*PeerChain, candidate: *?*PeerChain, presented: []const []const u8, raw: bool) std.mem.Allocator.Error!void {
+    if (raw or !keep.any()) return;
+    const proved = candidate.* orelse try init(gpa, keep, presented, &.{});
     candidate.* = null;
     release(gpa, kept);
     kept.* = proved;
@@ -77,20 +97,29 @@ test "a peer's chain is one copy of both lists, in their order, and frees what i
     const expect = @import("shakedown").expect;
     try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
         fn run(gpa: std.mem.Allocator) !void {
-            var kept: ?PeerChain = null;
+            var kept: ?*PeerChain = null;
             defer release(gpa, &kept);
-            var candidate: ?PeerChain = try init(gpa, &.{ "leaf", "extra", "middle" }, &.{ "leaf", "middle", "root" });
+            const both: Keep = .{ .leaf = true, .chain = true };
+            var candidate: ?*PeerChain = try init(gpa, both, &.{ "leaf", "extra", "middle" }, &.{ "leaf", "middle", "root" });
             defer release(gpa, &candidate);
-            try prove(gpa, &kept, &candidate, &.{"unused"}, false);
+            try prove(gpa, both, &kept, &candidate, &.{"unused"}, false);
             try std.testing.expect(candidate == null);
-            for ([_][]const u8{ "leaf", "extra", "middle" }, kept.?.view().presented) |want, got| try expect.equalSlices(u8, want, got);
-            for ([_][]const u8{ "leaf", "middle", "root" }, kept.?.view().verified) |want, got| try expect.equalSlices(u8, want, got);
+            for ([_][]const u8{ "leaf", "extra", "middle" }, kept.?.view().?.presented) |want, got| try expect.equalSlices(u8, want, got);
+            for ([_][]const u8{ "leaf", "middle", "root" }, kept.?.view().?.verified) |want, got| try expect.equalSlices(u8, want, got);
             // Another proof without a path replaces it, and a raw key leaves it.
-            try prove(gpa, &kept, &candidate, &.{"second"}, false);
-            try prove(gpa, &kept, &candidate, &.{"key"}, true);
-            try expect.equal(@as(usize, 0), kept.?.view().verified.len);
-            try expect.equal(@as(usize, 1), kept.?.view().presented.len);
-            try expect.equalSlices(u8, "second", kept.?.view().presented[0]);
+            try prove(gpa, both, &kept, &candidate, &.{"second"}, false);
+            try prove(gpa, both, &kept, &candidate, &.{"key"}, true);
+            try expect.equal(@as(usize, 0), kept.?.view().?.verified.len);
+            try expect.equal(@as(usize, 1), kept.?.view().?.presented.len);
+            try expect.equalSlices(u8, "second", kept.?.view().?.presented[0]);
+            try expect.equalSlices(u8, "second", kept.?.leaf().?);
+            // One alone is one alone.
+            try prove(gpa, .{ .leaf = true, .chain = false }, &kept, &candidate, &.{ "third", "extra" }, false);
+            try expect.equalSlices(u8, "third", kept.?.leaf().?);
+            try std.testing.expect(kept.?.view() == null);
+            try prove(gpa, .{ .leaf = false, .chain = true }, &kept, &candidate, &.{ "fourth", "extra" }, false);
+            try std.testing.expect(kept.?.leaf() == null);
+            try expect.equal(@as(usize, 2), kept.?.view().?.presented.len);
         }
     }.run, .{});
 }

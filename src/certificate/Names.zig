@@ -215,7 +215,8 @@ const Characters = struct {
             else => utf8: {
                 const n = std.unicode.utf8ByteSequenceLength(left[0]) catch return error.NotText;
                 if (n > left.len) return error.NotText;
-                break :utf8 .{ n, std.unicode.utf8Decode(left[0..n]) catch return error.NotText };
+                var text = (std.unicode.Utf8View.init(left[0..n]) catch return error.NotText).iterator();
+                break :utf8 .{ n, text.nextCodepoint().? }; // safe: n bytes, one character
             },
         };
         const n, const c = step;

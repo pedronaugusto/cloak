@@ -104,15 +104,11 @@ authorities: []const []const u8,
 requests: u64 = 0,
 /// The outcome, one cell so either half reads a generation with its own verdict.
 outcome: aegis.Atomic(Packed) = .init(.none),
-/// Server: the leaf certificate of the last answer that proved one, set as its exchange settles
-/// and before its outcome is published; owned, replaced by the next such answer. Kept only with
-/// `keep_leaf` (the server's `keep_peer_leaf`).
-leaf: []u8 = &.{},
-keep_leaf: bool = false,
-/// Server: the chain and the verified path of the same answer, with `keep_chain` (the server's
-/// `keep_peer_chain`).
-chain: ?PeerChain = null,
-keep_chain: bool = false,
+/// Server: what `keep` asks for (the server's `keep_peer_leaf` and `keep_peer_chain`) of the last
+/// answer that proved a certificate, set as its exchange settles and before its outcome is published;
+/// owned, replaced by the next such answer.
+proved: ?*PeerChain = null,
+keep: PeerChain.Keep = .{ .leaf = false, .chain = false },
 
 pub const Exchange = struct {
     transcript: aegis.Secret(Transcripts.Selected),
@@ -139,12 +135,10 @@ pub const Exchange = struct {
     /// CertificateVerify parses nothing again. Null where no chain was verified.
     leaf_key: ?certificates.certificate.PublicKey = null,
     now: ?std.Io.Timestamp = null,
-    /// Server: the leaf's copy once its key signed, kept by `settled`.
-    leaf: []u8 = &.{},
     /// Server: the chain and its verified path, copied as the verdict came, and once the key signed
-    /// kept by `settled`.
-    candidate: ?PeerChain = null,
-    peer_chain: ?PeerChain = null,
+    /// what is kept by `settled`.
+    candidate: ?*PeerChain = null,
+    proved: ?*PeerChain = null,
     /// The client presented a certificate (client); the server's policy authenticated it.
     presented: bool = false,
     authenticated: bool = false,
@@ -173,8 +167,7 @@ pub fn init(gpa: std.mem.Allocator, role: Role, suite: Suite13, transcript: *con
 pub fn deinit(self: *PostAuth) void {
     const gpa = self.gpa;
     self.endExchange();
-    if (self.leaf.len != 0) gpa.free(self.leaf);
-    PeerChain.release(gpa, &self.chain);
+    PeerChain.release(gpa, &self.proved);
     // The transcript is the only secret kept between exchanges; the leaf is the certificate
     // handed to the caller.
     self.base.deinit();
@@ -214,13 +207,13 @@ const Packed = enum(usize) {
 /// The leaf of the last settled answer that proved one, after its outcome; null when none has.
 pub fn latestLeaf(self: *const PostAuth) ?[]const u8 {
     if (self.outcome.load(.acquire) == .none) return null;
-    return if (self.leaf.len == 0) null else self.leaf;
+    return if (self.proved) |kept| kept.leaf() else null;
 }
 
 /// The chain of the last settled answer that proved one, as `latestLeaf`.
 pub fn latestChain(self: *const PostAuth) ?PeerChain.View {
     if (self.outcome.load(.acquire) == .none) return null;
-    return if (self.chain) |chain| chain.view() else null;
+    return if (self.proved) |kept| kept.view() else null;
 }
 
 fn record(self: *PostAuth, authenticated: bool) void {
@@ -240,9 +233,8 @@ fn endExchange(self: *PostAuth) void {
     const ex = self.exchange orelse return;
     ex.flight.free(self.gpa);
     ex.held.free(self.gpa);
-    if (ex.leaf.len != 0) self.gpa.free(ex.leaf);
     PeerChain.release(self.gpa, &ex.candidate);
-    PeerChain.release(self.gpa, &ex.peer_chain);
+    PeerChain.release(self.gpa, &ex.proved);
     ex.transcript.deinit();
     ex.sign_content.deinit();
     ex.digest.deinit();
@@ -538,7 +530,7 @@ pub fn provideVerification(self: *PostAuth, token: types.Token, receipt: *const 
     const ex = self.exchange.?;
     ex.leaf_key = try Possession.signer(ex.chain[0]) orelse return error.KeyUsage;
     if (policy.require_pq_auth and !Possession.postQuantumPath(receipt.path)) return error.PqAuthenticationRequired;
-    if (self.keep_chain) ex.candidate = try .init(self.gpa, ex.chain[0..ex.chain_len], receipt.path);
+    if (self.keep.chain) ex.candidate = try PeerChain.init(self.gpa, self.keep, ex.chain[0..ex.chain_len], receipt.path);
     self.need = .none;
     return self.chainVerified(true);
 }
@@ -561,8 +553,7 @@ pub fn onCertificateVerify(self: *PostAuth, msg: []const u8) Error!void {
     try Possession.verifyKey(parsed.scheme, Hello.peerSchemes(self.peer, Hello.verifySchemes(.{ .require_pq_auth = self.pq_only }), &taken), ex.leaf_key orelse try Possession.peerKey(ex.chain[0], self.raw_client), content, parsed.signature);
     self.advanceServer(.certificate_verify);
     try ex.transcript.exposeMut().commit(msg);
-    if (self.keep_leaf) try Possession.keepLeaf(self.gpa, &ex.leaf, ex.chain[0], self.raw_client);
-    if (self.keep_chain) try PeerChain.prove(self.gpa, &ex.peer_chain, &ex.candidate, ex.chain[0..ex.chain_len], self.raw_client);
+    try PeerChain.prove(self.gpa, self.keep, &ex.proved, &ex.candidate, ex.chain[0..ex.chain_len], self.raw_client);
 }
 
 /// The client's Finished: the record layer checks it under the keys it came under
@@ -595,15 +586,10 @@ pub fn settled(self: *PostAuth) void {
     aegis.assert.invariant(self.machine.server.current() == .checking, "a checked Finished settles its exchange");
     const ex = self.exchange.?;
     const authenticated = ex.authenticated;
-    if (ex.leaf.len != 0) {
-        if (self.leaf.len != 0) self.gpa.free(self.leaf);
-        self.leaf = ex.leaf;
-        ex.leaf = &.{};
-    }
-    if (ex.peer_chain) |proved| {
-        PeerChain.release(self.gpa, &self.chain);
-        self.chain = proved;
-        ex.peer_chain = null;
+    if (ex.proved) |proved| {
+        PeerChain.release(self.gpa, &self.proved);
+        self.proved = proved;
+        ex.proved = null;
     }
     self.endExchange();
     self.advanceServer(.settle);

@@ -257,18 +257,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Duo {
     }
     self.raw_identity = if (options.server_raw != .none) try certificates.Identity.initRawKey(gpa, (try certificates.certificate.parse(leaf, .{})).spki, key, .{}) else null;
     errdefer if (self.raw_identity) |raw| raw.deinit();
-    self.auth = null;
-    if (options.client_cert) {
-        const client_key = try certificates.PrivateKey.parse(gpa, if (options.client_server_eku or options.client_no_signature) pki.p256_pem else if (options.client_mldsa) pki.client_mldsa65_pem else if (options.client_ed25519) pki.client_ed25519_pem else pki.client_pem, .{});
-        defer client_key.deinit();
-        const chain: []const []const u8 = if (options.client_server_eku) &.{ pki.p256, pki.ca } else if (options.client_no_signature) &.{ pki.dc_no_signature, pki.dc_ca } else if (options.client_mldsa) &.{ pki.client_mldsa65, pki.mldsa_ca } else if (options.client_delegated) &.{ pki.dc_client, pki.dc_ca } else &.{ if (options.client_ed25519) pki.client_ed25519 else pki.client, pki.ca };
-        self.auth = if (options.client_raw)
-            try certificates.ClientAuth.initRawKey(gpa, (try certificates.certificate.parse(chain[0], .{})).spki, client_key, .{})
-        else if (options.client_external)
-            try certificates.ClientAuth.initExternal(gpa, chain, .{})
-        else
-            try certificates.ClientAuth.init(gpa, chain, client_key, .{});
-    }
+    self.auth = if (options.client_cert) try clientAuth(gpa, options) else null;
     errdefer if (self.auth) |auth| auth.deinit();
     self.second = null;
     if (options.client_second) {
@@ -348,6 +337,19 @@ pub fn init(gpa: std.mem.Allocator, options: Options) !*Duo {
         .keep_peer_chain = options.keep_peer_chain,
     });
     return self;
+}
+
+/// The client's first credential, as the options ask for it.
+fn clientAuth(gpa: std.mem.Allocator, options: Options) !certificates.ClientAuth {
+    const client_key = try certificates.PrivateKey.parse(gpa, if (options.client_server_eku or options.client_no_signature) pki.p256_pem else if (options.client_mldsa) pki.client_mldsa65_pem else if (options.client_ed25519) pki.client_ed25519_pem else pki.client_pem, .{});
+    defer client_key.deinit();
+    const chain: []const []const u8 = if (options.client_server_eku) &.{ pki.p256, pki.ca } else if (options.client_no_signature) &.{ pki.dc_no_signature, pki.dc_ca } else if (options.client_mldsa) &.{ pki.client_mldsa65, pki.mldsa_ca } else if (options.client_delegated) &.{ pki.dc_client, pki.dc_ca } else &.{ if (options.client_ed25519) pki.client_ed25519 else pki.client, pki.ca };
+    return if (options.client_raw)
+        try certificates.ClientAuth.initRawKey(gpa, (try certificates.certificate.parse(chain[0], .{})).spki, client_key, .{})
+    else if (options.client_external)
+        try certificates.ClientAuth.initExternal(gpa, chain, .{})
+    else
+        try certificates.ClientAuth.init(gpa, chain, client_key, .{});
 }
 
 pub fn deinit(self: *Duo) void {

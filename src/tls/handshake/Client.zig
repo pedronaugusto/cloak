@@ -228,11 +228,9 @@ requested_certificate: bool = false,
 pin: ?u16 = null,
 /// The scheme the server signed its CertificateVerify or ServerKeyExchange under.
 peer_scheme: ?Hello.SignatureScheme = null,
-/// The server's leaf certificate, kept once its chain passed and its key signed; owned, freed
-/// at deinit. Empty for a raw key and on resumption.
-peer_leaf: []u8 = &.{},
-/// The server's certificates and the path verified, kept as `peer_leaf` is, with `keep_peer_chain`.
-peer_chain: ?PeerChain = null,
+/// What is kept of the server's certificates (`keep_peer_leaf`, `keep_peer_chain`), once its chain
+/// passed and its key signed; owned, freed at deinit. Null for a raw key and on resumption.
+peer: ?*PeerChain = null,
 /// The server proved possession with a delegated credential (RFC 9345).
 delegated_used: bool = false,
 sign_scheme: Hello.SignatureScheme = .ed25519,
@@ -252,8 +250,6 @@ tls12: ?*Flight.Secrets12 = null,
 // Resumption.
 /// The cache key: everything the authority of a stored session depended on.
 cache_key: [32]u8 = @splat(0),
-/// The key names nothing that only this process knows: its sessions may be written down.
-cache_lasting: bool = false,
 /// The tickets offered in the hello (TLS 1.3, TLS 1.2), until the ServerHello answers them.
 offered: ?SessionCache.Taken = null,
 offered12: ?SessionCache.Taken = null,
@@ -284,6 +280,8 @@ pub const Kept = struct {
     sni: []const u8,
     message_limit: usize,
     allows12: bool,
+    /// The cache key names nothing that only this process knows: its sessions may be written down.
+    cache_lasting: bool = false,
     /// The identity of the provisioned key the server selected, borrowed from the options.
     psk_identity: []const u8 = "",
 };
@@ -312,9 +310,9 @@ pub const Scratch = struct {
     cid_agreed: bool = false,
     chain: [Messages.max_certificates][]const u8 = undefined,
     chain_len: usize = 0,
-    /// The peer's chain and its verified path, copied as the verdict came, for `peer_chain` once its
+    /// The peer's chain and its verified path, copied as the verdict came, for `peer` once its
     /// key signs.
-    peer_chain: ?PeerChain = null,
+    peer_chain: ?*PeerChain = null,
     /// RFC 7250: the server selected the raw key type for its Certificate, and for the client's.
     peer_raw: bool = false,
     client_raw: bool = false,
@@ -510,7 +508,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Client {
         // A ticket is chosen and aged by the clock, before the hello.
         if (options.hello.allows13() or (resumption.tls12 and options.hello.allows12())) self.need_now = .time;
         self.cache_key = cacheKey(options, resumption.namespace);
-        self.cache_lasting = switch (options.verify) {
+        self.kept.cache_lasting = switch (options.verify) {
             .full => |full| full.trust_digest != null,
             .none, .raw_key, .leaf_key => true,
         };
@@ -618,8 +616,7 @@ pub fn deinit(self: *Client) void {
     gpa.free(self.kept.credentials);
     if (self.post_auth) |post| post.deinit();
     if (self.ech_retry) |list| gpa.free(list);
-    if (self.peer_leaf.len != 0) gpa.free(self.peer_leaf);
-    PeerChain.release(gpa, &self.peer_chain);
+    PeerChain.release(gpa, &self.peer);
     self.* = undefined;
     gpa.destroy(self);
 }
@@ -1138,7 +1135,7 @@ pub fn provideVerification(self: *Client, token: types.Token, receipt: *const ty
         const hello = self.options.hello;
         self.scratch.?.delegated_key = try Delegation.check(self.gpa, view, self.scratch.?.chain[0], .server, types.RealSeconds.fromTimestampClamped(self.now.?, .down).raw(), Hello.verifySchemes(hello), Delegation.offered(hello.require_pq_auth));
     }
-    if (self.options.keep_peer_chain) self.scratch.?.peer_chain = try .init(self.gpa, self.scratch.?.chain[0..self.scratch.?.chain_len], receipt.path);
+    if (self.options.keep_peer_chain) self.scratch.?.peer_chain = try PeerChain.init(self.gpa, .{ .leaf = self.options.keep_peer_leaf, .chain = true }, self.scratch.?.chain[0..self.scratch.?.chain_len], receipt.path);
     try self.state.advance(.verify_chain, self.verifyEpoch(), .chain, true);
     self.authenticated = true;
     // A session resumed from this one is authenticated no longer than this verdict holds, nor
@@ -1973,8 +1970,7 @@ fn onCertificateVerify(self: *Client, msg: []const u8, epoch: Epoch, boundary: b
     self.peer_scheme = @fromBackingInt(parsed.scheme);
     try self.state.advance(.certificate_verify, epoch, .possession, boundary);
     try self.scratch.?.transcripts.commit(msg);
-    if (self.options.keep_peer_leaf) try Possession.keepLeaf(self.gpa, &self.peer_leaf, self.scratch.?.chain[0], self.scratch.?.peer_raw);
-    if (self.options.keep_peer_chain) try PeerChain.prove(self.gpa, &self.peer_chain, &self.scratch.?.peer_chain, self.scratch.?.chain[0..self.scratch.?.chain_len], self.scratch.?.peer_raw);
+    try PeerChain.prove(self.gpa, .{ .leaf = self.options.keep_peer_leaf, .chain = self.options.keep_peer_chain }, &self.peer, &self.scratch.?.peer_chain, self.scratch.?.chain[0..self.scratch.?.chain_len], self.scratch.?.peer_raw);
 }
 
 fn onFinished(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) Error!void {
@@ -2167,7 +2163,7 @@ fn storeTicket(self: *Client, ticket: *const Messages.Ticket) Error!void {
                 .auth_expires = self.auth_expires,
                 .authenticated = self.authenticated,
                 .pin = self.pin,
-                .lasting = self.cache_lasting,
+                .lasting = self.kept.cache_lasting,
             });
         },
     }
