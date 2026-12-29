@@ -101,6 +101,17 @@ test "RSASSA-PSS parameters outside what cloak verifies are an unsupported algor
     inline for (malformed) |fields| try expect.failure(error.InvalidDer, A.signature(pss(fields)));
 }
 
+test "an RSASSA-PSS trailer field is 1, written out or absent" {
+    const fields = pss_hash ++ pss_mask ++ pss_salt;
+    const wanted: A.Signature = .{ .pss = .{ .hash = .sha256, .mgf_hash = .sha256, .salt_length = 32 } };
+    try expect.equal(wanted, try A.signature(pss(fields)));
+    try expect.equal(wanted, try A.signature(pss(fields ++ "\xa3\x03\x02\x01\x01")));
+    // Another value, no INTEGER, the field twice, and before the salt.
+    inline for (.{ fields ++ "\xa3\x03\x02\x01\x02", fields ++ "\xa3\x03\x02\x01\x00", fields ++ "\xa3\x03\x04\x01\x01", fields ++ "\xa3\x03\x02\x01\x01\xa3\x03\x02\x01\x01", pss_hash ++ pss_mask ++ "\xa3\x03\x02\x01\x01" ++ pss_salt }) |refused| {
+        try expect.failure(error.InvalidDer, A.signature(pss(refused)));
+    }
+}
+
 test "checkEc: each curve's generator passes; another length, a compressed or off-curve point fails" {
     const p256 = std.crypto.ecc.P256.basePoint.toUncompressedSec1();
     const p384 = std.crypto.ecc.P384.basePoint.toUncompressedSec1();

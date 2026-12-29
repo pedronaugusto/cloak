@@ -161,8 +161,12 @@ pub fn pssParameters(e: Der.Element) Error!Pss {
         salt = try Der.number((try Der.single((try r.next()).value, 2)).value);
         if (salt == 20) return error.InvalidDer; // DEFAULT must be absent in DER.
     }
-    // trailerField DEFAULT 1: an explicitly encoded default is not DER.
-    if (!r.empty()) return error.InvalidDer;
+    // The one default a reader takes written out, whatever DER says of defaults: RFC 4055 section 3.1
+    // has a verifier recognize trailerField present with value 1, the only value it may have.
+    if (r.peek() == 0xa3) {
+        if (try Der.number((try Der.single((try r.next()).value, 2)).value) != 1) return error.InvalidDer;
+    }
+    try r.finish();
     if (salt > 512) return error.DerLimit;
     return .{ .hash = hash orelse return error.UnsupportedAlgorithm, .mgf_hash = mgf_hash orelse return error.UnsupportedAlgorithm, .salt_length = salt };
 }

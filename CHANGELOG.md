@@ -152,6 +152,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - A certificate signed with RSASSA-PSS under a hash or a mask function cloak does not verify, SHA-1 by default among them,
   is read, its `signature_algorithm` `unsupported`: `Trust.addDer` and `Trust.addPem` take it as an anchor, whose own
   signature is never verified (RFC 5280 section 6.1). Where the signature is verified it is refused.
+- RSASSA-PSS parameters may write out their trailer field, whose one value is 1: a verifier takes it present and absent
+  (RFC 4055 section 3.1), in certificates and their keys, requests, revocation lists, OCSP responses and CMS signatures.
 
 ## [0.26.0] - 2026-12-25
 
