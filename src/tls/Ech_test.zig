@@ -176,6 +176,13 @@ test "F75 catalogue_ech_rejection_no_target_authority" {
         defer duo.deinit();
         try expect.equalSlices(u8, current.list, duo.client.echRetryConfigs().?);
     }
+    // The same with a provisioned key, whose offer ends with the inner hello.
+    {
+        const secret: [32]u8 = @splat(0x42);
+        const duo = try rejected(&stale, &current, .{ .server_groups = &.{.p256}, .client_psks = &.{.{ .identity = "device", .secret = &secret }} });
+        defer duo.deinit();
+        try expect.equalSlices(u8, current.list, duo.client.echRetryConfigs().?);
+    }
     // A client with no name of its own to send: the server acknowledges the outer hello's, the
     // public name.
     {

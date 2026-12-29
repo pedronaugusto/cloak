@@ -109,6 +109,17 @@ test "a provisioned key across a retry request, with an unverifying client, and 
     }
 }
 
+test "a retry request in a suite no provisioned key can use: the certificate authenticates the server" {
+    const psk: Psk.External = .{ .identity = "device-12", .secret = &key384, .hash = .sha384 };
+    var table: Table = .{ .entries = &.{.{ .psk = psk }} };
+    const duo = try connect(.{ .client_psks = &.{psk}, .server_groups = &.{.p256}, .server_suites = &.{ .aes_128_gcm_sha256, .aes_256_gcm_sha384 }, .server_psk = &table.lookup });
+    defer duo.deinit();
+    const info = duo.client.info().?;
+    try std.testing.expect(info.external_psk == null and info.peer_authenticated);
+    try expect.equal(.p256, info.group);
+    try expect.equal(.aes_128_gcm_sha256, info.suite);
+}
+
 test "a wrong key is fatal (decrypt_error), and a session on a key gets no tickets" {
     const other: [32]u8 = @splat(0x24);
     var table: Table = .{ .entries = &.{.{ .psk = .{ .identity = "device-7", .secret = &other } }} };

@@ -1318,11 +1318,18 @@ fn sendHello(self: *Client) Error!void {
     try self.queueMessage(.initial, hello);
 }
 
-/// What the hello says of resumption: PSK-DHE when there is a cache, and the PSKs it offers
+/// Whether a hello names the PSK exchange it takes (psk_key_exchange_modes): with a ticket cache or
+/// a key provisioned for TLS 1.3, and then in the second hello as in the first, whatever offers a
+/// retry request leaves (RFC 8446 section 4.1.2).
+fn namesPskModes(self: *const Client) bool {
+    return self.options.resumption != null or self.scratch.?.externals.len != 0;
+}
+
+/// What the hello says of resumption: PSK-DHE as `namesPskModes` has it, and the PSKs it offers
 /// (`pskOffers`), a ticket with its obfuscated age (their binders are filled after encoding).
 fn resumeOffer(self: *const Client, offers: []const Offer, out: *[Hello.max_psk_offers]Hello.PskOffer) Hello.Resume {
     @setRuntimeSafety(true);
-    var resumption: Hello.Resume = .{ .modes = self.options.resumption != null };
+    var resumption: Hello.Resume = .{ .modes = self.namesPskModes() };
     if (self.sendsTickets12()) resumption.ticket12 = if (self.offered12) |taken| taken.entry.ticket else "";
     for (offers, out[0..offers.len]) |offer, *identity| {
         // A provisioned key has no age: its obfuscated_ticket_age is zero (RFC 8446 4.2.11).
@@ -1493,7 +1500,7 @@ fn sendOuterHello(self: *Client) Error!void {
     const config = self.echConfig().?;
     var offered: [2]Hello.Share = undefined;
     const shares = self.offeredShares(&offered);
-    const resumption: Hello.Resume = .{ .modes = self.options.resumption != null };
+    const resumption: Hello.Resume = .{ .modes = self.namesPskModes() };
     const dst = try self.reserve(self.helloCapacity(shares) + scratch.ech.ext.len + config.public_name.len + 64);
     const outer = try Hello.clientForm(dst, &scratch.ech.outer_random, scratch.session[0..scratch.session_len], "", shares, scratch.cookie[0..scratch.cookie_len], self.options.hello, resumption, .{ .outer = .{ .name = config.public_name, .ext = scratch.ech.ext, .psk = &.{} } });
     try self.state.advance(.client_hello, .initial, .parsed, true);
