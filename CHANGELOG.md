@@ -107,6 +107,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `peer_schemes` holds for a delegated credential as for a certificate, in both roles: `accept_delegated` lists only the
   schemes it names, and the credential's own scheme and the delegation's signature are checked by it. With
   `accept_delegated`, a `peer_schemes` that names none of `tls.delegated_credentials.schemes` is `error.InvalidOptions`.
+- A subjectAltName's SmtpUTF8Mailbox is held to a CA's rfc822Name constraints by its host, as RFC 9598 section 6 says;
+  under one, a value that is no mailbox at a DNS name is `error.NameConstraintViolation`.
 
 ## [0.26.0] - 2026-12-25
 

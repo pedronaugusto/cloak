@@ -149,6 +149,68 @@ test "a subject's emailAddress is held to a mail constraint, and refused under o
     try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
 }
 
+test "a SmtpUTF8Mailbox is held to a mail constraint by its host, and refused under one when it is no mailbox" {
+    var work: Work = .{ .remaining = 4 * 1024 * 1024 };
+    var leaf = try C.parse(testdata.file("verify/fixtures/vectors/leaf.der"), .{});
+    leaf.subject = "\x30\x00";
+    const names = for (leaf.extensions[0..leaf.extension_count]) |*e| {
+        if (std.mem.eql(u8, e.oid, "\x55\x1d\x11")) break e;
+    } else return error.NoNames;
+    var ca = try C.parse(testdata.file("verify/fixtures/vectors/p256.der"), .{});
+    const limits = &ca.extensions[ca.extension_count];
+    limits.* = .{ .oid = "\x55\x1d\x1e", .critical = true, .value = "" };
+    ca.extension_count += 1;
+    const Case = struct { name: []const u8, inside: bool, bases: [2][]const u8 };
+    const host: [2][]const u8 = .{ subtree(0xa0, 0x81, "good.example"), subtree(0xa1, 0x81, "good.example") };
+    const domain: [2][]const u8 = .{ subtree(0xa0, 0x81, ".good.example"), subtree(0xa1, 0x81, ".good.example") };
+    const address: [2][]const u8 = .{ subtree(0xa0, 0x81, "a@good.example"), subtree(0xa1, 0x81, "a@good.example") };
+    for ([_]Case{
+        .{ .name = utf8Name(12, "j\xc3\xb6rg@good.example"), .inside = true, .bases = host },
+        .{ .name = utf8Name(12, "j\xc3\xb6rg@GOOD.example"), .inside = true, .bases = host },
+        .{ .name = utf8Name(12, "j\xc3\xb6rg@mail.good.example"), .inside = false, .bases = host },
+        .{ .name = utf8Name(12, "j\xc3\xb6rg@other.example"), .inside = false, .bases = host },
+        .{ .name = utf8Name(12, "j\xc3\xb6rg@mail.good.example"), .inside = true, .bases = domain },
+        .{ .name = utf8Name(12, "j\xc3\xb6rg@good.example"), .inside = false, .bases = domain },
+        .{ .name = utf8Name(12, "j\xc3\xb6rg@notgood.example"), .inside = false, .bases = domain },
+        // A constraint of one address is that address alone.
+        .{ .name = utf8Name(12, "j\xc3\xb6rg@good.example"), .inside = false, .bases = address },
+        .{ .name = utf8Name(12, "a@good.example"), .inside = true, .bases = address },
+    }) |case| {
+        names.value = case.name;
+        for (case.bases, [_]bool{ case.inside, !case.inside }) |base, taken| {
+            limits.value = base;
+            const checked = constraints.check(&.{ leaf, ca }, &.{}, &work);
+            if (taken) try checked else try expect.failure(error.NameConstraintViolation, checked);
+        }
+        // Under a constraint of another form alone it answers to none.
+        limits.value = subtree(0xa0, 0x82, "good.example");
+        try constraints.check(&.{ leaf, ca }, &.{}, &work);
+    }
+    // No mailbox at a DNS name, or no UTF8String: refused under either list, and under it alone.
+    for ([_][]const u8{
+        utf8Name(12, "good.example"),
+        utf8Name(12, "@good.example"),
+        utf8Name(12, "a@b@good.example"),
+        utf8Name(12, "a@\xc3\xb6.good.example"),
+        utf8Name(12, "\xff@good.example"),
+        utf8Name(22, "a@good.example"),
+    }) |name| {
+        names.value = name;
+        for (host ++ domain) |base| {
+            limits.value = base;
+            try expect.failure(error.NameConstraintViolation, constraints.check(&.{ leaf, ca }, &.{}, &work));
+        }
+        limits.value = subtree(0xa1, 0x82, "good.example");
+        try constraints.check(&.{ leaf, ca }, &.{}, &work);
+    }
+}
+
+/// A subjectAltName of one SmtpUTF8Mailbox (RFC 9598), its value a string of type `tag`.
+fn utf8Name(comptime tag: u8, comptime address: []const u8) []const u8 {
+    const value = [_]u8{ 0xa0, address.len + 2, tag, address.len } ++ address;
+    return element(0xa0, "\x06\x08\x2b\x06\x01\x05\x05\x07\x08\x09" ++ value);
+}
+
 /// A Name of one emailAddress attribute (PKCS #9), its value a string of type `tag`.
 fn mailSubject(comptime tag: u8, comptime address: []const u8) []const u8 {
     const oid = "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x01";

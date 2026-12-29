@@ -57,13 +57,14 @@ fn asciiBytes(value: Der.Element) []const u8 {
 fn checkName(name: Der.Element, permitted: []const u8, excluded: []const u8, work: *Work) Error!void {
     @setRuntimeSafety(true);
     try work.charge(1);
+    const form = try subtreeForm(name);
     var r: Der.Reader = .{ .bytes = excluded };
     while (!r.empty()) {
         var s = (try r.expect(0x30)).reader();
         const base = try s.next();
         try work.charge(1);
         try work.charge(base.encoded.len);
-        if (base.tag == name.tag and try matches(name, base.value, true, work)) return error.NameConstraintViolation;
+        if (base.tag == form and try matches(name, base.value, true, work)) return error.NameConstraintViolation;
     }
     r = .{ .bytes = permitted };
     var constrained = false;
@@ -73,13 +74,23 @@ fn checkName(name: Der.Element, permitted: []const u8, excluded: []const u8, wor
         const base = try s.next();
         try work.charge(1);
         try work.charge(base.encoded.len);
-        if (base.tag == name.tag) {
+        if (base.tag == form) {
             constrained = true;
             allowed = allowed or try matches(name, base.value, false, work);
         }
     }
     if (constrained and !allowed) return error.NameConstraintViolation;
 }
+/// The form of the subtrees a name answers to: its own, and for a SmtpUTF8Mailbox the rfc822Name's
+/// (RFC 9598 section 6). No other otherName answers to a form cloak takes in a constraint.
+fn subtreeForm(name: Der.Element) Error!u8 {
+    @setRuntimeSafety(true);
+    if (name.tag != 0xa0) return name.tag;
+    var other = name.reader();
+    return if (std.mem.eql(u8, (try other.expect(6)).value, smtp_utf8_mailbox)) 0x81 else name.tag;
+}
+/// id-on-SmtpUTF8Mailbox, 1.3.6.1.5.5.7.8.9 (RFC 9598 section 3).
+const smtp_utf8_mailbox = "\x2b\x06\x01\x05\x05\x07\x08\x09";
 fn matches(name: Der.Element, base: []const u8, excluded: bool, work: *Work) Error!bool {
     @setRuntimeSafety(true);
     try work.charge(name.value.len);
@@ -95,6 +106,7 @@ fn matches(name: Der.Element, base: []const u8, excluded: bool, work: *Work) Err
         0x87 => ip(name.value, base),
         0xa4 => C.Name.within(name.value, base),
         0x81 => email(name.value, base),
+        0xa0 => utf8Mailbox(name, base),
         0x86 => if (base.len != 0 and base[0] == '.') dns(try uriHost(name.value), base, excluded) else sameHost(try uriHost(name.value), base),
         else => error.UnsupportedName,
     };
@@ -134,6 +146,25 @@ fn ip(name: []const u8, base: []const u8) bool {
 fn email(name: []const u8, base: []const u8) Error!bool {
     @setRuntimeSafety(true);
     C.Extensions.general(.{ .tag = 0x81, .encoded = &.{}, .value = name }, false) catch return error.NameConstraintViolation;
+    return mailbox(name, base);
+}
+/// Whether a SmtpUTF8Mailbox is under a mail constraint, its host held to it as an rfc822Name's is
+/// (RFC 9598 section 6). A value that is no UTF8String of one mailbox at a DNS name answers to no
+/// constraint and is refused.
+fn utf8Mailbox(name: Der.Element, base: []const u8) Error!bool {
+    @setRuntimeSafety(true);
+    var other = name.reader();
+    _ = try other.expect(6);
+    const text = (Der.single((try other.expect(0xa0)).value, 12) catch return error.NameConstraintViolation).value;
+    if (!std.unicode.utf8ValidateSlice(text)) return error.NameConstraintViolation;
+    const at = std.mem.findScalar(u8, text, '@') orelse return error.NameConstraintViolation;
+    if (at == 0 or std.mem.findScalarLast(u8, text, '@').? != at) return error.NameConstraintViolation; // safe: `at` is one
+    _ = C.Name.canonicalDns(text[at + 1 ..], false) catch return error.NameConstraintViolation;
+    return mailbox(text, base);
+}
+/// Whether `local@host` is the address `base` names, at the host it names, or under its `.domain`.
+fn mailbox(name: []const u8, base: []const u8) Error!bool {
+    @setRuntimeSafety(true);
     const at = std.mem.findScalar(u8, name, '@') orelse return error.NameConstraintViolation;
     if (std.mem.findScalar(u8, base, '@')) |b| return std.mem.eql(u8, name[0..at], base[0..b]) and sameHost(name[at + 1 ..], base[b + 1 ..]);
     if (base.len != 0 and base[0] == '.') return dns(name[at + 1 ..], base, false);
