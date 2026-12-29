@@ -139,6 +139,10 @@ mismatched comparisons. Request limits, identity, generations, time and token
 participate in receipt binding. Neither a diagnostic nor an OS verdict alone
 is an authorization receipt.
 
+An anchor is trusted because the caller says so, and is still held to what its own certificate says:
+its path length, key usage, purposes and name constraints, and basicConstraints that say it is no CA,
+which leave it good for itself alone. What it does not say restricts nothing.
+
 The native service owns one bounded copied request and an independent completion
 with one caller and one executor handle. The executor must run and release its
 retained handle, even after abandonment or shutdown. A job takes no timeout: a

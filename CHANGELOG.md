@@ -124,6 +124,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   data ends the run.
 - `certificates.encryption.encrypt` erases the stack its computation used, where the seed and what it masks were spilled,
   as `PrivateKey.decrypt` does.
+- A trust anchor whose basicConstraints says it is no CA is good for itself and vouches for no other certificate (RFC 5280
+  section 4.2.1.9). One without basicConstraints is an anchor like any other.
 
 ## [0.26.0] - 2026-12-25
 

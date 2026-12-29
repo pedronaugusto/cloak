@@ -6,6 +6,8 @@ const Issue = @import("Issue.zig");
 const PrivateKey = @import("PrivateKey.zig");
 const certificate = @import("certificate.zig");
 const Template = @import("certificate/Template.zig");
+const Builder = @import("wire/Builder.zig");
+const Der = @import("wire/Der.zig");
 const Request = @import("certificate/Request.zig");
 const Verifier = @import("verify/Verifier.zig");
 const revocation = @import("verify/revocation.zig");
@@ -161,6 +163,92 @@ test "a certificate and a request give the names their templates were written wi
     try expect.equal(Names.Kind.country, (try of_request.next()).?.kind);
     var issuer = try issued.issuerName();
     try expect.equal(Names.Kind.country, (try issuer.next()).?.kind);
+}
+
+/// `der` with `value` in place of its basicConstraints. Its own signature no longer holds, which
+/// nothing asks of a trust anchor.
+fn withBasic(der: []const u8, value: []const u8) ![]u8 {
+    const cert = try certificate.parse(der, .{});
+    var b = Builder.init(gpa);
+    defer b.deinit();
+    try rewrite(&b, der, cert.x509(19).?.value, value);
+    return b.toOwnedSlice();
+}
+
+/// Writes the elements of `encoded` again, `new` as the contents of the one that holds `old`, which
+/// lies in `encoded`.
+fn rewrite(b: *Builder, encoded: []const u8, old: []const u8, new: []const u8) !void {
+    var r: Der.Reader = .{ .bytes = encoded };
+    while (!r.empty()) {
+        const e = try r.next();
+        if (e.value.ptr == old.ptr and e.value.len == old.len) {
+            try b.element(e.tag, new);
+        } else if (e.tag & 0x20 != 0) {
+            const mark = try b.open(e.tag);
+            try rewrite(b, e.value, old, new);
+            try b.close(mark);
+        } else try b.raw(e.encoded);
+    }
+}
+
+test "a trust anchor whose basicConstraints says it is no CA is good for itself and vouches for no other certificate" {
+    var root_key = try PrivateKey.generate(gpa, io, .ed25519);
+    defer root_key.deinit();
+    var leaf_key = try PrivateKey.generate(gpa, io, .ed25519);
+    defer leaf_key.deinit();
+    var buffer: [PrivateKey.max_public_key_info]u8 = undefined;
+    // One subject and key, three certificates: a CA's, one without basicConstraints, one that says
+    // it is no CA. None states key usage.
+    var template: Template.Certificate = .{
+        .subject = .{ .attributes = &.{.{ .common_name = "root.example" }} },
+        .not_before = year_before,
+        .not_after = year_after,
+        .names = &.{.{ .dns = "root.example" }},
+        .ca = .{},
+    };
+    const ca = try Issue.issue(gpa, io, &template, spki(root_key, &buffer), .{ .key = root_key });
+    defer gpa.free(ca);
+    template.ca = null;
+    const silent = try Issue.issue(gpa, io, &template, spki(root_key, &buffer), .{ .key = root_key });
+    defer gpa.free(silent);
+    const no_ca = try withBasic(ca, "\x30\x00");
+    defer gpa.free(no_ca);
+    const leaf = try Issue.issue(gpa, io, &.{
+        .subject = .{ .attributes = &.{.{ .common_name = "leaf.example" }} },
+        .not_before = year_before,
+        .not_after = year_after,
+        .names = &.{.{ .dns = "leaf.example" }},
+    }, spki(leaf_key, &buffer), .{ .key = root_key, .certificate = ca });
+    defer gpa.free(leaf);
+
+    for ([_]struct { anchor: []const u8, vouches: bool }{
+        .{ .anchor = ca, .vouches = true },
+        .{ .anchor = silent, .vouches = true },
+        .{ .anchor = no_ca, .vouches = false },
+    }) |case| {
+        try everyWay(leaf, "leaf.example", case.anchor, case.vouches);
+        try everyWay(case.anchor, "root.example", case.anchor, true);
+    }
+}
+
+/// Holds `leaf` to `anchor` by each of the verifier's ways: found among the anchors, in an index the
+/// caller keeps, and as a path the system chose.
+fn everyWay(leaf: []const u8, name: []const u8, anchor: []const u8, accepted: bool) !void {
+    const asked: T.Request = .{ .chain = &.{leaf}, .identity = .{ .dns = name }, .time = now, .trust_generation = .fromRaw(1), .policy_generation = .fromRaw(1) };
+    const chosen: []const []const u8 = if (std.mem.eql(u8, leaf, anchor)) &.{leaf} else &.{ leaf, anchor };
+    var index = try certificate.Issuers.init(gpa, &.{anchor}, .{});
+    defer index.deinit();
+    try verdict(Verifier.verify(gpa, asked, &.{anchor}), asked, accepted);
+    try verdict(Verifier.indexed(gpa, asked, &index), asked, accepted);
+    try verdict(Verifier.nativePath(gpa, asked, chosen), asked, accepted);
+}
+
+/// Holds one answer to a receipt for `asked`, or to no path found.
+fn verdict(result: Verifier.VerifyError!T.Verification, asked: T.Request, accepted: bool) !void {
+    if (!accepted) return expect.failure(error.NoTrustedPath, result);
+    var receipt = try result;
+    defer receipt.deinit();
+    try receipt.check(asked);
 }
 
 test "a request signed here parses, proves its key, and a leaf issued from it verifies" {

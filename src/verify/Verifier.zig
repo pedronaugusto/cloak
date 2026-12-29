@@ -192,6 +192,9 @@ const Search = struct {
         identity.purpose(anchor, self.request.purpose, self.count > 1) catch return false;
         if (anchor.x509(19)) |bc| {
             const basic = try C.Extensions.basic(bc.value);
+            // One that says it is no CA vouches for itself alone (RFC 5280 4.2.1.9); one that says
+            // nothing of it is an anchor because the caller made it one.
+            if (!basic.ca and self.count > 1) return false;
             if (basic.path_length) |max| {
                 var below: usize = 0;
                 for (self.path[@min(1, self.count - 1) .. self.count - 1]) |*cert| if (!cert.selfIssued()) {
