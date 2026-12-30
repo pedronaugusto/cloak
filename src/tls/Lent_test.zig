@@ -60,13 +60,21 @@ fn expectChain(chain: ?PeerChain.View, proof: Proof, leaf: []const u8) !void {
     try expect.equalSlices(u8, pki.ca, chain.?.verified[1]);
 }
 
-test "over QUIC, info and the peer's chain answer the same after a failure that follows the handshake, both roles" {
+fn expectLeaf(leaf: ?[]const u8, proof: Proof, want: []const u8) !void {
+    switch (proof) {
+        .certificates => try expect.equalSlices(u8, want, leaf.?),
+        .provisioned => try std.testing.expect(leaf == null),
+    }
+}
+
+test "over QUIC, info and the peer's certificates answer the same after a failure that follows the handshake, both roles" {
     for (std.enums.values(Proof)) |proof| {
         var lookup: Psk.Lookup = .{ .find = find };
         const pair = try Loop.init(gpa, .{
             .mutual = proof == .certificates,
             .client_psks = if (proof == .provisioned) &.{provisioned} else &.{},
             .server_psk = if (proof == .provisioned) &lookup else null,
+            .keep_peer_leaf = true,
             .keep_peer_chain = true,
         });
         defer pair.deinit();
@@ -78,15 +86,19 @@ test "over QUIC, info and the peer's chain answer the same after a failure that 
         }) |end| {
             const info = end.hs.info().?;
             const chain = end.hs.peerChain();
+            const leaf = end.hs.peerLeaf();
             try expectTexts(info, proof, "h3", end.parameters);
             try expectChain(chain, proof, end.leaf);
+            try expectLeaf(leaf, proof, end.leaf);
             try expect.failure(error.UnexpectedMessage, end.hs.receive(.application, end.message));
             try std.testing.expect(end.hs.failure() == .unexpected_message);
             // What was lent before, and what is answered now.
             try expectTexts(info, proof, "h3", end.parameters);
             try expectChain(chain, proof, end.leaf);
+            try expectLeaf(leaf, proof, end.leaf);
             try std.testing.expectEqualDeep(info, end.hs.info().?);
             try std.testing.expectEqualDeep(chain, end.hs.peerChain());
+            try std.testing.expectEqualDeep(leaf, end.hs.peerLeaf());
             // The secrets are gone at once.
             var out: [16]u8 = undefined;
             try expect.failure(error.WrongPhase, end.hs.exportKeyingMaterial(&out, "EXPERIMENTAL quic", ""));
@@ -109,6 +121,7 @@ fn quicHandshake(allocator: std.mem.Allocator, proof: Proof) !void {
         .mutual = proof == .certificates,
         .client_psks = if (proof == .provisioned) &.{provisioned} else &.{},
         .server_psk = if (proof == .provisioned) &lookup else null,
+        .keep_peer_leaf = true,
         .keep_peer_chain = true,
     });
     defer pair.deinit();
@@ -190,7 +203,7 @@ test "over a stream, what info and the peer's certificates lent stays after a fa
             try expect.failure(error.BadRecord, end.receive(&forged));
             try expectTexts(info, case.proof, "h2", "");
             try expectChain(chain, case.proof, leaf);
-            if (mutual) try expect.equalSlices(u8, leaf, lent_leaf.?) else try std.testing.expect(lent_leaf == null);
+            try expectLeaf(lent_leaf, case.proof, leaf);
             try std.testing.expect(end.info() == null and end.peerChain() == null and end.peerLeaf() == null);
         }
     }

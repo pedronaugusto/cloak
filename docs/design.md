@@ -1126,7 +1126,8 @@ empty where no path was verified (`.none`, a pinned leaf key), and there is no c
 Both are kept only once the peer's CertificateVerify proved the leaf's key, as `peerLeaf` is, and
 replaced by a post-handshake answer that proves another; a resumed session has none, since none was
 presented. They are copies the connection owns, held by one pointer, off by default: it is a chain's
-bytes twice for the life of the connection. QUIC and DTLS have it as the stream does.
+bytes twice for the life of the connection. QUIC and DTLS have it as the stream does. `keep_peer_leaf`
+keeps the leaf alone for `peerLeaf`, on a stream and over QUIC.
 
 ### What a connection lends
 

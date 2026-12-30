@@ -77,6 +77,9 @@ pub const Options = struct {
     certificate_compression: []const *Compression.Codec = &.{},
     /// Provisioned keys to offer (PSK-DHE), plain or imported (RFC 9258); borrowed.
     external_psks: []const Psk.External = &.{},
+    /// Keep the server's leaf certificate for `peerLeaf`: a copy the handshake holds until `deinit`.
+    /// Off, it keeps none and `peerLeaf` is null.
+    keep_peer_leaf: bool = false,
     /// Keep the certificates the server presents and the path its verification accepted for
     /// `peerChain`: a copy the connection holds until `deinit`. Off, a connection keeps none and
     /// `peerChain` is null.
@@ -123,6 +126,9 @@ pub const ServerOptions = struct {
     certificate_compression: []const *Compression.Codec = &.{},
     /// Provisioned keys, looked up by the offered identity (PSK-DHE).
     external_psk: ?*Psk.Lookup = null,
+    /// Keep the client's leaf certificate for `peerLeaf` (RFC 8705's certificate-bound access
+    /// tokens): a copy the handshake holds until `deinit`. Off, it keeps none and `peerLeaf` is null.
+    keep_peer_leaf: bool = false,
     /// Keep the certificates the client presents and the path its verification accepted for
     /// `peerChain`: a copy the connection holds until `deinit`. Off, a connection keeps none and
     /// `peerChain` is null.
@@ -235,6 +241,7 @@ pub fn client(gpa: std.mem.Allocator, options: Options) InitError!Handshake {
         .compat = false,
         .key_log = options.key_log,
         .generation = options.generation,
+        .keep_peer_leaf = options.keep_peer_leaf,
         .keep_peer_chain = options.keep_peer_chain,
     });
     return .{ .gpa = gpa, .hs = Machine.forClient(hs), .services = .init(options.generation) };
@@ -270,6 +277,7 @@ pub fn server(gpa: std.mem.Allocator, options: ServerOptions) InitError!Handshak
         .key_log = options.key_log,
         .choose = options.choose,
         .generation = options.generation,
+        .keep_peer_leaf = options.keep_peer_leaf,
         .keep_peer_chain = options.keep_peer_chain,
     });
     return .{ .gpa = gpa, .hs = .{ .state = .{ .server = hs } }, .services = .init(options.generation) };
@@ -281,6 +289,23 @@ pub fn deinit(self: *Handshake) void {
     for (&self.partial) |*p| p.buf.free(self.gpa);
     self.hs.deinit();
     self.* = undefined;
+}
+
+/// Whether the server asked this client for a certificate (or this server asks its client for
+/// one), whether or not the handshake completed.
+pub fn certificateRequested(self: *const Handshake) bool {
+    return self.hs.certificateRequested();
+}
+
+/// The peer's leaf certificate (DER), with `keep_peer_leaf`, once the handshake proved it: the chain
+/// passed the verification policy (under `.none` nothing checked it) and the leaf's key signed the
+/// handshake. Null before authentication, on a resumption, and when the peer proved no certificate
+/// (none asked for, an empty Certificate, a raw public key, a provisioned key). A later failure
+/// leaves it. Valid until `deinit`.
+pub fn peerLeaf(self: *const Handshake) ?[]const u8 {
+    if (self.info() == null) return null;
+    const leaf = self.hs.peerLeaf();
+    return if (leaf.len == 0) null else leaf;
 }
 
 /// The certificates the peer presented and the path its verification accepted, with

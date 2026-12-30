@@ -1,10 +1,12 @@
-//! `Connection.peerLeaf`: the peer's leaf certificate as the handshake, or a server's
+//! `peerLeaf`, of `Connection` and of `quic.Handshake`: the peer's leaf certificate as the handshake, or a server's
 //! post-handshake answer, proved it, both roles and both versions, a cloak client against a
 //! cloak server. What RFC 8705 binds a token to.
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const types = @import("../certificates.zig").types;
 const Duo = @import("../testing/Duo.zig");
+const QuicHandshake = @import("quic/Handshake.zig");
+const QuicLoop = @import("../testing/QuicLoop.zig").QuicLoop;
 const SessionCache = @import("resumption/SessionCache.zig");
 const TicketKeys = @import("resumption/TicketKeys.zig");
 const Version = @import("crypto/Suite.zig").Version;
@@ -95,5 +97,39 @@ test "peerLeaf: a post-handshake answer that proves a certificate sets it; an em
         try duo.pump();
         try expect.equal(@as(u64, 1), duo.server.postAuthentication().?.generation);
         try std.testing.expect(duo.server.peerLeaf() == null);
+    }
+}
+
+test "peerLeaf: over QUIC each end has the other's leaf when asked to keep it, with the chain or without" {
+    for ([_]struct { leaf: bool, chain: bool }{
+        .{ .leaf = true, .chain = false },
+        .{ .leaf = true, .chain = true },
+        .{ .leaf = false, .chain = true },
+        .{ .leaf = false, .chain = false },
+    }) |keep| {
+        const loop = try QuicLoop(.aes_128_gcm_sha256).init(gpa, .{ .mutual = true, .keep_peer_leaf = keep.leaf, .keep_peer_chain = keep.chain });
+        defer loop.deinit();
+        try std.testing.expect(loop.client.hs.peerLeaf() == null and loop.server.hs.peerLeaf() == null);
+        try loop.run();
+        for ([_]*const QuicHandshake{ &loop.client.hs, &loop.server.hs }, [_][]const u8{ pki.p256, pki.client }) |hs, leaf| {
+            if (keep.leaf) try expect.equalSlices(u8, leaf, hs.peerLeaf().?) else try std.testing.expect(hs.peerLeaf() == null);
+            try expect.equal(keep.chain, hs.peerChain() != null);
+        }
+    }
+}
+
+test "peerLeaf: over QUIC none for a client not asked for a certificate, nor in a resumed session" {
+    var cache = try SessionCache.init(gpa, .{});
+    defer cache.deinit();
+    var keys = try TicketKeys.init(gpa, .{});
+    defer keys.deinit();
+    try keys.rotate(&@as([32]u8, @splat(0x11)), types.RealSeconds.fromRaw(pki.time).toTimestamp());
+    for ([_]bool{ false, true }, 1..) |resumed, seed| {
+        const loop = try QuicLoop(.aes_128_gcm_sha256).init(gpa, .{ .seed = seed, .cache = &cache, .tickets = &keys, .keep_peer_leaf = true });
+        defer loop.deinit();
+        try loop.run();
+        try expect.equal(resumed, loop.client.hs.info().?.resumed);
+        try std.testing.expect(loop.server.hs.peerLeaf() == null);
+        try expect.equal(!resumed, loop.client.hs.peerLeaf() != null);
     }
 }

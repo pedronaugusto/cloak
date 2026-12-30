@@ -160,6 +160,24 @@ test "quic server accepts a client certificate and rejects one that is missing o
     }
 }
 
+test "quic both ends know whether the server asked for a certificate, answered or refused" {
+    const P = QuicLoop(.aes_128_gcm_sha256);
+    for ([_]loop_module.Options{ .{}, .{ .mutual = true } }) |options| {
+        const pair = try P.init(std.testing.allocator, options);
+        defer pair.deinit();
+        try expect.equal(options.mutual, pair.server.hs.certificateRequested());
+        try std.testing.expect(!pair.client.hs.certificateRequested());
+        try pair.run();
+        try expect.equal(options.mutual, pair.server.hs.certificateRequested());
+        try expect.equal(options.mutual, pair.client.hs.certificateRequested());
+    }
+    // The client has none to answer with, and the server ends the handshake.
+    const pair = try P.init(std.testing.allocator, .{ .mutual_without_identity = true });
+    defer pair.deinit();
+    try expect.failure(error.CertificateRequired, pair.run());
+    try std.testing.expect(pair.server.hs.certificateRequested() and pair.client.hs.certificateRequested());
+}
+
 test "quic rejected parameters end the handshake on either side" {
     {
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .reject_client_parameters = true });

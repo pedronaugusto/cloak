@@ -13,6 +13,10 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   numbers, key phases and the limits of use are the caller's: the same number is never sealed twice under a key.
 - `tls.quic.retry`: a Retry packet's integrity tag in either version, made with `tag` and checked in constant time with
   `check`.
+- `keep_peer_leaf` in the options of `tls.quic.Handshake.client` and `tls.quic.Handshake.server`, and
+  `tls.quic.Handshake.peerLeaf`: the peer's leaf certificate once its key signed the handshake, as `tls.Connection` has
+  it.
+- `tls.quic.Handshake.certificateRequested`: whether the server asked for a client certificate, at either end.
 
 ### Changed
 
