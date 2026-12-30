@@ -95,16 +95,17 @@ test "quic handshake data lent to the caller stays until it is acknowledged, the
     // The room reserved for EncryptedExtensions is some 1 KiB past what they take: a long name
     // keeps it within the buffer's first 4 KiB below.
     const protocol: [120]u8 = @splat('h');
-    var options: loop_module.Options = .{ .external = true, .client_groups = &.{.x25519}, .server_groups = &.{.x25519}, .client_alpn = &.{&protocol}, .server_alpn = &.{&protocol}, .server_parameters = "" };
+    var options: loop_module.Options = .{ .external = true, .client_groups = &.{.x25519}, .server_groups = &.{.x25519}, .client_alpn = &.{&protocol}, .server_alpn = &.{&protocol}, .server_parameters = "Z" };
     const taken = measured: {
         const pair = try P.init(gpa, options);
         defer pair.deinit();
         _ = try untilSign(pair);
         break :measured pair.server.hs.hs.state.server.scratch.?.flight.used;
     };
-    // Parameters that leave less of the flight buffer's first 4 KiB than the signature takes.
+    // Parameters that leave less of the flight buffer's first 4 KiB than the signature takes, over the
+    // one byte that was measured with.
     const parameters: [4096]u8 = @splat(0x5a);
-    options.server_parameters = parameters[0 .. parameters.len - 60 - taken];
+    options.server_parameters = parameters[0 .. parameters.len - 59 - taken];
     const pair = try P.init(gpa, options);
     defer pair.deinit();
     const signing = try untilSign(pair);
