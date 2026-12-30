@@ -14,6 +14,7 @@ const suites = @import("../crypto/Suite.zig");
 const Group = @import("../crypto/Group.zig").Group;
 const Kernels = @import("../crypto/Kernels.zig");
 const Reader = @import("../../wire/Reader.zig");
+const Ticket = @import("Ticket.zig");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const Options = struct {
@@ -27,6 +28,19 @@ pub const Options = struct {
 
 /// The longest ticket kept; a server sending a longer one gets no resumption.
 pub const max_ticket = 16 * 1024;
+
+/// An application protocol's name.
+pub const Protocol = aegis.bounded.Array(u8, 255);
+
+/// What a client keeps with a QUIC session whose server permits early data (RFC 9001 section 4.6).
+pub const Early = struct {
+    /// The connection the ticket came on, by the number `begin` gave it: `remember` finds it by that.
+    connection: u64,
+    /// The protocol the session spoke, which its early data speaks too.
+    alpn: Protocol,
+    /// The caller's bytes: what the server had promised. While they are empty no early data goes out.
+    remembered: Ticket.Remembered,
+};
 
 /// One ticket and what the client knows of its session.
 pub const Entry = struct {
@@ -55,6 +69,9 @@ pub const Entry = struct {
     /// The key names nothing that only this process knows, so that another run can find the
     /// session: `save` writes no other.
     lasting: bool = false,
+    /// What its early data takes; null when the server permits none, or the client asked for none.
+    /// Its own allocation, so that other tickets do without its room.
+    early: ?*Early = null,
     /// Private: the entry's bytes in the cache's byte budget, held while a slot holds it.
     charge: Bytes.Reservation = undefined,
 
@@ -86,6 +103,8 @@ const Table = struct {
     /// Bytes of the entries in slots, each charged by its own reservation.
     bytes: Bytes,
     sequence: u64 = 0,
+    /// The last connection's number.
+    connections: u64 = 0,
 };
 
 gpa: std.mem.Allocator,
@@ -138,6 +157,29 @@ pub fn clear(self: *SessionCache) void {
     }
 }
 
+/// A number for a connection whose tickets may permit early data, for `Early.connection`. None is
+/// zero, which is what loaded sessions have.
+pub fn begin(self: *SessionCache) u64 {
+    var guard = self.table.acquire();
+    defer guard.deinit();
+    const table = guard.value();
+    table.connections += 1; // a u64 counts more connections than are ever made
+    return table.connections;
+}
+
+/// Keeps `bytes` with every session of `connection` that permits early data and has not been taken,
+/// in place of those it had.
+pub fn remember(self: *SessionCache, connection: u64, bytes: *const Ticket.Remembered) void {
+    @setRuntimeSafety(true);
+    var guard = self.table.acquire();
+    defer guard.deinit();
+    for (guard.value().slots) |slot| {
+        const entry = slot orelse continue;
+        const early = entry.early orelse continue;
+        if (early.connection == connection) early.remembered = bytes.*;
+    }
+}
+
 /// Tickets held now.
 pub fn count(self: *SessionCache) usize {
     var guard = self.table.acquire();
@@ -149,10 +191,10 @@ pub fn count(self: *SessionCache) usize {
 
 /// The most entries one ticket displaces: each gives back at least its record and a byte of
 /// ticket towards the longest ticket's cost; then the key's oldest and the last slot's.
-const max_displaced = (@sizeOf(Entry) + max_ticket) / (@sizeOf(Entry) + 1) + 3;
+const max_displaced = (@sizeOf(Entry) + @sizeOf(Early) + max_ticket) / (@sizeOf(Entry) + 1) + 3;
 
 fn cost(entry: *const Entry) usize {
-    return @sizeOf(Entry) + entry.ticket.len;
+    return @sizeOf(Entry) + entry.ticket.len + (if (entry.early != null) @as(usize, @sizeOf(Early)) else 0);
 }
 
 fn free(self: *SessionCache, entry: *Entry) void {
@@ -160,6 +202,7 @@ fn free(self: *SessionCache, entry: *Entry) void {
     // The secret is the entry's one: the ticket is the server's ciphertext, sent in the clear, and
     // the rest is its key and times.
     entry.secret.deinit();
+    if (entry.early) |early| self.gpa.destroy(early);
     self.gpa.free(entry.ticket);
     self.gpa.destroy(entry);
 }
@@ -217,6 +260,7 @@ pub const Fields = struct {
     authenticated: bool,
     pin: ?u16 = null,
     lasting: bool = false,
+    early: ?Early = null,
 };
 
 /// Keeps a ticket, displacing the key's oldest past `per_key` and the cache's oldest past
@@ -231,6 +275,15 @@ pub fn store(self: *SessionCache, fields: Fields) bool {
         self.gpa.destroy(entry);
         return false;
     };
+    const early: ?*Early = if (fields.early) |value| held: {
+        const early = self.gpa.create(Early) catch {
+            self.gpa.free(ticket);
+            self.gpa.destroy(entry);
+            return false;
+        };
+        early.* = value;
+        break :held early;
+    } else null;
     entry.* = .{
         .key = fields.key.*,
         .ticket = ticket,
@@ -246,6 +299,7 @@ pub fn store(self: *SessionCache, fields: Fields) bool {
         .authenticated = fields.authenticated,
         .pin = fields.pin,
         .lasting = fields.lasting,
+        .early = early,
     };
     @memcpy(entry.secret.exposeMut()[0..fields.secret.len], fields.secret);
     if (bound.over(cost(entry), self.options.max_bytes)) {
@@ -304,9 +358,10 @@ pub fn store(self: *SessionCache, fields: Fields) bool {
 }
 
 // The saved form: the magic, the version, when it was written (seconds), how many entries, each
-// entry, and the SHA-256 of everything before it. Integers are big-endian.
+// entry, and the SHA-256 of everything before it. Integers are big-endian. A session with early data
+// ends in its protocol, a byte of length before it, and the bytes remembered, two bytes before them.
 const magic = "cloaksc\x00";
-const form_version: u16 = 1;
+const form_version: u16 = 2;
 const header_length = magic.len + 2 + 8 + 4;
 const digest_length = Sha256.digest_length;
 /// An entry before its ticket: the key, the sequence, version, suite, group, age obfuscator, four
@@ -314,7 +369,7 @@ const digest_length = Sha256.digest_length;
 const record_length = 32 + 8 + 2 + 2 + 2 + 4 + 4 * 8 + 1 + 2 + 48 + 2;
 
 /// An entry's flags in the saved form.
-const Flags = packed struct(u8) { authenticated: bool, pinned: bool, reserved: u6 = 0 };
+const Flags = packed struct(u8) { authenticated: bool, pinned: bool, early: bool, reserved: u5 = 0 };
 
 /// Fills a slice of the length its caller measured, from its start.
 const Fill = struct {
@@ -337,6 +392,19 @@ fn keeps(entry: *const Entry, now: i64) bool {
     return entry.lasting and entry.expires > now;
 }
 
+/// What `save` writes of an entry's early data: nothing while nothing is remembered, since the
+/// connection that would say it is gone in the next run.
+fn savedEarly(entry: *const Entry) ?*const Early {
+    const early = entry.early orelse return null;
+    return if (early.remembered.len() == 0) null else early;
+}
+
+/// The bytes an entry is written in.
+fn savedLength(entry: *const Entry) usize {
+    const early: usize = if (savedEarly(entry)) |early| 1 + early.alpn.len() + 2 + early.remembered.len() else 0;
+    return record_length + entry.ticket.len + early;
+}
+
 /// Writes the live sessions into bytes for `load` in a later run; the cache keeps them. They hold
 /// the secrets of those sessions: whoever reads them can take a session over, so they belong where a
 /// private key would, in a file only its user reads or encrypted. The caller owns the result, which
@@ -356,7 +424,7 @@ pub fn save(self: *SessionCache, gpa: std.mem.Allocator, now: std.Io.Timestamp) 
         defer guard.deinit();
         // Each entry has its own ticket in memory, so the sum is below what memory holds.
         for (guard.value().slots) |slot| if (slot) |entry| if (keeps(entry, at)) {
-            size += record_length + entry.ticket.len;
+            size += savedLength(entry);
         };
     }
     var out = try aegis.SecretBytes.init(gpa, size);
@@ -367,8 +435,8 @@ pub fn save(self: *SessionCache, gpa: std.mem.Allocator, now: std.Io.Timestamp) 
         var guard = self.table.acquire();
         defer guard.deinit();
         for (guard.value().slots) |slot| if (slot) |entry| if (keeps(entry, at)) {
-            const length = record_length + entry.ticket.len;
-            // Stored since the entries were measured.
+            const length = savedLength(entry);
+            // Stored, or given more to remember, since the entries were measured.
             if (length > size - digest_length - used) continue;
             writeEntry(room[used..][0..length], entry);
             used += length;
@@ -400,12 +468,18 @@ fn writeEntry(out: []u8, entry: *const Entry) void {
     fill.int(u16, @backingInt(entry.group));
     fill.int(u32, entry.age_add);
     for ([_]i64{ entry.received_ms, entry.expires, entry.origin, entry.auth_expires }) |time| fill.int(i64, time);
-    fill.int(u8, @bitCast(Flags{ .authenticated = entry.authenticated, .pinned = entry.pin != null }));
+    fill.int(u8, @bitCast(Flags{ .authenticated = entry.authenticated, .pinned = entry.pin != null, .early = savedEarly(entry) != null }));
     fill.int(u16, entry.pin orelse 0);
     // Whole, whatever the suite's length: past it the secret is zeros.
     fill.bytes(entry.secret.expose());
     fill.int(u16, @intCast(entry.ticket.len)); // at most `max_ticket`
     fill.bytes(entry.ticket);
+    if (savedEarly(entry)) |early| {
+        fill.int(u8, @intCast(early.alpn.len())); // at most 255
+        fill.bytes(early.alpn.constItems());
+        fill.int(u16, @intCast(early.remembered.len())); // at most `Ticket.max_remembered`
+        fill.bytes(early.remembered.constItems());
+    }
     aegis.assert.invariant(fill.rest.len == 0, "an entry fills the length measured for it");
 }
 
@@ -504,6 +578,7 @@ fn parseEntry(reader: *Reader) (Reader.ReadError || error{InvalidSessions})!Save
     const secret = try reader.take(48);
     const ticket = (try reader.vector(u16)).bytes;
     if (ticket.len == 0 or ticket.len > max_ticket) return error.InvalidSessions;
+    const early = if (flags.early) try parseEarly(reader, version) else null;
     return .{ .sequence = sequence, .fields = .{
         .key = key,
         .ticket = ticket,
@@ -519,7 +594,23 @@ fn parseEntry(reader: *Reader) (Reader.ReadError || error{InvalidSessions})!Save
         .authenticated = flags.authenticated,
         .pin = if (flags.pinned) pin else null,
         .lasting = true,
+        .early = early,
     } };
+}
+
+/// The end of a session with early data: TLS 1.3, with a protocol and something remembered.
+fn parseEarly(reader: *Reader, version: suites.Version) (Reader.ReadError || error{InvalidSessions})!Early {
+    @setRuntimeSafety(true);
+    const alpn = (try reader.vector(u8)).bytes;
+    const remembered = (try reader.vector(u16)).bytes;
+    if (version != .tls13 or alpn.len == 0 or remembered.len == 0) return error.InvalidSessions;
+    return .{
+        .connection = 0,
+        .alpn = Protocol.fromSlice(alpn) catch aegis.assert.never("a one-byte length says at most 255"),
+        .remembered = Ticket.Remembered.fromSlice(remembered) catch |err| switch (err) {
+            error.Full => return error.InvalidSessions,
+        },
+    };
 }
 
 test {

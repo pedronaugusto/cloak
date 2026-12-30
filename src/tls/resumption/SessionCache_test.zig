@@ -3,9 +3,56 @@ const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const inputs = @import("../../testing/inputs.zig");
 const SessionCache = @import("SessionCache.zig");
+const Ticket = @import("Ticket.zig");
 
 fn fields(key: *const [32]u8, ticket: []const u8, expires: i64) SessionCache.Fields {
     return .{ .key = key, .ticket = ticket, .suite = .aes_128_gcm_sha256, .secret = &@as([32]u8, @splat(1)), .age_add = 7, .received_ms = 0, .expires = expires, .origin = 0, .auth_expires = expires, .authenticated = true };
+}
+
+/// A session of `connection` that permits early data, with `remembered` kept for it.
+fn early(connection: u64, remembered: []const u8) !SessionCache.Early {
+    return .{ .connection = connection, .alpn = try .fromSlice("h3"), .remembered = try .fromSlice(remembered) };
+}
+
+test "session cache: what a connection remembers goes to its own sessions that permit early data, and to no other" {
+    var cache = try SessionCache.init(std.testing.allocator, .{});
+    defer cache.deinit();
+    const first = cache.begin();
+    const second = cache.begin();
+    try std.testing.expect(first != 0 and second != 0 and first != second);
+    for ([_][32]u8{ @splat(1), @splat(2) }, [_]u64{ first, second }) |key, connection| {
+        var one = fields(&key, "early", 100);
+        one.early = try early(connection, "");
+        try std.testing.expect(cache.store(one));
+    }
+    try std.testing.expect(cache.store(fields(&@splat(3), "none", 100)));
+    for ([_][]const u8{ "limits, before the settings came", "limits" }) |bytes| cache.remember(first, &(try Ticket.Remembered.fromSlice(bytes)));
+    for ([_][32]u8{ @splat(1), @splat(2) }, [_][]const u8{ "limits", "" }) |key, want| {
+        var taken = cache.take(&key, .tls13, 50).?;
+        defer taken.release();
+        try expect.equalSlices(u8, "h3", taken.entry.early.?.alpn.constItems());
+        try expect.equalSlices(u8, want, taken.entry.early.?.remembered.constItems());
+    }
+    var taken = cache.take(&@splat(3), .tls13, 50).?;
+    defer taken.release();
+    try std.testing.expect(taken.entry.early == null);
+}
+
+test "session cache: a session that permits early data counts its bytes, and is not kept where there is no memory for them" {
+    const one = @sizeOf(SessionCache.Entry) + 6;
+    var cache = try SessionCache.init(std.testing.allocator, .{ .max_bytes = .fromRaw(one + @sizeOf(SessionCache.Early) - 1) });
+    defer cache.deinit();
+    var entry = fields(&@splat(1), "ticket", 100);
+    try std.testing.expect(cache.store(entry));
+    entry.early = try early(1, "limits");
+    try std.testing.expect(!cache.store(entry));
+    for (1..5) |index| {
+        // The slots, then the entry, its ticket and its early data.
+        var failing: std.testing.FailingAllocator = .init(std.testing.allocator, .{ .fail_index = index });
+        var other = try SessionCache.init(failing.allocator(), .{});
+        defer other.deinit();
+        try expect.equal(index == 4, other.store(entry));
+    }
 }
 
 test "session cache: newest first, used once, expired dropped, bounded per key" {
@@ -132,8 +179,8 @@ fn seal(bytes: []u8) void {
 test "saved sessions are read back into another cache, whole and in their order" {
     var bytes = try written(gpa);
     defer bytes.deinit(gpa);
-    // The magic, version 1, 1000 seconds and three entries.
-    try expect.equalSlices(u8, "cloaksc\x00" ++ "\x00\x01" ++ "\x00\x00\x00\x00\x00\x00\x03\xe8" ++ "\x00\x00\x00\x03", bytes.expose()[0..22]);
+    // The magic, version 2, 1000 seconds and three entries.
+    try expect.equalSlices(u8, "cloaksc\x00" ++ "\x00\x02" ++ "\x00\x00\x00\x00\x00\x00\x03\xe8" ++ "\x00\x00\x00\x03", bytes.expose()[0..22]);
     var cache = try SessionCache.init(gpa, .{});
     defer cache.deinit();
     try cache.load(bytes.expose(), at(1000), .{});
@@ -153,6 +200,65 @@ test "saved sessions are read back into another cache, whole and in their order"
     try std.testing.expect(entry.suite == .ecdhe_ecdsa_aes_256_gcm_sha384 and entry.group == .p384 and entry.pin.? == 3 and !entry.authenticated);
     try expect.equal(@as(u32, 0xfedcba98), entry.age_add);
     for ([_]i64{ 999_123, 7000, 900, 8000 }, [_]i64{ entry.received_ms, entry.expires, entry.origin, entry.auth_expires }) |want, got| try expect.equal(want, got);
+}
+
+test "a saved session keeps its early data's protocol and bytes, once there are any" {
+    var cache = try SessionCache.init(gpa, .{});
+    defer cache.deinit();
+    const longest: [Ticket.max_remembered]u8 = @splat(0xcd);
+    for ([_][32]u8{ @splat(1), @splat(2), @splat(3) }, [_][]const u8{ "limits", "", &longest }) |key, remembered| {
+        var one = lasting(&key, "ticket", 5000);
+        one.early = try early(7, remembered);
+        try std.testing.expect(cache.store(one));
+    }
+    var bytes = try cache.save(gpa, at(1000));
+    defer bytes.deinit(gpa);
+    var next = try SessionCache.init(gpa, .{});
+    defer next.deinit();
+    try next.load(bytes.expose(), at(1000), .{});
+    // No connection of this run is the one it came on.
+    next.remember(7, &(try Ticket.Remembered.fromSlice("another's")));
+    for ([_][32]u8{ @splat(1), @splat(3) }, [_][]const u8{ "limits", &longest }) |key, want| {
+        var taken = next.take(&key, .tls13, 1000).?;
+        defer taken.release();
+        try expect.equalSlices(u8, "h3", taken.entry.early.?.alpn.constItems());
+        try expect.equalSlices(u8, want, taken.entry.early.?.remembered.constItems());
+    }
+    var taken = next.take(&@splat(2), .tls13, 1000).?;
+    defer taken.release();
+    try std.testing.expect(taken.entry.early == null);
+}
+
+test "saved early data no session has is refused under a good digest" {
+    // The first entry is the whole of the file: its flags, then its early data after a ticket of one byte.
+    const flags = 22 + 40 + 10 + 32;
+    const start = flags + 1 + 2 + 48 + 2 + 1;
+    const Edit = struct { at: usize, value: []const u8, remembered: usize = 32 };
+    // Each says as many bytes as there are.
+    for ([_]Edit{
+        .{ .at = start, .value = "\x00\x00\x22" }, // no protocol
+        .{ .at = start, .value = "\x22pppppppppppppppppppppppppppppppppp\x00\x00" }, // nothing remembered
+        .{ .at = start, .value = "\x01h\x01\x01", .remembered = Ticket.max_remembered }, // more than is kept
+        .{ .at = flags, .value = "\x01" }, // not there by the flags
+        .{ .at = 22 + 40, .value = "\x03\x03\xc0\x2c" }, // of a TLS 1.2 session
+    }) |edit| {
+        var cache = try SessionCache.init(gpa, .{});
+        defer cache.deinit();
+        var one = lasting(&@splat(1), "t", 5000);
+        const remembered: [Ticket.max_remembered]u8 = @splat(1);
+        one.early = try early(7, remembered[0..edit.remembered]);
+        try std.testing.expect(cache.store(one));
+        var bytes = try cache.save(gpa, at(1000));
+        defer bytes.deinit(gpa);
+        try expect.equalSlices(u8, "\x02h3", bytes.expose()[start..][0..3]);
+        try expect.equal(start + 5 + edit.remembered + 32, bytes.len());
+        @memcpy(bytes.exposeMut()[edit.at..][0..edit.value.len], edit.value);
+        seal(bytes.exposeMut());
+        var next = try SessionCache.init(gpa, .{});
+        defer next.deinit();
+        try expect.failure(error.InvalidSessions, next.load(bytes.expose(), at(1000), .{}));
+        try expect.equal(@as(usize, 0), next.count());
+    }
 }
 
 test "sessions are saved while they live and only when another run can name their settings" {
@@ -224,7 +330,7 @@ test "saved sessions whose fields no session has are refused under a good digest
         .{ .at = first + 2, .value = "\x13\x05" }, // TLS_AES_128_CCM_8_SHA256
         .{ .at = first + 4, .value = "\x00\x00" }, // no group
         .{ .at = first + 10, .value = "\x80" }, // received before the epoch
-        .{ .at = first + 10 + 32, .value = "\x05" }, // a flag no version sets
+        .{ .at = first + 10 + 32, .value = "\x09" }, // a flag no version sets
         .{ .at = first + 10 + 34, .value = "\x01" }, // a pin the flags say is not there
         .{ .at = first + 10 + 35 + 48, .value = "\x00\x00" }, // no ticket
         .{ .at = first + 10 + 35 + 48, .value = "\xff\xff" }, // one past the end
@@ -288,8 +394,15 @@ test "fuzz saved sessions: any bytes load whole or not at all" {
 fn loadsAny(_: void, case: *shakedown.Case) !void {
     var seed = try written(gpa);
     defer seed.deinit(gpa);
+    var quic = try SessionCache.init(gpa, .{});
+    defer quic.deinit();
+    var one = lasting(&@splat(1), "ticket", 5000);
+    one.early = try early(1, "limits");
+    try std.testing.expect(quic.store(one));
+    var with_early = try quic.save(gpa, at(1000));
+    defer with_early.deinit(gpa);
     var buffer: [2048]u8 = undefined;
-    const bytes = inputs.draw(case, &buffer, &.{seed.expose()}, 256);
+    const bytes = inputs.draw(case, &buffer, &.{ seed.expose(), with_early.expose() }, 256);
     // Most reach the entries only under a digest of what they now are.
     if (shakedown.gen.boolean(case.source)) seal(bytes);
     var cache = try SessionCache.init(gpa, .{});
