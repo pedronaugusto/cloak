@@ -272,11 +272,21 @@ test "quic server enforces levels and alignment" {
     }
 }
 
-test "quic server options require application protocols and credentials" {
-    try expect.failure(error.InvalidOptions, Handshake.server(std.testing.allocator, .{ .credentials = &.{}, .parameters = "", .alpn = &.{"h3"} }));
-    const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{});
+test "quic server options require application protocols, credentials and transport parameters" {
+    const gpa = std.testing.allocator;
+    const pair = try QuicLoop(.aes_128_gcm_sha256).init(gpa, .{});
     defer pair.deinit();
-    try expect.failure(error.InvalidOptions, Handshake.server(std.testing.allocator, .{ .credentials = &.{.{ .identity = pair.server_identity }}, .parameters = "", .alpn = &.{} }));
+    const whole: Handshake.ServerOptions = .{ .credentials = &.{.{ .identity = pair.server_identity }}, .parameters = "server-params", .alpn = &.{"h3"} };
+    var made = try Handshake.server(gpa, whole);
+    made.deinit();
+    var options = whole;
+    options.credentials = &.{};
+    try expect.failure(error.InvalidOptions, Handshake.server(gpa, options));
+    options = whole;
+    options.alpn = &.{};
+    try expect.failure(error.InvalidOptions, Handshake.server(gpa, options));
+    // As they are when nobody set them.
+    try expect.failure(error.InvalidOptions, Handshake.server(gpa, .{ .credentials = whole.credentials, .alpn = whole.alpn }));
 }
 
 test "fuzz quic server input at every level never authenticates" {

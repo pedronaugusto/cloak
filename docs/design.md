@@ -711,9 +711,13 @@ other implementations accept is the interop suites'.
 Hello negotiation checks exact nested lengths, positive suite/group/signature
 allowlists, session echoes and duplicates before returning borrowed fields.
 Server choices bind to the client offers. ALPN is one offered nonempty protocol;
-QUIC requires ALPN and the presence of opaque transport parameters. Empty
-parameter bytes are allowed: the eventual consumer owns parameter validation
-and acceptance. Cookie-only HRR is valid; a requested group must not already
+QUIC requires ALPN and the presence of opaque transport parameters. A peer's may
+be empty here: the eventual consumer owns parameter validation and acceptance.
+This end's may not: every endpoint sends its initial_source_connection_id (RFC
+9000 section 7.3), so `quic.Handshake.client` and `server` refuse an empty
+`parameters` with `InvalidOptions`. It is also the default, so a program that
+only hands TLS options to a QUIC implementation need not name what that sets, and
+an implementation that sets nothing is told. Cookie-only HRR is valid; a requested group must not already
 have a share. The handshake holds the ServerHello to the retry's suite and to
 one retry. No ephemeral key generation or handshake randomness is supplied by
 the encoder, and none is injected through a consumer API.

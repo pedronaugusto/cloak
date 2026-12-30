@@ -213,8 +213,16 @@ test "quic client certificate response goes out at the handshake level" {
     try std.testing.expect(pair.peer.client_finished_ok);
 }
 
-test "quic options require application protocols" {
-    try expect.failure(error.InvalidOptions, Handshake.client(std.testing.allocator, .{ .identity = .{ .dns = "example.com" }, .verify = .none, .parameters = "", .alpn = &.{} }));
+test "quic options require application protocols and transport parameters" {
+    const gpa = std.testing.allocator;
+    const whole: Handshake.Options = .{ .identity = .{ .dns = "example.com" }, .verify = .none, .parameters = "client-params", .alpn = &.{"h3"} };
+    var made = try Handshake.client(gpa, whole);
+    made.deinit();
+    var options = whole;
+    options.alpn = &.{};
+    try expect.failure(error.InvalidOptions, Handshake.client(gpa, options));
+    // As they are when nobody set them.
+    try expect.failure(error.InvalidOptions, Handshake.client(gpa, .{ .identity = whole.identity, .verify = whole.verify, .alpn = whole.alpn }));
 }
 
 test "fuzz quic handshake input at every level never authenticates" {

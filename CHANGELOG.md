@@ -38,6 +38,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `tls.dtls.Datagram.keyUpdate`, `tls.dtls.Datagram.newConnectionIds`, `tls.dtls.Datagram.requestConnectionIds`,
   `tls.dtls.Datagram.failure`, `tls.Session.open`, `tls.Session.accept`, `tls.Session.requestCertificate`,
   `tls.Session.keyUpdate` and `tls.Session.finish`, and what the private field `tls.dtls.Datagram.failure_now` holds.
+- `tls.quic.Handshake.client` and `tls.quic.Handshake.server` refuse empty transport parameters with `InvalidOptions`: a QUIC
+  endpoint always sends at least one, its initial_source_connection_id (RFC 9000 section 7.3). Nothing to change where
+  they are set.
 - `tls.quic.Handshake.Event` has `early_offer` and `early_data`: a `switch` over it needs two more cases, which only a
   handshake made with `early_data` reaches.
 - `tls.SessionCache.save` writes version 2 of its form, and `tls.SessionCache.load` reads that one alone: sessions saved by
@@ -83,6 +86,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Changed
 
+- `parameters` in the options of `tls.quic.Handshake.client` and `tls.quic.Handshake.server` has a default, empty, for a program
+  that hands its TLS options to a QUIC implementation, which sets them.
 - What a connection lends of its peer is valid until its `deinit`, after a failure too, on every carrier: the texts of
   `info`, the certificates of `peerLeaf` and `peerChain`, and the transport parameters of a QUIC `peer_parameters` event.
   Secrets are erased at the failure.

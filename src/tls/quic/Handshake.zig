@@ -49,8 +49,11 @@ pub const max_remembered = Ticket.max_remembered;
 pub const Options = struct {
     identity: types.Identity,
     verify: Verify,
-    /// The caller's QUIC transport parameters: the quic_transport_parameters extension body.
-    parameters: []const u8,
+    /// The caller's QUIC transport parameters: the quic_transport_parameters extension body. A QUIC
+    /// implementation sets them, over whatever options it is handed. Never empty in a handshake
+    /// (`InvalidOptions`): each end sends at least its initial_source_connection_id (RFC 9000
+    /// section 7.3).
+    parameters: []const u8 = "",
     /// Application protocols, required: QUIC runs only under ALPN.
     alpn: []const []const u8,
     server_name: ServerName = .identity,
@@ -114,8 +117,8 @@ pub const Options = struct {
 pub const ServerOptions = struct {
     /// Chains the server can present, with the names each answers for. At least one.
     credentials: []const Server.Credential,
-    /// The server's transport parameters: the quic_transport_parameters extension body.
-    parameters: []const u8,
+    /// The server's transport parameters: as `Options.parameters`.
+    parameters: []const u8 = "",
     /// Application protocols in the server's order of preference, required.
     alpn: []const []const u8,
     unknown_name: @FieldType(Server.Options, "unknown_name") = .first,
@@ -245,7 +248,7 @@ pub fn client(gpa: std.mem.Allocator, options: Options) InitError!Handshake {
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
-    if (options.alpn.len == 0) return error.InvalidOptions;
+    if (options.alpn.len == 0 or options.parameters.len == 0) return error.InvalidOptions;
     const identity = Client.reference(options.identity);
     const sni: []const u8 = switch (options.server_name) {
         .identity => switch (identity) {
@@ -295,7 +298,7 @@ pub fn server(gpa: std.mem.Allocator, options: ServerOptions) InitError!Handshak
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
-    if (options.alpn.len == 0) return error.InvalidOptions;
+    if (options.alpn.len == 0 or options.parameters.len == 0) return error.InvalidOptions;
     const hs = try Server.init(gpa, .{
         .suites = options.suites,
         .groups = options.groups,
