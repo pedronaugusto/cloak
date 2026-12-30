@@ -235,22 +235,22 @@ test "F89 catalogue_delegated_parent_expiry_and_raw_key_namespace (raw keys: a c
 test "raw public keys: EncryptedExtensions answers only what was offered, with one type" {
     const raw: Hello.Options = .{ .raw_server_key = true };
     const answer = [_]u8{ 8, 0, 0, 7, 0, 5, 0, 20, 0, 1, 2 };
-    try std.testing.expect((try Hello.encrypted(&answer, raw, false)).raw_server_key);
-    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(&answer, .{}, false));
+    try std.testing.expect((try Hello.encrypted(&answer, raw, .{})).raw_server_key);
+    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(&answer, .{}, .{}));
     const x509 = [_]u8{ 8, 0, 0, 7, 0, 5, 0, 20, 0, 1, 0 };
-    try expect.failure(error.UnofferedSelection, Hello.encrypted(&x509, raw, false));
+    try expect.failure(error.UnofferedSelection, Hello.encrypted(&x509, raw, .{}));
     const two = [_]u8{ 8, 0, 0, 8, 0, 6, 0, 20, 0, 2, 2, 2 };
-    try expect.failure(error.DecodeError, Hello.encrypted(&two, raw, false));
+    try expect.failure(error.DecodeError, Hello.encrypted(&two, raw, .{}));
     // A client holding both forms takes either answer to client_certificate_type; one holding
     // raw keys alone takes X.509 nowhere.
     const client_raw = [_]u8{ 8, 0, 0, 7, 0, 5, 0, 19, 0, 1, 2 };
     const client_x509 = [_]u8{ 8, 0, 0, 7, 0, 5, 0, 19, 0, 1, 0 };
     for ([_]Hello.ClientTypes{ .raw_then_x509, .x509_then_raw }) |both| {
-        try std.testing.expect((try Hello.encrypted(&client_raw, .{ .client_types = both }, false)).raw_client_key);
-        try std.testing.expect(!(try Hello.encrypted(&client_x509, .{ .client_types = both }, false)).raw_client_key);
+        try std.testing.expect((try Hello.encrypted(&client_raw, .{ .client_types = both }, .{})).raw_client_key);
+        try std.testing.expect(!(try Hello.encrypted(&client_x509, .{ .client_types = both }, .{})).raw_client_key);
     }
-    try expect.failure(error.UnofferedSelection, Hello.encrypted(&client_x509, .{ .client_types = .raw }, false));
-    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(&client_raw, .{}, false));
+    try expect.failure(error.UnofferedSelection, Hello.encrypted(&client_x509, .{ .client_types = .raw }, .{}));
+    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(&client_raw, .{}, .{}));
     try expect.equalSlices(u8, &.{ 2, 0 }, Hello.ClientTypes.raw_then_x509.list());
     try expect.equalSlices(u8, &.{ 0, 2 }, Hello.ClientTypes.x509_then_raw.list());
 }

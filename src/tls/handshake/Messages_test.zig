@@ -107,6 +107,11 @@ test "messages ticket lifetime nonce and early data bounds" {
     try expect.equal(@as(?u32, null), ticket.early_data);
     const early = [_]u8{ 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'k', 0, 8, 0, 42, 0, 4, 0, 0, 0x40, 0 };
     try expect.equal(@as(?u32, 16384), (try M.newSessionTicket(message(4, &early, &buf))).early_data);
+    // Written, either is what was read.
+    var out: [64]u8 = undefined;
+    var read: [64]u8 = undefined;
+    try expect.equalSlices(u8, message(4, &body, &buf), try M.buildNewSessionTicket(&out, try M.newSessionTicket(message(4, &body, &read))));
+    try expect.equalSlices(u8, message(4, &early, &buf), try M.buildNewSessionTicket(&out, .{ .lifetime = 1, .age_add = 0, .nonce = "", .ticket = "k", .early_data = 16384 }));
     for (0..body.len + 4) |len| {
         const wire = message(4, &body, &buf);
         try std.testing.expect(len >= wire.len or std.meta.isError(M.newSessionTicket(wire[0..len])));

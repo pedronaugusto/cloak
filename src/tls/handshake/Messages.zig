@@ -261,11 +261,15 @@ pub fn finished(message: []const u8, len: usize) ParseError![]const u8 {
 /// Lifetimes above seven days are illegal (RFC 8446 section 4.6.1).
 pub const max_ticket_lifetime = 7 * 24 * 60 * 60;
 
+/// The max_early_data_size of a QUIC ticket that permits early data (RFC 9001 section 4.6.1); there is
+/// no other. How much may be sent is the transport's.
+pub const quic_early_data = 0xffffffff;
+
 /// `early_data` is the ticket's max_early_data_size, when it permits early data.
 pub const Ticket = struct { lifetime: u32, age_add: u32, nonce: []const u8, ticket: []const u8, early_data: ?u32 = null };
 
 /// Validates a NewSessionTicket. Unknown extensions are ignored; early_data is its four-byte limit,
-/// which the client never uses and whose value the transport may hold it to.
+/// whose value the transport may hold it to.
 pub fn newSessionTicket(message: []const u8) ParseError!Ticket {
     @setRuntimeSafety(true);
     const parsed = try body(message);
@@ -302,16 +306,20 @@ pub fn keyUpdate(message: []const u8) ParseError!bool {
 
 pub const BuildError = Writer.WriteError;
 
-/// A NewSessionTicket without extensions: this server never permits early data.
-pub fn buildNewSessionTicket(out: []u8, lifetime: u32, age_add: u32, nonce: []const u8, ticket: []const u8) BuildError![]u8 {
+/// A NewSessionTicket; `early_data` is the max_early_data_size of one that permits early data.
+pub fn buildNewSessionTicket(out: []u8, ticket: Ticket) BuildError![]u8 {
     @setRuntimeSafety(true);
     var w: Writer = .{ .bytes = out };
     try header(&w, .new_session_ticket);
-    try w.int(u32, lifetime);
-    try w.int(u32, age_add);
-    try w.vector(u8, nonce);
-    try w.vector(u16, ticket);
-    try w.int(u16, 0);
+    try w.int(u32, ticket.lifetime);
+    try w.int(u32, ticket.age_add);
+    try w.vector(u8, ticket.nonce);
+    try w.vector(u16, ticket.ticket);
+    if (ticket.early_data) |limit| {
+        try w.int(u16, 8);
+        try w.put(&.{ 0, 42, 0, 4 });
+        try w.int(u32, limit);
+    } else try w.int(u16, 0);
     return seal(&w);
 }
 

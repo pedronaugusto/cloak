@@ -301,10 +301,10 @@ test "connection_id and use_srtp answers: only what was offered, one profile, no
     thirteen.suites = suites.Suite.tls13_only;
     var ee_buffer: [128]u8 = undefined;
     const ee = try Hello.buildEncrypted(&ee_buffer, .{ .srtp = .aead_aes_128_gcm });
-    try expect.equal(Hello.Srtp.aead_aes_128_gcm, (try Hello.encrypted(ee, thirteen, false)).srtp.?);
+    try expect.equal(Hello.Srtp.aead_aes_128_gcm, (try Hello.encrypted(ee, thirteen, .{})).srtp.?);
     var no_srtp = thirteen;
     no_srtp.srtp = &.{};
-    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(ee, no_srtp, false));
+    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(ee, no_srtp, .{}));
     const share: [32]u8 = @splat(9);
     const server13 = try Hello.buildServer(&buffer, .datagram, &random, "", .aes_128_gcm_sha256, .x25519, &share, null, "s");
     var shares = [_]Hello.Share{.{ .group = .x25519, .bytes = &share }};

@@ -94,9 +94,9 @@ test "a server's record_size_limit: TLS 1.2's ServerHello or TLS 1.3's Encrypted
     try expect.failure(error.DecodeError, Hello.server(serverHello12(&buf, good ++ "\x00\x1c\x00\x01\x40"), "", &.{}, client12, .{}));
     // EncryptedExtensions: taken on streams and datagrams, unsolicited in QUIC.
     const ee = "\x08\x00\x00\x08\x00\x06\x00\x1c\x00\x02\x02\x00";
-    try expect.equal(@as(?u16, 512), (try Hello.encrypted(ee, .{}, false)).record_size_limit);
-    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(ee, .{ .transport = .quic, .min_version = .tls13, .alpn = &.{"h3"} }, false));
-    try expect.failure(error.InvalidHello, Hello.encrypted("\x08\x00\x00\x08\x00\x06\x00\x1c\x00\x02\x00\x10", .{}, false));
+    try expect.equal(@as(?u16, 512), (try Hello.encrypted(ee, .{}, .{})).record_size_limit);
+    try expect.failure(error.UnsolicitedExtension, Hello.encrypted(ee, .{ .transport = .quic, .min_version = .tls13, .alpn = &.{"h3"} }, .{}));
+    try expect.failure(error.InvalidHello, Hello.encrypted("\x08\x00\x00\x08\x00\x06\x00\x1c\x00\x02\x00\x10", .{}, .{}));
 }
 
 /// Sends `message` from `from` to `to`, reading as it goes; returns the longest protected record

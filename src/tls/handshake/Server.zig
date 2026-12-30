@@ -1958,7 +1958,7 @@ fn issueTickets(self: *Server) Client.Error!void {
         const sealed = Ticket.seal(key, drawn[0..Ticket.salt_length], &state, &sealed_buf);
         const lifetime: u32 = @intCast(@min(expires - now_s, Messages.max_ticket_lifetime)); // positive and at most seven days
         const dst = try self.reserve(4 + 4 + 4 + 2 + 2 + sealed.len + 2);
-        const message = try Messages.buildNewSessionTicket(dst, lifetime, state.age_add, &nonce, sealed);
+        const message = try Messages.buildNewSessionTicket(dst, .{ .lifetime = lifetime, .age_add = state.age_add, .nonce = &nonce, .ticket = sealed });
         // Post-handshake: sent, never part of the transcript.
         try scratch.flight.queueMessage(.application, message.len);
     }

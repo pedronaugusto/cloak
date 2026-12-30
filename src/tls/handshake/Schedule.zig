@@ -75,6 +75,17 @@ pub fn Schedule(comptime suite: suites.Suite13) type {
             self.root.deinit();
             self.phase = .complete;
         }
+        /// client_early_traffic_secret (RFC 8446 section 7.1) of a ticket's `psk`, over `hello_hash`,
+        /// the hash of the whole ClientHello that offers it. A key of its own, before any schedule
+        /// stands, so that what protects early data comes from nothing the server said.
+        pub fn earlyTraffic(prefix: Labels.Prefix, psk: *const [length]u8, hello_hash: *const [length]u8, out: *[length]u8) void {
+            @setRuntimeSafety(true);
+            var early = Secret.init(undefined);
+            defer early.deinit();
+            const zero: [length]u8 = @splat(0);
+            Labels.extract(Hash, early.exposeMut(), &zero, psk);
+            expand(prefix, out, early.expose(), "c e traffic", hello_hash);
+        }
         /// The PSK a NewSessionTicket with `nonce` carries (RFC 8446 section 4.6.1).
         pub fn ticketSecret(self: *const Self, nonce: []const u8, out: *[length]u8) ExportError!void {
             @setRuntimeSafety(true);

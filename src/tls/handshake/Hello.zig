@@ -77,6 +77,8 @@ pub const ClientTypes = enum {
         };
     }
 };
+/// The early_data extension's number (RFC 8446 section 4.2.10).
+pub const early_data_extension = 42;
 /// The connection_id extension's number (RFC 9146 section 3).
 pub const connection_id_extension = 54;
 /// The use_srtp extension's number (RFC 5764 section 4.1.1).
@@ -402,12 +404,13 @@ pub const EncodeError = ValidateError || Writer.WriteError;
 /// What a client says of resumption: that it takes tickets (psk_key_exchange_modes, PSK-DHE
 /// only), and the PSKs it offers, if any: a ticket with its obfuscated age, or provisioned keys.
 /// Each offer's binder is written as zeros, `binder_len` bytes, in the binders that end the
-/// hello, for the caller to fill.
+/// hello, for the caller to fill. `early`: QUIC early data goes with the first of them.
 pub const Resume = struct {
     modes: bool = false,
     offers: []const PskOffer = &.{},
     /// TLS 1.2 SessionTicket (RFC 5077): null sends none, empty asks for one, else the ticket.
     ticket12: ?[]const u8 = null,
+    early: bool = false,
 
     /// The bytes of the binders vector that ends a hello with these offers; 0 with none.
     pub fn bindersLength(resumption: Resume) usize {
@@ -457,6 +460,11 @@ pub fn clientForm(out: []u8, random: *const [32]u8, session_in: []const u8, lega
     try validate(options);
     const ech = form == .inner or form == .encoded or form == .outer;
     if (ech and options.allows12()) return error.InvalidOptions;
+    // Early data is QUIC's, and nothing without a PSK to protect it.
+    if (resumption.early) {
+        const offered = if (form == .outer) form.outer.psk.len else resumption.offers.len;
+        if (options.transport != .quic or offered == 0) return error.InvalidOptions;
+    }
     const session = if (form == .encoded) "" else session_in;
     const sni = switch (form) {
         .outer => |o| o.name,
@@ -557,6 +565,9 @@ pub fn clientForm(out: []u8, random: *const [32]u8, session_in: []const u8, lega
     }
     if (options.grease) |grease| try extension(&w, grease.last, &.{0});
     if (tls13 and (resumption.modes or resumption.offers.len != 0)) try extension(&w, 45, &.{ 1, 1 });
+    // An ECH outer hello says it too, so that a server that opens no inner one knows to pass over
+    // the early data (RFC 9849 section 6.1).
+    if (resumption.early) try extension(&w, early_data_extension, "");
     if (form == .outer) {
         // Random bytes in the shape of the inner offer: nothing a client-facing server can resume.
         if (form.outer.psk.len != 0) try greasePsk(&w, form.outer.psk);
@@ -1244,9 +1255,16 @@ fn recognized(id: u16) bool {
 /// `srtp`: DTLS 1.3, the SRTP profile the server chose.
 /// `raw_server_key`, `raw_client_key`: the server selected the raw public key type (RFC 7250)
 /// for its own Certificate, and for the client's.
-pub const EncryptedExtensions = struct { alpn: []const u8, parameters: []const u8, ech: ?[]const u8 = null, srtp: ?Srtp = null, raw_server_key: bool = false, raw_client_key: bool = false, record_size_limit: ?u16 = null };
-/// `ech_sent`: the hello carried encrypted_client_hello, real or GREASE, so the server may answer it.
-pub fn encrypted(message: []const u8, options: Options, ech_sent: bool) ParseError!EncryptedExtensions {
+/// `early_data`: the server takes the early data the hello offered.
+pub const EncryptedExtensions = struct { alpn: []const u8, parameters: []const u8, ech: ?[]const u8 = null, srtp: ?Srtp = null, raw_server_key: bool = false, raw_client_key: bool = false, record_size_limit: ?u16 = null, early_data: bool = false };
+/// What the hello carried beyond its options, so that the server may answer it.
+pub const Sent = struct {
+    /// encrypted_client_hello, real or GREASE.
+    ech: bool = false,
+    /// early_data.
+    early: bool = false,
+};
+pub fn encrypted(message: []const u8, options: Options, sent: Sent) ParseError!EncryptedExtensions {
     @setRuntimeSafety(true);
     if (message.len < 4 or message[0] != 8 or std.mem.readInt(u24, message[1..4], .big) != message.len - 4) return error.InvalidLength;
     var r: Reader = .{ .bytes = message[4..] };
@@ -1259,6 +1277,7 @@ pub fn encrypted(message: []const u8, options: Options, ech_sent: bool) ParseErr
     var srtp: ?Srtp = null;
     var types: CertificateTypes = .{};
     var record_size_limit: ?u16 = null;
+    var early_data = false;
     while (try ext.next()) |item| switch (item.id) {
         client_certificate_type, server_certificate_type => {
             var value: Reader = .{ .bytes = item.bytes };
@@ -1270,7 +1289,7 @@ pub fn encrypted(message: []const u8, options: Options, ech_sent: bool) ParseErr
             try value.finish();
         },
         Ech.extension_id => {
-            if (!ech_sent) return error.UnsolicitedExtension;
+            if (!sent.ech) return error.UnsolicitedExtension;
             Ech.checkList(item.bytes) catch return error.DecodeError;
             ech = item.bytes;
         },
@@ -1296,13 +1315,18 @@ pub fn encrypted(message: []const u8, options: Options, ech_sent: bool) ParseErr
             parameters = item.bytes;
             has_parameters = true;
         },
+        early_data_extension => {
+            if (!sent.early) return error.InvalidHello;
+            if (item.bytes.len != 0) return error.DecodeError;
+            early_data = true;
+        },
         // One cloak knows is out of place here (illegal_parameter); one it does not know it
         // never sent.
         else => return if (recognized(item.id)) error.InvalidHello else error.UnsolicitedExtension,
     };
     if ((options.require_alpn or options.transport == .quic) and alpn.len == 0) return error.NoApplicationProtocol;
     if (options.transport == .quic and !has_parameters) return error.MissingExtension;
-    return .{ .alpn = alpn, .parameters = parameters, .ech = ech, .srtp = srtp, .raw_server_key = types.raw_server_key, .raw_client_key = types.raw_client_key, .record_size_limit = record_size_limit };
+    return .{ .alpn = alpn, .parameters = parameters, .ech = ech, .srtp = srtp, .raw_server_key = types.raw_server_key, .raw_client_key = types.raw_client_key, .record_size_limit = record_size_limit, .early_data = early_data };
 }
 
 /// A ServerHello selecting `suite`, answering the client's share for `group`, when `psk`
@@ -1449,6 +1473,8 @@ pub const EncryptedParts = struct {
     client_certificate_type: ?CertificateType = null,
     /// This server's record_size_limit, answering the client's (RFC 8449).
     record_size_limit: ?u16 = null,
+    /// QUIC: the server takes the early data the client offers.
+    early_data: bool = false,
 };
 
 fn recordSizeExtension(w: *Writer, limit: u16) Writer.WriteError!void {
@@ -1492,6 +1518,7 @@ pub fn buildEncrypted(out: []u8, parts: EncryptedParts) Writer.WriteError![]u8 {
     if (parts.client_certificate_type) |kind| try extension(&w, client_certificate_type, &.{@backingInt(kind)});
     if (parts.server_certificate_type) |kind| try extension(&w, server_certificate_type, &.{@backingInt(kind)});
     if (parts.record_size_limit) |limit| try recordSizeExtension(&w, limit);
+    if (parts.early_data) try extension(&w, early_data_extension, "");
     var retry_len: usize = 0;
     for (parts.ech_retry) |key| if (key.retry) {
         retry_len += key.wire().len;

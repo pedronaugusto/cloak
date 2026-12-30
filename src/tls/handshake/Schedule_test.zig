@@ -63,7 +63,7 @@ test "schedule invalid phases never expose prior output" {
     }
 }
 
-test "RFC8448 resumed handshake: binder, PSK-DHE handshake secrets and resumption master" {
+test "RFC8448 resumed handshake: binder, early traffic secret, PSK-DHE handshake secrets and resumption master" {
     const K = S.Schedule(.aes_128_gcm_sha256);
     const psk = hex("4ecd0eb6ec3b4d87f5d6028f922ca4c5851a277fd41311c9e62d2c9492e1c4f3");
     // Section 4: the binder over the hash of the ClientHello up to its binders.
@@ -77,6 +77,10 @@ test "RFC8448 resumed handshake: binder, PSK-DHE handshake secrets and resumptio
     flipped[31] ^= 1;
     try expect.failure(error.BadBinder, K.checkBinder(.tls13, &psk, &truncated, &flipped));
     try expect.failure(error.BadBinder, K.checkBinder(.tls13, &psk, &truncated, expected[0..31]));
+    // The early traffic secret, over the whole ClientHello.
+    var early: [32]u8 = undefined;
+    K.earlyTraffic(.tls13, &psk, &hex("08ad0fa05d7c7233b1775ba2ff9f4c5b8b59276b7f227f13a976245f5d960913"), &early);
+    try expect.equalSlices(u8, &hex("3fbbe6a60deb66c30a32795aba0eff7eaa10105586e7be5c09678d63b6caab62"), &early);
     // The handshake secrets: early secret from the PSK, then the X25519 secret.
     const shared = hex("f44194756ff9ec9d25180635d66ea6824c6ab3bf179977be37f723570e7ccb2e");
     const hello = hex("f736cb34fe25e701551bee6fd24c1cc7102a7daf9405cb15d97aafe16f757d03");
