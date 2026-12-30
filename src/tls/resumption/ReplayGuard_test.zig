@@ -83,7 +83,11 @@ test "a guard admits nothing for a window after it starts" {
     try expect.equal(.just_started, guard.admit(&claimOf(&guard, 1, start, start)));
     try expect.equal(.just_started, guard.admit(&claimOf(&guard, 1, start + window - 1, start + window - 1)));
     try expect.equal(.admitted, guard.admit(&claimOf(&guard, 1, start + window, start + window)));
-    // It is when the message was sent that counts, not when it comes.
+    // An age that puts the message after the first window does not open it.
+    try expect.equal(.just_started, guard.admit(&claimOf(&guard, 3, start + window + 1000, start + 1500)));
+    try expect.equal(.just_started, guard.admit(&claimOf(&guard, 3, start + 2 * window - 1, start + window - 1)));
+    try expect.equal(.admitted, guard.admit(&claimOf(&guard, 3, start + 2 * window, start + window)));
+    // Nor is a message admitted after it that may have been sent before.
     try expect.equal(.just_started, guard.admit(&claimOf(&guard, 2, start + window - 1, start + window + 5)));
 }
 

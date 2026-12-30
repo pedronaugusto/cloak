@@ -68,7 +68,7 @@ pub const Verdict = enum {
     other_guard,
     /// The ticket's age puts the message outside the window.
     out_of_window,
-    /// The message could have been sent before this guard stood.
+    /// The guard has not stood for a whole window yet, or the message could have been sent before it did.
     just_started,
     /// The clock stands before a moment for which the guard has forgotten messages already.
     clock_went_back,
@@ -143,7 +143,9 @@ pub fn admit(self: *ReplayGuard, claim: *const Claim) Verdict {
     const opens = sent.saturatingSub(self.window);
     const closes = sent.saturatingAdd(self.window);
     if (claim.now.compare(opens) == .lt or claim.now.compare(closes) == .gt) return .out_of_window;
-    // Any time the message could have been admitted at lies after the start, or another guard may have.
+    // Nothing in the first window (RFC 8446 section 8.2), whatever a message says of its age; and after it
+    // only what no guard before this one can have admitted, by its age and its window.
+    if (claim.now.saturatingSub(self.window).compare(self.started) == .lt) return .just_started;
     if (opens.compare(self.started) == .lt) return .just_started;
     const hash = std.crypto.auth.siphash.SipHash64(1, 3).toInt(&claim.proof, &self.spread);
     var guard = self.table.acquire();

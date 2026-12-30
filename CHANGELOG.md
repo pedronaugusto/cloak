@@ -39,9 +39,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `tls.quic.Handshake.refuseEarlyData`. A retry request, a session not resumed, another suite and another protocol
   refuse early data, and the handshake goes on. TLS over streams and DTLS neither offer nor accept any.
 - `tls.quic.ReplayGuard` admits a client's first message with early data once: by its ticket's age within a window of ten
-  seconds, then by its binder. One guard serves every handshake of a server, from any thread, in memory of a fixed size,
-  and refuses when it is full, just made, or the clock went back. Servers that share ticket keys and not a guard refuse
-  the early data of each other's tickets.
+  seconds, then by its binder, and none in the first window after the guard is made. One guard serves every handshake of
+  a server, from any thread, in memory of a fixed size, and refuses when it is full or the clock went back. Servers that
+  share ticket keys and not a guard refuse the early data of each other's tickets.
 - `tls.quic.Handshake.remember` keeps up to `tls.quic.Handshake.max_remembered` bytes with a client's sessions, in
   `tls.SessionCache` and in what it saves; `EarlyData.remembered` is a server's, sealed in its tickets.
 - `tls.quic.Keys`, the keys of QUIC's packets, in version 1 (RFC 9001) and version 2 (RFC 9369): made for a
