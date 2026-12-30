@@ -4,6 +4,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-30
+
 ### Breaking
 
 - What a handshake proved of the peer is answered until `deinit`, a later failure or not, by one rule on every carrier:
@@ -101,6 +103,7 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `WrongPhase`, and every later one is `WrongPhase`.
 - A client answers an early_data extension in EncryptedExtensions that its hello did not ask for with
   unsupported_extension (`UnsolicitedExtension`, RFC 8446 section 4.2), where it was illegal_parameter (`InvalidHello`).
+- Pins preflight 0.27.3.
 
 ## [0.27.0] - 2026-12-29
 
