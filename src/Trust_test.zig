@@ -340,6 +340,41 @@ test "a snapshot verifies a chain, and the receipt outlives it" {
     try std.testing.expect(receipt.token.eql(.{}));
 }
 
+test "a snapshot judges a handshake's request, and the receipt answers that request alone" {
+    @setRuntimeSafety(true);
+    const gpa = std.testing.allocator;
+    var trust = Trust.init(gpa);
+    defer trust.deinit();
+    try trust.addDer(vector.root, .{});
+    const snapshot = try trust.freeze();
+    defer snapshot.deinit();
+    const options = try vector.options();
+    const request: V.Request = .{
+        .chain = options.chain,
+        .identity = options.identity,
+        .time = options.time,
+        .trust_generation = snapshot.generation(),
+        .policy_generation = .fromRaw(3),
+        .token = .{ .generation = .fromRaw(7), .id = .fromRaw(2) },
+    };
+    var receipt = try snapshot.judge(gpa, request, .{ .fixed = request.time });
+    defer receipt.deinit();
+    try std.testing.expect(receipt.authenticated);
+    try std.testing.expect(receipt.token.eql(request.token));
+    try receipt.check(request);
+    var other = request;
+    other.token.id = .fromRaw(3);
+    try expect.failure(error.WrongVerificationRequest, receipt.check(other));
+    // A chain checked on its own answers no handshake.
+    var alone = try snapshot.verify(gpa, options);
+    defer alone.deinit();
+    try expect.failure(error.WrongVerificationRequest, alone.check(request));
+    // A refusal is the one `verify` gives.
+    other = request;
+    other.identity = .{ .dns = "other.example" };
+    try expect.failure(error.IdentityMismatch, snapshot.judge(gpa, other, .{ .fixed = other.time }));
+}
+
 test "a snapshot verifies by every option it is given" {
     @setRuntimeSafety(true);
     const gpa = std.testing.allocator;

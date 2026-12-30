@@ -160,7 +160,7 @@ pub fn Pair(comptime suite: Suite13) type {
                         } else |err| {
                             if (err == error.OutOfMemory) return err;
                             self.last_verification_error = err;
-                            try self.conn.provide(request.token, .{ .verification_failed = failure(err) });
+                            try self.conn.provide(request.token, .{ .verification_failed = .of(err) });
                         }
                     },
                     .choose => return error.UnexpectedChoice,
@@ -172,14 +172,6 @@ pub fn Pair(comptime suite: Suite13) type {
                 }
             }
             return answered;
-        }
-
-        fn failure(err: anyerror) Connection.VerifyFailure {
-            return switch (err) {
-                error.NoTrustedPath => .untrusted,
-                error.InvalidValidity => .expired,
-                else => .bad_certificate,
-            };
         }
 
         const Signature = struct { bytes: [128]u8 = undefined, len: usize = 0 };

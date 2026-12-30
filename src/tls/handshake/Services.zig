@@ -22,7 +22,8 @@ pub const Service = union(enum) {
     /// A server made with `choose`: say what this client is answered with, by what it offers. Asked
     /// once, before anything is negotiated; the offer is lent until the answer.
     choose: Server.Offer,
-    /// Verify this chain and answer with the receipt or the failure.
+    /// Verify this chain and answer with the receipt or the failure: `Trust.Snapshot.judge` takes the
+    /// request as it is, and `VerifyFailure.of` names a refusal.
     verify: types.Request,
     /// Sign this CertificateVerify content for the client certificate.
     sign: SignRequest,
@@ -37,7 +38,37 @@ pub const Request = struct { token: types.Token, service: Service };
 /// above all, RFC 6066 section 8), `unsupported` unsupported_certificate, `unknown`
 /// certificate_unknown (any other reason the verifier gives: its own policy said no), `internal`
 /// internal_error.
-pub const VerifyFailure = enum { untrusted, bad_certificate, expired, revoked, bad_status, unsupported, unknown, internal };
+pub const VerifyFailure = enum {
+    untrusted,
+    bad_certificate,
+    expired,
+    revoked,
+    bad_status,
+    unsupported,
+    unknown,
+    internal,
+
+    /// What a verifier may refuse a chain with: the errors of cloak's own (`Trust.Snapshot.verify` and
+    /// `judge`), `Failed` for a reason of the caller's that no other error names, and what kept it from
+    /// a verdict.
+    pub const Error = certificates.verify.VerifyError || error{ OutOfMemory, Failed } || std.Io.Cancelable;
+
+    /// The failure that tells the peer of `err`. A verifier short of memory or canceled reached no
+    /// verdict: `internal`, for a caller that ends the handshake over it; the request is still open for
+    /// one that would rather ask again.
+    pub fn of(err: Error) VerifyFailure {
+        return switch (err) {
+            error.NoTrustedPath => .untrusted,
+            error.InvalidValidity => .expired,
+            error.Revoked => .revoked,
+            error.MissingRevocation, error.InvalidRevocation, error.StaleRevocation, error.UnknownRevocation, error.UnsupportedRevocation => .bad_status,
+            // A verifier's own refusal names no defect of the certificate.
+            error.Failed => .unknown,
+            error.OutOfMemory, error.Canceled => .internal,
+            else => .bad_certificate,
+        };
+    }
+};
 
 pub const Answer = union(enum) {
     entropy: []const u8,
@@ -138,4 +169,24 @@ pub fn alertFor(self: *const Services, err: anyerror) Alert {
         },
         else => Client.alertFor(err),
     };
+}
+
+test "a verifier's error is told to the peer as the reason it names, and one that is no verdict as this end's" {
+    const expect = @import("shakedown").expect;
+    for ([_]struct { VerifyFailure.Error, VerifyFailure }{
+        .{ error.NoTrustedPath, .untrusted },
+        .{ error.InvalidValidity, .expired },
+        .{ error.Revoked, .revoked },
+        .{ error.MissingRevocation, .bad_status },
+        .{ error.InvalidRevocation, .bad_status },
+        .{ error.StaleRevocation, .bad_status },
+        .{ error.UnknownRevocation, .bad_status },
+        .{ error.UnsupportedRevocation, .bad_status },
+        .{ error.Failed, .unknown },
+        .{ error.IdentityMismatch, .bad_certificate },
+        .{ error.InvalidSignature, .bad_certificate },
+        .{ error.MissingTransparency, .bad_certificate },
+        .{ error.OutOfMemory, .internal },
+        .{ error.Canceled, .internal },
+    }) |case| try expect.equal(case[1], VerifyFailure.of(case[0]));
 }

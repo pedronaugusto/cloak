@@ -117,8 +117,11 @@ owners, without depending on public verification orchestration.
 snapshot owns its index and certificates; verification borrows a retained
 snapshot. `Snapshot.verify` is the whole of it for a caller that waits for the
 answer: it asks the portable verifier, or the system and then the snapshot's own
-roots, as its policy says, and a `Session` asks through the same function under its
-connection's generations and token. Atomic reference counts control lifetime.
+roots, as its policy says. `Snapshot.judge` is the same check of a request a handshake
+made, for whoever drives one, a `Session` among them. They are two because a handshake
+takes only a receipt made for its own request, by the token and the generations in it:
+`verify` writes the request itself, from a chain and a time, and there is no token to
+give; `judge` takes the handshake's as it is. Atomic reference counts control lifetime.
 Mutable admission and native completion payloads each have one owner behind one
 `aegis.Guarded` lock. There is no hidden root store, background network fetch or
 thread owner.

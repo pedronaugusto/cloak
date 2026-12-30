@@ -1,6 +1,6 @@
-//! `peerLeaf`, of `Connection` and of `quic.Handshake`: the peer's leaf certificate as the handshake, or a server's
-//! post-handshake answer, proved it, both roles and both versions, a cloak client against a
-//! cloak server. What RFC 8705 binds a token to.
+//! `peerLeaf`, of `Connection` and of `quic.Handshake`: the peer's leaf certificate as the
+//! handshake, or a server's post-handshake answer, proved it, both roles and both versions, a cloak
+//! client against a cloak server. What RFC 8705 binds a token to.
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const types = @import("../certificates.zig").types;

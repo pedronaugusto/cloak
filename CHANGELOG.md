@@ -17,6 +17,14 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `tls.quic.Handshake.peerLeaf`: the peer's leaf certificate once its key signed the handshake, as `tls.Connection` has
   it.
 - `tls.quic.Handshake.certificateRequested`: whether the server asked for a client certificate, at either end.
+- `Trust.Snapshot.judge` answers a handshake's `Service.verify`, for a caller that drives `tls.Connection`,
+  `tls.quic.Handshake` or `tls.dtls.Datagram` itself: it takes the request as it comes, by the portable verifier or the
+  system's as the snapshot's policy says, and its receipt is the one the handshake takes. `Trust.Snapshot.Clock` says by
+  which time a system's verdict must still hold. (Also as `certificates.Trust.Snapshot.judge` and
+  `certificates.Trust.Snapshot.Clock`.)
+- `tls.Connection.VerifyFailure.of` gives the answer to that request for a verifier's error, by the same table as
+  `tls.Session`; `tls.Connection.VerifyFailure.Error` is what it takes. (Also of `tls.quic.Handshake.VerifyFailure` and
+  `tls.dtls.Datagram.VerifyFailure`.)
 
 ### Changed
 

@@ -204,14 +204,14 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                     },
                     .time => try side.hs.provide(request.token, .{ .time = .fromNanoseconds(@as(i96, self.options.time) * std.time.ns_per_s) }),
                     .verify => |verify_request| {
-                        if (certificates.verify.indexed(self.gpa, verify_request, self.snapshot.issuers())) |receipt| {
+                        if (self.snapshot.judge(self.gpa, verify_request, .{ .fixed = verify_request.time })) |receipt| {
                             var owned = receipt;
                             defer owned.deinit();
                             side.verified += 1;
                             try side.hs.provide(request.token, .{ .verified = &owned });
                         } else |err| {
                             if (err == error.OutOfMemory) return err;
-                            try side.hs.provide(request.token, .{ .verification_failed = .untrusted });
+                            try side.hs.provide(request.token, .{ .verification_failed = .of(err) });
                         }
                     },
                     .choose => try side.hs.provide(request.token, .{ .chosen = self.options.server_choice orelse return error.UnexpectedChoice }),

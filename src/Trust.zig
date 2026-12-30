@@ -470,11 +470,17 @@ pub const Snapshot = struct {
         }, .{ .fixed = options.time });
     }
 
-    /// Private: the clock the system's verdict is held to once it is in.
+    /// The time a system's verdict must still hold at once the system has given it, which may take a
+    /// while: `real` reads the calendar clock then, `fixed` is a time the caller has, as a request's own.
+    /// The portable verifier goes by the request's time alone.
     pub const Clock = union(enum) { real: std.Io, fixed: std.Io.Timestamp };
 
-    /// Private: `verify` for a caller that keeps generations and a token of its own, as a TLS
-    /// session does.
+    /// Checks what a handshake asks to have verified (`tls.Connection.Service.verify`, and QUIC's and
+    /// DTLS's), as `verify` checks a chain, and gives the receipt that answers it: the receipt carries
+    /// the request's own token and generations, which the handshake holds it to. Pass the request as it
+    /// came, to the snapshot whose generation the handshake was made with; `verify` is for a chain no
+    /// handshake asked about. Snapshot and request are borrowed for the call; the result is the
+    /// caller's, to `deinit`.
     pub fn judge(s: Snapshot, gpa: std.mem.Allocator, request: types.Request, clock: Clock) VerifyError!types.Verification {
         @setRuntimeSafety(true);
         // The system knows no policy for an anchor, so it cannot answer for a path held to one.

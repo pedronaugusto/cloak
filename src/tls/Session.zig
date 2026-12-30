@@ -68,7 +68,8 @@ pub const Custom = struct {
     verify: *const fn (custom: *Custom, io: std.Io, gpa: std.mem.Allocator, request: certificates.types.Request) VerifyError!certificates.types.Verification,
 };
 
-pub const VerifyError = certificates.verify.VerifyError || error{ OutOfMemory, Failed } || std.Io.Cancelable;
+/// What a verifier refuses a chain with; `Connection.VerifyFailure.of` says what the peer is told.
+pub const VerifyError = Connection.VerifyFailure.Error;
 
 /// Signs the CertificateVerify content for a certificate whose key cloak does not hold: an
 /// identity made with `initExternal`, or a key kind cloak does not sign with yet (RSA). It is a
@@ -921,16 +922,7 @@ fn verify(session: *Session, token: certificates.types.Token, request: certifica
         // Cancelled, the request stays open and the engine has not failed: no alert.
         if (err == error.Canceled) return error.Canceled;
         _ = session.verification_code.cmpxchgStrong(.none, @fromBackingInt(@intFromError(err)), .acq_rel, .acquire);
-        const why: Connection.VerifyFailure = switch (err) {
-            error.NoTrustedPath => .untrusted,
-            error.InvalidValidity => .expired,
-            error.Revoked => .revoked,
-            error.MissingRevocation, error.InvalidRevocation, error.StaleRevocation, error.UnknownRevocation, error.UnsupportedRevocation => .bad_status,
-            // A custom verifier's own refusal names no defect of the certificate.
-            error.Failed => .unknown,
-            else => .bad_certificate,
-        };
-        session.conn.provide(token, .{ .verification_failed = why }) catch |provide_err| switch (provide_err) {
+        session.conn.provide(token, .{ .verification_failed = .of(err) }) catch |provide_err| switch (provide_err) {
             // The connection reports the rejection as its own failure.
             error.VerificationRejected => return error.VerificationRejected,
             else => return provide_err,

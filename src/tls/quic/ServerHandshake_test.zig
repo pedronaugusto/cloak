@@ -151,10 +151,11 @@ test "quic server accepts a client certificate and rejects one that is missing o
         try expect.equal(@as(?Alert, .certificate_required), pair.server.hs.failure());
     }
     {
-        // The client does not trust the server chain.
+        // The client does not trust the server chain, and says so.
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .distrust = true });
         defer pair.deinit();
         try expect.failure(error.VerificationRejected, pair.run());
+        try expect.equal(@as(?Alert, .unknown_ca), pair.client.hs.failure());
         try std.testing.expect(!pair.client.authenticated);
         for (pair.client.secrets.items) |secret| try std.testing.expect(secret.level != .application);
     }
