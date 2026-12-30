@@ -9,10 +9,13 @@ pub const Version = @import("quic/version.zig").Version;
 /// The keys of one direction at one level: a packet sealed, opened, its header masked, the keys of
 /// the next key phase, and Initial packets' keys.
 pub const Keys = @import("quic/Keys.zig");
+/// What a server takes early data by (`Handshake.EarlyData`): one for all its handshakes.
+pub const ReplayGuard = @import("resumption/ReplayGuard.zig");
 /// A Retry packet's integrity tag, made and checked.
 pub const retry = @import("quic/retry.zig");
 test {
     _ = Handshake;
     _ = Keys;
+    _ = ReplayGuard;
     _ = retry;
 }

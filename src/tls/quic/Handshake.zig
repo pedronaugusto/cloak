@@ -2,6 +2,12 @@
 //! level to `receive`, drains `next` events (handshake bytes to send per level, traffic
 //! secrets to install, the peer's transport parameters, authentication) and answers each
 //! `request`. There is no TLS record, ChangeCipherSpec, KeyUpdate or close_notify here.
+//!
+//! Early data (0-RTT) is each end's own word: `Options.early_data` and `ServerOptions.early_data`. Its
+//! packets are the QUIC implementation's as all others are; this says what they are protected with, what
+//! the session they resume had promised (`Event.early_offer`) and whether the server takes them
+//! (`Event.early_data`). What is in them can come a second time from somebody else: a replay guard keeps
+//! a copy from this server, not from another (docs/design.md, Early data).
 const std = @import("std");
 const aegis = @import("aegis");
 const certificates = @import("../../certificates.zig");
@@ -20,8 +26,12 @@ const Alert = @import("../wire/Alert.zig").Alert;
 const Ech = @import("../handshake/Ech.zig");
 const Compression = @import("../handshake/Compression.zig");
 const Psk = @import("../handshake/Psk.zig");
+const Terms = @import("../handshake/Terms.zig");
+const Ticket = @import("../resumption/Ticket.zig");
 
-pub const Level = enum { initial, handshake, application };
+/// The encryption levels (RFC 9001 section 2.1). `early` is 0-RTT: it has a secret, the client's, and
+/// never handshake bytes.
+pub const Level = enum { initial, early, handshake, application };
 pub const Direction = Client.Direction;
 pub const Verify = Client.Verify;
 pub const KeyLog = Client.KeyLog;
@@ -30,6 +40,11 @@ pub const Request = Services.Request;
 pub const Answer = Services.Answer;
 pub const Service = Services.Service;
 pub const VerifyFailure = Services.VerifyFailure;
+pub const EarlyData = Server.EarlyData;
+pub const EarlyOffer = Terms.EarlyOffer;
+pub const EarlyVerdict = Terms.EarlyVerdict;
+/// The most bytes `remember` and `EarlyData.remembered` take.
+pub const max_remembered = Ticket.max_remembered;
 
 pub const Options = struct {
     identity: types.Identity,
@@ -63,8 +78,15 @@ pub const Options = struct {
     /// under the schemes of `delegated_credentials.schemes` that `peer_schemes` names; a
     /// `peer_schemes` that names none of them is `error.InvalidOptions`.
     accept_delegated: bool = false,
-    /// TLS 1.3 session resumption from a ticket cache (no early data: QUIC 0-RTT is not offered).
+    /// TLS 1.3 session resumption from a ticket cache. A ticket is good only for the version of QUIC
+    /// it was issued in (RFC 9369 section 5), which a handshake does not know: a client that speaks
+    /// two keeps their sessions apart, by `Resumption.namespace` or in a cache each.
     resumption: ?Client.Resumption = null,
+    /// Early data (0-RTT): offer it when a session is resumed whose server permits it and for which
+    /// something is remembered, and have this connection's sessions remember what `remember` is given.
+    /// Whoever sees early data can send it to the server again, so a program sends in it only what may
+    /// arrive twice. Needs `resumption`, and no `external_psks`, for which no server permits any.
+    early_data: bool = false,
     /// Encrypted Client Hello (RFC 9849); a config list makes it required.
     ech: Ech.Mode = .off,
     /// GREASE (RFC 8701): reserved values in the hello, which servers must ignore, drawn per
@@ -118,8 +140,14 @@ pub const ServerOptions = struct {
     /// under the schemes of `delegated_credentials.schemes` that `peer_schemes` names; a
     /// `peer_schemes` that names none of them is `error.InvalidOptions`.
     accept_delegated: bool = false,
-    /// Session tickets to issue and resume from; tickets never permit 0-RTT.
+    /// Session tickets to issue and resume from. A ticket is good only for the version of QUIC it was
+    /// issued in (RFC 9369 section 5), which a handshake does not know: a server that speaks two has
+    /// keys for each.
     tickets: ?*Server.TicketKeys = null,
+    /// Early data (0-RTT): the tickets issued permit it, and each client's is put to the caller
+    /// (`Event.early_offer`), whose yes the guard has the last word on. Without this none is taken.
+    /// Needs `tickets`; `InvalidOptions` too when more than `max_remembered` bytes are to be remembered.
+    early_data: ?EarlyData = null,
     /// Encrypted Client Hello keys (RFC 9849), borrowed for the life of the handshake.
     ech_keys: []const Ech.Key = &.{},
     /// Certificate encoders (RFC 8879) in the server's order of preference; borrowed.
@@ -159,6 +187,16 @@ pub const Event = union(enum) {
     /// its suite and bytes. Copy it before `ack`, which erases it. Direction is relative to this
     /// endpoint.
     secret: struct { level: Level, direction: Direction, suite: Suite13, bytes: []const u8 },
+    /// Early data. At a client: this session's early data may go out, protected with the `early`
+    /// secret that follows and within what the session remembers. At a server: the client offers some;
+    /// answer with `allowEarlyData` or `refuseEarlyData`. What it lends stays until `ack`.
+    early_offer: EarlyOffer,
+    /// Whether the server takes the early data: once wherever a client offered it, before any secret of
+    /// the application level, at a server before any other secret. At a client `refused` means that
+    /// nothing sent in it was read, and that what it was sent by, the protocol and the server's
+    /// promises, may be otherwise in this connection. At a server with `early_data` it comes with no
+    /// question before it when there was nothing to ask.
+    early_data: EarlyVerdict,
     /// The peer's transport parameters, provisional until it is authenticated (a server is
     /// authenticated by its certificate, a client by its Finished); answer with
     /// `acceptParameters` or `rejectParameters`.
@@ -179,6 +217,8 @@ const Handshake = @This();
 pub const Current = union(enum) {
     data: struct { level: Level, start: u32, len: u32, acked: u32, flight_end: bool },
     secret: struct { level: Level, direction: Direction, traffic: Client.Traffic },
+    early_offer,
+    early_data: EarlyVerdict,
     parameters,
     authenticated,
     alert: Alert,
@@ -195,7 +235,7 @@ pub const Partial = struct {
 gpa: std.mem.Allocator,
 hs: Machine,
 services: Services,
-partial: [3]Partial = @splat(.{}),
+partial: [4]Partial = @splat(.{}),
 current: ?Current = null,
 failed: bool = false,
 alert: ?Alert = null,
@@ -232,6 +272,7 @@ pub fn client(gpa: std.mem.Allocator, options: Options) InitError!Handshake {
             .certificate_compression = options.certificate_compression,
         },
         .resumption = options.resumption,
+        .early_data = options.early_data,
         .ech = options.ech,
         .external_psks = options.external_psks,
         .grease = options.grease,
@@ -272,6 +313,7 @@ pub fn server(gpa: std.mem.Allocator, options: ServerOptions) InitError!Handshak
         .certificate_authorities = options.certificate_authorities,
         .accept_delegated = options.accept_delegated,
         .tickets = options.tickets,
+        .early_data = options.early_data,
         .ech_keys = options.ech_keys,
         .certificate_compression = options.certificate_compression,
         .external_psk = options.external_psk,
@@ -380,6 +422,41 @@ pub fn rejectParameters(self: *Handshake, alert: Alert) void {
     self.fail(alert);
 }
 
+/// A server's answer to `Event.early_offer`: take the early data, if the guard admits this first
+/// message. `Event.early_data` says whether it did, and the secret that opens the data follows a yes.
+pub fn allowEarlyData(self: *Handshake) Error!void {
+    return self.answerEarlyData(true);
+}
+
+/// A server's answer to `Event.early_offer`: refuse the early data, as when it now promises less than
+/// the session remembers. The handshake goes on without it, and the guard is not asked.
+pub fn refuseEarlyData(self: *Handshake) Error!void {
+    return self.answerEarlyData(false);
+}
+
+fn answerEarlyData(self: *Handshake, allow: bool) Error!void {
+    @setRuntimeSafety(true);
+    const timing = aegis.secret.Timing.begin();
+    defer timing.end();
+    if (self.failed) return error.Closed;
+    self.hs.provideEarlyData(allow) catch |err| return self.abort(err);
+}
+
+/// More than `max_remembered` bytes.
+pub const RememberError = error{TooLong};
+
+/// A client's, with `Options.early_data`: keeps `bytes` with the sessions of this connection, those in
+/// the cache and those still to come, in place of what they had. They are what early data in a later
+/// connection depends on (the server's limits, an application's settings: RFC 9001 section 4.6.1),
+/// and `Event.early_offer` gives them back there. No early data goes out for a session with none, so
+/// a caller gives them when they are whole; it may again. Without the option, and at a server, nothing.
+pub fn remember(self: *Handshake, bytes: []const u8) RememberError!void {
+    const kept = Ticket.Remembered.fromSlice(bytes) catch |err| switch (err) {
+        error.Full => return error.TooLong,
+    };
+    self.hs.remember(&kept);
+}
+
 fn abort(self: *Handshake, err: Error) Error {
     self.fail(self.services.alertFor(err));
     return err;
@@ -397,9 +474,12 @@ fn fail(self: *Handshake, alert: Alert) void {
 
 // ---------------------------------------------------------------- input
 
-fn epoch(level: Level) Client.Epoch {
+/// The handshake's epoch of a level; none for early data, which carries no handshake message (RFC
+/// 9001 section 8.3).
+fn epoch(level: Level) ?Client.Epoch {
     return switch (level) {
         .initial => .initial,
+        .early => null,
         .handshake => .handshake,
         .application => .application,
     };
@@ -422,6 +502,7 @@ pub fn receive(self: *Handshake, level: Level, bytes: []const u8) Error!usize {
 
 fn receiveChecked(self: *Handshake, level: Level, bytes: []const u8) Error!usize {
     @setRuntimeSafety(true);
+    const at = epoch(level) orelse return error.UnexpectedMessage;
     const slot = &self.partial[@backingInt(level)];
     if (slot.closed and bytes.len != 0) return error.LevelClosed;
     var consumed: usize = 0;
@@ -436,7 +517,7 @@ fn receiveChecked(self: *Handshake, level: Level, bytes: []const u8) Error!usize
         const boundary = consumed == bytes.len;
         slot.have = 0;
         slot.total = 0;
-        try self.hs.receive(message, epoch(level), boundary);
+        try self.hs.receive(message, at, boundary);
         // A message that changes keys ends its level: nothing may follow it there. A retry
         // request does not change keys, and the real ServerHello follows it at the same level;
         // the second ClientHello is likewise sent again at the initial level.
@@ -480,6 +561,8 @@ pub fn next(self: *Handshake) ?Event {
     return switch (current.*) {
         .data => |d| .{ .handshake_data = .{ .level = d.level, .bytes = self.hs.flightBytes(d.start + d.acked, d.len - d.acked), .flight_end = d.flight_end } },
         .secret => |*s| .{ .secret = .{ .level = s.level, .direction = s.direction, .suite = s.traffic.suite, .bytes = s.traffic.secret.expose()[0..s.traffic.len] } },
+        .early_offer => .{ .early_offer = self.hs.earlyOffer().? },
+        .early_data => |verdict| .{ .early_data = verdict },
         .parameters => .{ .peer_parameters = self.hs.peerParameters() },
         .authenticated => .{ .authenticated = self.hs.info().? },
         .alert => |alert| .{ .alert = alert },
@@ -509,6 +592,19 @@ fn advance(self: *Handshake) void {
             // The secret moves to the event, erased where it came.
             self.current = .{ .secret = .{ .level = levelOf(s.epoch), .direction = s.direction, .traffic = undefined } };
             s.traffic.moveInto(&self.current.?.secret.traffic);
+            return;
+        },
+        .early_offer => {
+            self.current = .early_offer;
+            return;
+        },
+        .early_secret => |*s| {
+            self.current = .{ .secret = .{ .level = .early, .direction = s.direction, .traffic = undefined } };
+            s.traffic.moveInto(&self.current.?.secret.traffic);
+            return;
+        },
+        .early_data => |verdict| {
+            self.current = .{ .early_data = verdict };
             return;
         },
         .complete => {
@@ -556,7 +652,7 @@ pub fn ack(self: *Handshake, consumed: usize) void {
             s.traffic.secret.deinit();
             self.current = null;
         },
-        .parameters, .authenticated, .alert => self.current = null,
+        .early_offer, .early_data, .parameters, .authenticated, .alert => self.current = null,
     }
 }
 
@@ -564,4 +660,5 @@ test {
     _ = @import("Handshake_test.zig");
     _ = @import("ServerHandshake_test.zig");
     _ = @import("Admission_test.zig");
+    _ = @import("EarlyData_test.zig");
 }

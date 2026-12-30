@@ -14,12 +14,15 @@ const Group = @import("../tls/crypto/Group.zig").Group;
 const Alert = @import("../tls/wire/Alert.zig").Alert;
 const SessionCache = @import("../tls/resumption/SessionCache.zig");
 const TicketKeys = @import("../tls/resumption/TicketKeys.zig");
+const ReplayGuard = @import("../tls/resumption/ReplayGuard.zig");
 
 pub const pki = peer_module.pki;
 
 pub const Options = struct {
     seed: u64 = 1,
     time: i64 = pki.time,
+    /// How far the server's clock is ahead of the client's, in milliseconds.
+    server_ahead_ms: i64 = 0,
     client_groups: []const Group = &.{ .x25519_mlkem768, .x25519, .p256, .p384 },
     server_groups: []const Group = &.{ .x25519_mlkem768, .x25519, .p256, .p384 },
     client_alpn: []const []const u8 = &.{"h3"},
@@ -48,6 +51,22 @@ pub const Options = struct {
     /// Resumption: the client's ticket cache and the server's ticket keys.
     cache: ?*SessionCache = null,
     tickets: ?*TicketKeys = null,
+    /// The client offers early data, and has its sessions remember this.
+    client_remembers: ?[]const u8 = null,
+    /// The server takes early data by this guard, and its tickets remember `server_remembers`.
+    guard: ?*ReplayGuard = null,
+    server_remembers: []const u8 = "server's limits",
+    /// The server's caller refuses the early data it is asked about.
+    refuse_early: bool = false,
+    /// Nobody answers for the early data; the test does.
+    hold_early: bool = false,
+    client_ech: @import("../tls/handshake/Ech.zig").Mode = .off,
+    server_ech: []const @import("../tls/handshake/Ech.zig").Key = &.{},
+    client_key_log: ?*Handshake.KeyLog = null,
+    server_key_log: ?*Handshake.KeyLog = null,
+    /// The suites each end lists, when not the loop's one.
+    client_suites: ?[]const SuiteAll = null,
+    server_suites: ?[]const SuiteAll = null,
     /// What the server answers its client with, asked once it read the offer (`ServerOptions.choose`).
     server_choice: ?Server.Choice = null,
     /// Provisioned keys: the client's and the server's lookup.
@@ -63,10 +82,15 @@ pub const Secret = struct { level: Handshake.Level, direction: Handshake.Directi
 
 pub const Side = struct {
     hs: Handshake,
-    inbox: [3]std.ArrayList(u8) = .{ .empty, .empty, .empty },
+    inbox: [4]std.ArrayList(u8) = @splat(.empty),
     secrets: std.ArrayList(Secret) = .empty,
     events: std.ArrayList(u8) = .empty,
     peer_parameters: std.ArrayList(u8) = .empty,
+    /// The last early offer, its bytes copied, and the verdict on it.
+    early_alpn: std.ArrayList(u8) = .empty,
+    early_remembered: std.ArrayList(u8) = .empty,
+    early_suite: ?Suite13 = null,
+    early: ?Handshake.EarlyVerdict = null,
     authenticated: bool = false,
     alert: ?Alert = null,
     signed: usize = 0,
@@ -78,7 +102,15 @@ pub const Side = struct {
         self.secrets.deinit(gpa);
         self.events.deinit(gpa);
         self.peer_parameters.deinit(gpa);
+        self.early_alpn.deinit(gpa);
+        self.early_remembered.deinit(gpa);
         self.* = undefined;
+    }
+
+    /// The secret of `level`, when the side was handed one for `direction`.
+    pub fn secretOf(self: *const Side, level: Handshake.Level, direction: Handshake.Direction) ?[]const u8 {
+        for (self.secrets.items) |*secret| if (secret.level == level and secret.direction == direction) return secret.bytes[0..secret.len];
+        return null;
     }
 };
 
@@ -133,7 +165,10 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                 .verify = .{ .full = .{ .trust_generation = self.snapshot.generation() } },
                 .parameters = options.client_parameters,
                 .alpn = options.client_alpn,
-                .suites = &.{comptime SuiteAll.from13(suite)},
+                .suites = options.client_suites orelse &.{comptime SuiteAll.from13(suite)},
+                .early_data = options.client_remembers != null,
+                .ech = options.client_ech,
+                .key_log = options.client_key_log,
                 .groups = options.client_groups,
                 .credentials = self.credentialsOf(self.client_auth),
                 .external_psks = options.client_psks,
@@ -143,11 +178,15 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                 .keep_peer_chain = options.keep_peer_chain,
             }) };
             errdefer self.client.deinit(gpa);
+            if (options.client_remembers) |bytes| try self.client.hs.remember(bytes);
             self.server = .{ .hs = try Handshake.server(hs_gpa, .{
                 .credentials = &creds,
                 .parameters = options.server_parameters,
                 .alpn = options.server_alpn,
-                .suites = &.{comptime SuiteAll.from13(suite)},
+                .suites = options.server_suites orelse &.{comptime SuiteAll.from13(suite)},
+                .early_data = if (options.guard) |guard| .{ .guard = guard, .remembered = options.server_remembers } else null,
+                .ech_keys = options.server_ech,
+                .key_log = options.server_key_log,
                 .groups = options.server_groups,
                 .client_auth = if (options.mutual or options.mutual_without_identity) .required else .none,
                 .client_verify = if (options.mutual or options.mutual_without_identity) .{ .full = .{ .trust_generation = self.snapshot.generation() } } else .none,
@@ -202,7 +241,10 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                         self.rng.random().bytes(bytes[0..len]);
                         try side.hs.provide(request.token, .{ .entropy = bytes[0..len] });
                     },
-                    .time => try side.hs.provide(request.token, .{ .time = .fromNanoseconds(@as(i96, self.options.time) * std.time.ns_per_s) }),
+                    .time => {
+                        const ahead: i96 = if (side == &self.server) self.options.server_ahead_ms else 0;
+                        try side.hs.provide(request.token, .{ .time = .fromNanoseconds(@as(i96, self.options.time) * std.time.ns_per_s + ahead * std.time.ns_per_ms) });
+                    },
                     .verify => |verify_request| {
                         if (self.snapshot.judge(self.gpa, verify_request, .{ .fixed = verify_request.time })) |receipt| {
                             var owned = receipt;
@@ -244,6 +286,23 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                         entry.* = .{ .level = s.level, .direction = s.direction, .bytes = @splat(0), .len = s.bytes.len };
                         @memcpy(entry.bytes[0..s.bytes.len], s.bytes);
                         try side.events.append(self.gpa, if (s.direction == .read) 'r' else 'w');
+                        side.hs.ack(0);
+                    },
+                    .early_offer => |offer| {
+                        side.early_alpn.clearRetainingCapacity();
+                        try side.early_alpn.appendSlice(self.gpa, offer.alpn);
+                        side.early_remembered.clearRetainingCapacity();
+                        try side.early_remembered.appendSlice(self.gpa, offer.remembered);
+                        side.early_suite = offer.suite;
+                        try side.events.append(self.gpa, 'o');
+                        side.hs.ack(0);
+                        if (side == &self.client or self.options.hold_early) continue;
+                        if (self.options.refuse_early) try side.hs.refuseEarlyData() else try side.hs.allowEarlyData();
+                    },
+                    .early_data => |verdict| {
+                        if (side.early != null) return error.SecondVerdict;
+                        side.early = verdict;
+                        try side.events.append(self.gpa, if (verdict == .taken) 'y' else 'n');
                         side.hs.ack(0);
                     },
                     .peer_parameters => |p| {

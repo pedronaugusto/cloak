@@ -188,7 +188,7 @@ test "quic rejected parameters end the handshake on either side" {
         try std.testing.expect(pair.server.hs.info() == null);
         // The server never wrote a flight or an application secret before accepting.
         try expect.equal(@as(usize, 0), pair.server.secrets.items.len);
-        try expect.equal(@as(usize, 0), pair.client.inbox[1].items.len);
+        try expect.equal(@as(usize, 0), pair.client.inbox[@backingInt(Handshake.Level.handshake)].items.len);
     }
     {
         const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .reject_server_parameters = true });
@@ -307,7 +307,7 @@ fn feedLevels(input: []const u8, mutual: bool) !void {
         level = switch (level) {
             .initial => .handshake,
             .handshake => .application,
-            .application => .initial,
+            .application, .early => .initial,
         };
         _ = pair.service(&pair.server) catch break;
         _ = pair.drain(&pair.server, &pair.client) catch break;
@@ -323,7 +323,7 @@ test "quic an authenticated handshake keeps what its connection uses and release
     try std.testing.expect(pair.client.hs.hs.state.client.scratch == null);
     try std.testing.expect(pair.server.hs.hs.state.server.scratch == null);
     for ([_]*const Handshake{ &pair.client.hs, &pair.server.hs }) |hs| {
-        for (hs.partial[0..2]) |*ended| try expect.equal(@as(usize, 0), ended.buf.view().len);
+        for (hs.partial[0..@backingInt(Handshake.Level.application)]) |*ended| try expect.equal(@as(usize, 0), ended.buf.view().len);
         const info = hs.info().?;
         try std.testing.expect(info.peer_authenticated);
         try expect.equalSlices(u8, "h3", info.alpn);

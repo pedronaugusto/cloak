@@ -924,6 +924,8 @@ fn drainEngine(self: *Datagram) Error!void {
                 self.phase_now = .connected;
             },
             .rejected => return error.EchRejected,
+            // Early data is QUIC's: a datagram never offers or takes any.
+            .early_offer, .early_secret, .early_data => return error.UnexpectedMessage,
         }
     }
     self.hs.recycle();

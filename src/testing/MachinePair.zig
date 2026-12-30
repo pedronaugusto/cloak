@@ -168,6 +168,7 @@ fn drain(self: *Pair, side: *Side, other: *Side) !bool {
             .compat_ccs => if (self.transport != .stream) return error.CompatChangeCipherSpec,
             .complete => side.complete = true,
             .rejected => return error.EchRejected,
+            .early_offer, .early_secret, .early_data => return error.UnexpectedEarlyData,
             .secret, .keys12, .key_update, .ticket, .refuse_renegotiation, .auth_response, .auth_finished, .record_limits => {},
         }
     }

@@ -7,6 +7,7 @@ const Buffer = @import("../wire/Buffer.zig");
 const State = @import("State.zig");
 const suites = @import("../crypto/Suite.zig");
 const Prf = @import("../crypto/Prf.zig");
+const Terms = @import("Terms.zig");
 const Suite13 = suites.Suite13;
 const Transcripts = @import("Transcripts.zig");
 
@@ -184,11 +185,20 @@ pub const Emit = union(enum) {
     /// A client's post-handshake Finished arrived: the read half checks it under its current
     /// keys before the authentication counts (stream TLS 1.3 only).
     auth_finished,
+    /// QUIC: a client's hello offered early data, or a server's caller has some to decide on
+    /// (`Terms.EarlyOffer`).
+    early_offer,
+    /// QUIC: the client's early traffic secret, to write with at a client and read with at a server.
+    early_secret: struct { direction: Direction, traffic: Traffic },
+    /// QUIC: whether the server takes the early data; once for each offer, before any application
+    /// secret.
+    early_data: Terms.EarlyVerdict,
 };
 
 pub fn eraseEmit(emit: *Emit) void {
     switch (emit.*) {
         .secret => |*s| s.traffic.secret.deinit(),
+        .early_secret => |*s| s.traffic.secret.deinit(),
         .keys12 => |*k| k.keys.deinit(),
         else => {},
     }
@@ -200,6 +210,10 @@ pub fn moveEmit(from: *Emit, to: *Emit) void {
         .secret => |*s| {
             to.* = .{ .secret = .{ .direction = s.direction, .epoch = s.epoch, .traffic = undefined } };
             s.traffic.moveInto(&to.secret.traffic);
+        },
+        .early_secret => |*s| {
+            to.* = .{ .early_secret = .{ .direction = s.direction, .traffic = undefined } };
+            s.traffic.moveInto(&to.early_secret.traffic);
         },
         .keys12 => |*k| {
             to.* = .{ .keys12 = .{ .direction = k.direction, .keys = undefined } };

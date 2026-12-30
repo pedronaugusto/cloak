@@ -239,7 +239,7 @@ fn feedLevels(input: []const u8) !void {
         level = switch (level) {
             .initial => .handshake,
             .handshake => .application,
-            .application => .initial,
+            .application, .early => .initial,
         };
         _ = pair.step() catch break;
     }

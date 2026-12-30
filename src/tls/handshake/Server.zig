@@ -35,6 +35,8 @@ const Transcripts = @import("Transcripts.zig");
 const Messages12 = @import("Messages12.zig");
 const Server12 = @import("Server12.zig");
 const Ticket = @import("../resumption/Ticket.zig");
+const ReplayGuard = @import("../resumption/ReplayGuard.zig");
+const Terms = @import("Terms.zig");
 const Ech = @import("Ech.zig");
 const Compression = @import("Compression.zig");
 const Psk = @import("Psk.zig");
@@ -153,6 +155,9 @@ pub const Options = struct {
     /// TLS 1.2 session tickets too (RFC 5077), from the same ring. An abbreviated TLS 1.2
     /// handshake reuses the session's master secret with no new key exchange: off unless asked.
     tls12_tickets: bool = false,
+    /// QUIC early data (RFC 9001 section 4.6): tickets that permit it, and a caller asked about each
+    /// client's (`Terms.EarlyOffer`). None is taken without it. With `tickets`.
+    early_data: ?EarlyData = null,
     /// Ask for a client certificate after the handshake when the client offers it (RFC 8446
     /// section 4.6.2), checked by `client_verify`; TLS 1.3 over a stream only.
     post_handshake_auth: bool = false,
@@ -192,6 +197,16 @@ pub const Options = struct {
     /// anything is negotiated. `credentials` may then be empty, for a server that always chooses them.
     choose: bool = false,
     generation: types.ConnectionGeneration = .fromRaw(0),
+};
+
+/// What a server takes early data by.
+pub const EarlyData = struct {
+    /// Admits each first message once. Shared by the handshakes of every connection, and outlives them.
+    guard: *ReplayGuard,
+    /// What this server promises the clients of its tickets, for its caller to compare with what it
+    /// promises when one comes back: sealed in each ticket. Borrowed; at most `Ticket.max_remembered`
+    /// bytes.
+    remembered: []const u8,
 };
 
 /// What a server that read a client's offer answers with (`Options.choose`).
@@ -250,7 +265,8 @@ state: State.State,
 need_now: Need = .none,
 /// The caller chose what this client is answered with (`Options.choose`): it is asked once.
 chosen: bool = false,
-/// What follows once the client's QUIC transport parameters are accepted.
+/// What follows once the client's QUIC transport parameters are accepted and its early data is
+/// decided on.
 deferred: Need = .none,
 parameters_accepted: bool = false,
 post: ?Emit = null,
@@ -367,8 +383,17 @@ pub const Scratch = struct {
     takes_tickets: bool = false,
     /// The client-certificate policy a ticket is bound to (`ticketPolicy`), once it is asked for.
     ticket_policy: ?[32]u8 = null,
-    /// The client offered early data, which this server never accepts: its records are skipped.
+    /// The client offered early data. On a stream or in datagrams this server never accepts any: its
+    /// records are skipped.
     early_offered: bool = false,
+    /// QUIC: the client offered early data, this server takes some, and has not said whether it takes
+    /// this client's.
+    early_open: bool = false,
+    /// QUIC: the early data offered goes with the ticket the handshake resumes, under its suite: what
+    /// the guard judges it by, and what the ticket remembers.
+    early: ?struct { claim: ReplayGuard.Claim, remembered: Ticket.Remembered } = null,
+    /// QUIC: the caller wanted the early data and the guard admitted it.
+    early_taken: bool = false,
     /// The client offered post_handshake_auth.
     post_auth_offered: bool = false,
     /// Seconds: when the session's tickets expire (from its full handshake), and when the
@@ -482,6 +507,7 @@ fn validate(options: Options, stage: enum { made, final }) InitError!void {
     // ECH is TLS 1.3: a server that cannot speak it has no use for the keys.
     if (options.ech_keys.len != 0 and options.max_version != .tls13) return error.InvalidOptions;
     if (options.post_handshake_auth and (options.max_version != .tls13 or options.transport != .stream)) return error.InvalidOptions;
+    if (options.early_data) |early| if (options.transport != .quic or options.tickets == null or early.remembered.len > Ticket.max_remembered) return error.InvalidOptions;
     // Names go in a CertificateRequest: a server that never sends one has nowhere to put them.
     Authorities.validate(options.certificate_authorities) catch return error.InvalidOptions;
     if (options.certificate_authorities.len != 0 and options.client_auth == .none and !options.post_handshake_auth) return error.InvalidOptions;
@@ -757,8 +783,74 @@ pub fn provideParameters(self: *Server, accept: bool) Client.Error!void {
     if (self.need_now != .parameters) return error.UnexpectedService;
     if (!accept) return error.ParametersRejected;
     self.parameters_accepted = true;
+    return self.goOn();
+}
+
+/// What the answered hello waits for, each in its turn: the caller's word on the client's transport
+/// parameters and on its early data, then the entropy of the flight.
+fn goOn(self: *Server) Client.Error!void {
+    if (self.options.transport == .quic) {
+        // QUIC: the client's transport parameters are provisional, and the server says nothing
+        // that depends on them until the caller accepts them.
+        if (!self.parameters_accepted) {
+            self.need_now = .parameters;
+            return;
+        }
+        if (self.scratch.?.early_open) {
+            try self.push(.early_offer);
+            self.need_now = .early_data;
+            return;
+        }
+    }
     self.need_now = self.deferred;
     self.deferred = .none;
+}
+
+/// The early data a client offers with the ticket it resumes by, lent while the handshake lasts; null
+/// when there is none to decide on.
+pub fn earlyOffer(self: *const Server) ?Terms.EarlyOffer {
+    const scratch = self.scratch orelse return null;
+    const early = if (scratch.early) |*early| early else return null;
+    return .{ .alpn = self.alpn, .suite = self.suite.?, .remembered = early.remembered.constItems() };
+}
+
+/// The caller's word on the early data; the guard has the last one. Taken, the secret that opens it
+/// comes before anything of the server's flight.
+pub fn provideEarlyData(self: *Server, allow: bool) Client.Error!void {
+    @setRuntimeSafety(true);
+    if (self.need_now != .early_data) return error.UnexpectedService;
+    const scratch = self.scratch.?;
+    scratch.early_taken = allow and self.options.early_data.?.guard.admit(&scratch.early.?.claim) == .admitted;
+    try self.answerEarly(if (scratch.early_taken) .taken else .refused);
+    if (scratch.early_taken) try self.installEarly();
+    return self.goOn();
+}
+
+/// Tells whether the early data is taken, once, when this server takes any and the client offered it.
+fn answerEarly(self: *Server, verdict: Terms.EarlyVerdict) Client.Error!void {
+    const scratch = self.scratch.?;
+    if (!scratch.early_open) return;
+    scratch.early_open = false;
+    try self.push(.{ .early_data = verdict });
+}
+
+/// The secret that opens the early data, over the ClientHello alone (RFC 8446 section 7.1).
+fn installEarly(self: *Server) Client.Error!void {
+    @setRuntimeSafety(true);
+    const scratch = self.scratch.?;
+    var digest_buf: [Transcripts.max_digest]u8 = undefined;
+    switch (self.suite.?) {
+        inline else => |tag| {
+            const K = Schedule.Schedule(tag);
+            const hello_hash = scratch.transcripts.digestOf(&digest_buf, K.length);
+            var secret = aegis.Secret([K.length]u8).init(undefined);
+            defer secret.deinit();
+            K.earlyTraffic(self.options.transport.prefix(), scratch.psk.expose()[0..K.length], hello_hash[0..K.length], secret.exposeMut());
+            const emit = try self.claim();
+            emit.* = .{ .early_secret = .{ .direction = .read, .traffic = undefined } };
+            self.makeTraffic(&emit.early_secret.traffic, tag, secret.expose(), "CLIENT_EARLY_TRAFFIC_SECRET");
+        },
+    }
 }
 
 // ---------------------------------------------------------------- outputs
@@ -1023,7 +1115,10 @@ fn greet(self: *Server, msg: []const u8, hello: *const ClientHello) Client.Error
     if (hello.sharesOutsideGroups()) return error.IllegalParameter;
     // A second hello may not offer early data (RFC 8446 section 4.2.10).
     if (second and hello.early_data) return error.IllegalParameter;
-    if (!second) self.scratch.?.early_offered = hello.early_data;
+    if (!second) {
+        scratch.early_offered = hello.early_data;
+        scratch.early_open = hello.early_data and self.options.early_data != null;
+    }
     self.scratch.?.takes_tickets = hello.psk_dhe;
     self.scratch.?.post_auth_offered = hello.post_handshake_auth;
     if (hello.compress_certificate) |list| {
@@ -1162,13 +1257,10 @@ fn answerHello(self: *Server, msg: []const u8, hello: *const ClientHello) Client
     self.answered = true;
     const tickets: usize = if (self.options.tickets != null and self.scratch.?.takes_tickets) tickets_per_handshake * ticket_entropy else 0;
     const noise = if (self.pskMode()) 0 else self.signNoiseLength();
-    const entropy: Need = .{ .entropy = .{ .len = 32 + Exchange.respondEntropyLength(group) + noise + tickets } };
-    // QUIC: the client's transport parameters are provisional, and the server says nothing
-    // that depends on them until the caller accepts them.
-    if (self.options.transport == .quic and !self.parameters_accepted) {
-        self.deferred = entropy;
-        self.need_now = .parameters;
-    } else self.need_now = entropy;
+    self.deferred = .{ .entropy = .{ .len = 32 + Exchange.respondEntropyLength(group) + noise + tickets } };
+    // Early data that nobody has to be asked about is refused before anything else is said.
+    if (scratch.early == null) try self.answerEarly(.refused);
+    return self.goOn();
 }
 
 /// The credential, its signature scheme and the certificate types of a handshake no PSK
@@ -1311,8 +1403,30 @@ fn choosePsk(self: *Server, msg: []const u8, hello: *const ClientHello) Client.E
         self.pin = state.client_pin;
         self.scratch.?.client_auth_expires = if (state.client_authenticated) state.auth_expires else std.math.maxInt(i64);
         self.resumeTypes(hello, state.server_raw);
+        self.noteEarly(index, &offer, &state, hello);
         return;
     }
+}
+
+/// Whether the early data offered may be taken with the ticket chosen, whose binder was checked: only
+/// with the first identity, and under the ticket's own suite (RFC 8446 section 4.2.10; its protocol is
+/// this handshake's, `resumable`). What the guard and the caller need to decide on it is kept.
+fn noteEarly(self: *Server, index: u16, offer: *const ClientHello.PskIdentity, state: *const Ticket.State, hello: *const ClientHello) void {
+    @setRuntimeSafety(true);
+    const scratch = self.scratch.?;
+    const early = if (state.early) |*early| early else return;
+    if (!scratch.early_open or index != 0 or state.suite.tls13().? != self.suite.?) return;
+    scratch.early = .{
+        .claim = .{
+            .mark = early.mark,
+            .issued = early.issued,
+            .age = .fromRaw(offer.age -% state.age_add),
+            // A binder is a digest, at least 32 bytes.
+            .proof = hello.pskBinder(index)[0..ReplayGuard.proof_length].*,
+            .now = .fromTimestampClamped(self.now.?, .down),
+        },
+        .remembered = early.remembered,
+    };
 }
 
 /// `policyDigest`, worked out once for the handshake: it reads every CRL and OCSP response the
@@ -1488,6 +1602,8 @@ fn sendRetry(self: *Server, group: Group) Client.Error!void {
     @setRuntimeSafety(true);
     const scratch = self.scratch.?;
     try self.state.advance(.hello_retry, .initial, .parsed, true);
+    // A second hello offers no early data (RFC 8446 section 4.2.10).
+    try self.answerEarly(.refused);
     var buffer: [128]u8 = undefined;
     const accepted = scratch.ech.status == .accepted;
     const hrr = try Hello.buildRetry(&buffer, self.options.transport, self.echoedSession(), self.suite.?, group, "", accepted);
@@ -1609,6 +1725,7 @@ fn sendEncrypted(self: *Server) Client.Error!void {
         .server_certificate_type = if (self.external) null else scratch.server_type,
         .client_certificate_type = if (self.pskMode()) null else scratch.client_type,
         .record_size_limit = scratch.record_size_answer,
+        .early_data = scratch.early_taken,
     });
     try self.state.advance(.encrypted_extensions, .handshake, .parsed, true);
     try self.queueMessage(.handshake, message);
@@ -1936,6 +2053,11 @@ fn issueTickets(self: *Server) Client.Error!void {
             .auth_expires = if (self.authenticated) self.scratch.?.client_auth_expires else 0,
             .server_raw = self.session_raw,
             .policy = self.ticketPolicy().*,
+            .early = if (self.options.early_data) |early| .{
+                .mark = early.guard.mark,
+                .issued = .fromTimestampClamped(now, .down),
+                .remembered = Ticket.Remembered.fromSlice(early.remembered) catch aegis.assert.never("`validate` bounds what is remembered"),
+            } else null,
         };
         defer state.deinit();
         @memcpy(state.alpn[0..self.alpn.len], self.alpn);
@@ -1957,8 +2079,8 @@ fn issueTickets(self: *Server) Client.Error!void {
         var sealed_buf: [Ticket.max_length]u8 = undefined;
         const sealed = Ticket.seal(key, drawn[0..Ticket.salt_length], &state, &sealed_buf);
         const lifetime: u32 = @intCast(@min(expires - now_s, Messages.max_ticket_lifetime)); // positive and at most seven days
-        const dst = try self.reserve(4 + 4 + 4 + 2 + 2 + sealed.len + 2);
-        const message = try Messages.buildNewSessionTicket(dst, .{ .lifetime = lifetime, .age_add = state.age_add, .nonce = &nonce, .ticket = sealed });
+        const dst = try self.reserve(4 + 4 + 4 + 2 + 2 + sealed.len + 2 + 8);
+        const message = try Messages.buildNewSessionTicket(dst, .{ .lifetime = lifetime, .age_add = state.age_add, .nonce = &nonce, .ticket = sealed, .early_data = if (state.early != null) Messages.quic_early_data else null });
         // Post-handshake: sent, never part of the transcript.
         try scratch.flight.queueMessage(.application, message.len);
     }

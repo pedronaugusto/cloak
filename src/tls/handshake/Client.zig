@@ -25,6 +25,7 @@ const State = @import("State.zig");
 const Transcripts = @import("Transcripts.zig");
 const Client12 = @import("Client12.zig");
 const SessionCache = @import("../resumption/SessionCache.zig");
+const Ticket = @import("../resumption/Ticket.zig");
 const Ech = @import("Ech.zig");
 const Compression = @import("Compression.zig");
 const Hpke = @import("../crypto/Hpke.zig");
@@ -79,6 +80,10 @@ pub const Options = struct {
     /// that depend on one order are found now rather than when a new extension moves it.
     permute_extensions: bool = false,
     resumption: ?Resumption = null,
+    /// QUIC early data (RFC 9001 section 4.6): offer it with a session whose server permits it and
+    /// that something is remembered for (`remember`), and keep with the sessions of this connection
+    /// what that takes. With `resumption`, and with no provisioned keys, which permit none.
+    early_data: bool = false,
     /// Encrypted Client Hello (RFC 9849). A config list makes it required and the connection
     /// TLS 1.3 only.
     ech: Ech.Mode = .off,
@@ -299,6 +304,9 @@ pub const Kept = struct {
     allows12: bool,
     /// The cache key names nothing that only this process knows: its sessions may be written down.
     cache_lasting: bool = false,
+    /// What this connection's sessions keep for their early data, with `Options.early_data`: the
+    /// protocol once it is agreed, and the caller's bytes.
+    early: ?*SessionCache.Early = null,
     /// The identity of the provisioned key the server selected, borrowed from the options.
     psk_identity: []const u8 = "",
 };
@@ -377,6 +385,9 @@ pub const Scratch = struct {
     server_public_len: u8 = 0,
     share12: ?Exchange.Share = null,
     ech: EchScratch = .{},
+    /// The protocol of the early data that goes with the ticket offered, borrowed from the options,
+    /// until its server says whether it takes it.
+    early_protocol: ?[]const u8 = null,
 };
 
 /// ECH's course: offered with the first hello, accepted by a retry request (which binds the
@@ -442,6 +453,7 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Client {
     if (options.hello.transport != .stream and options.compat) return error.InvalidOptions;
     if (options.limits.message < 1024 or options.limits.handshake < options.limits.message or options.limits.certificates == 0) return error.InvalidOptions;
     if (options.resumption) |resumption| if (resumption.namespace.len > 1024 or !types.Nanoseconds.fromIoDuration(resumption.max_age, .exact).isPositive()) return error.InvalidOptions;
+    if (options.early_data and (options.hello.transport != .quic or options.resumption == null or options.external_psks.len != 0)) return error.InvalidOptions;
     var hello = options.hello;
     // RFC 7250: the types this client asks for and can present.
     hello.raw_server_key = options.verify == .raw_key;
@@ -506,13 +518,15 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Client {
     // The credential table is copied; the identities (retained below) are the caller's.
     const credentials = try gpa.dupe(Credential, options.credentials);
     errdefer gpa.free(credentials);
+    const early = try beginEarly(gpa, options);
+    errdefer if (early) |kept| gpa.destroy(kept);
     scratch.* = .{ .options = options };
     scratch.options.hello = hello;
     for ([_]*Transcripts{ &scratch.transcripts, &scratch.ech.inner }) |transcripts| transcripts.allow(.{ .message = options.limits.message, .handshake = options.limits.handshake });
     self.* = .{
         .gpa = gpa,
         .options = &scratch.options,
-        .kept = .{ .credentials = credentials, .resumption = options.resumption, .sni = hello.sni, .message_limit = options.limits.message, .allows12 = hello.allows12() },
+        .kept = .{ .credentials = credentials, .resumption = options.resumption, .sni = hello.sni, .message_limit = options.limits.message, .allows12 = hello.allows12(), .early = early },
         .state = .init(.client, options.hello.transport),
         .scratch = scratch,
     };
@@ -539,6 +553,14 @@ pub fn init(gpa: std.mem.Allocator, options: Options) InitError!*Client {
     }
     if (keep and hello.allows12()) scratch.transcripts.keep(gpa);
     return self;
+}
+
+/// The place for what this connection's sessions keep for their early data, when it asks for any.
+fn beginEarly(gpa: std.mem.Allocator, options: Options) std.mem.Allocator.Error!?*SessionCache.Early {
+    if (!options.early_data) return null;
+    const early = try gpa.create(SessionCache.Early);
+    early.* = .{ .connection = options.resumption.?.cache.begin(), .alpn = .init, .remembered = .init };
+    return early;
 }
 
 /// Whether the hello offers a suite a provisioned key can complete: one of its version and hash,
@@ -631,6 +653,7 @@ pub fn deinit(self: *Client) void {
         if (credential.delegated) |delegated| delegated.deinit();
     }
     gpa.free(self.kept.credentials);
+    if (self.kept.early) |early| gpa.destroy(early);
     if (self.post_auth) |post| post.deinit();
     if (self.ech_retry) |list| gpa.free(list);
     PeerChain.release(gpa, &self.peer);
@@ -1004,10 +1027,68 @@ fn takeTicket(self: *Client) void {
         var taken = found;
         if (self.pinListed(taken.entry.pin) and self.options.hello.offers13(taken.entry.suite.tls13().?)) self.offered = taken else taken.release();
     };
+    self.scratch.?.early_protocol = self.earlyProtocol();
     if (self.sendsTickets12()) if (resumption.cache.take(&self.cache_key, .tls12, self.origin)) |found| {
         var taken = found;
         if (self.pinListed(taken.entry.pin) and self.options.hello.offers12(taken.entry.suite.tls12().?)) self.offered12 = taken else taken.release();
     };
+}
+
+/// The protocol early data goes in with the ticket taken, when some does: asked for, permitted by its
+/// server, something remembered for it, and in a protocol this connection offers too.
+fn earlyProtocol(self: *const Client) ?[]const u8 {
+    if (!self.options.early_data) return null;
+    const taken = self.offered orelse return null;
+    const early = taken.entry.early orelse return null;
+    if (early.remembered.len() == 0) return null;
+    for (self.options.hello.alpn) |protocol| if (std.mem.eql(u8, protocol, early.alpn.constItems())) return protocol;
+    return null;
+}
+
+/// The early data offered, lent from its ticket until the server's answer; null when none is.
+pub fn earlyOffer(self: *const Client) ?Terms.EarlyOffer {
+    const scratch = self.scratch orelse return null;
+    const protocol = scratch.early_protocol orelse return null;
+    const taken = self.offered orelse return null;
+    return .{ .alpn = protocol, .suite = taken.entry.suite.tls13().?, .remembered = taken.entry.early.?.remembered.constItems() };
+}
+
+/// After the hello that offers early data: what it is offered by, then the secret it is protected
+/// with, under the ticket's suite and over this hello alone (RFC 8446 section 7.1). `transcripts` is
+/// the one the server resumes by: the inner hello's, under ECH.
+fn sendEarly(self: *Client, transcripts: *const Transcripts) Error!void {
+    @setRuntimeSafety(true);
+    const offer = self.earlyOffer() orelse return;
+    try self.push(.early_offer);
+    var digest_buf: [Transcripts.max_digest]u8 = undefined;
+    switch (offer.suite) {
+        inline else => |tag| {
+            const K = Schedule.Schedule(tag);
+            const hello_hash = transcripts.digestOf(&digest_buf, K.length);
+            var secret = aegis.Secret([K.length]u8).init(undefined);
+            defer secret.deinit();
+            K.earlyTraffic(self.options.hello.transport.prefix(), self.offered.?.entry.secretBytes()[0..K.length], hello_hash[0..K.length], secret.exposeMut());
+            const emit = try self.claim();
+            emit.* = .{ .early_secret = .{ .direction = .write, .traffic = undefined } };
+            self.makeTraffic(&emit.early_secret.traffic, tag, secret.expose(), "CLIENT_EARLY_TRAFFIC_SECRET");
+        },
+    }
+}
+
+/// Tells whether the server takes the early data, once, when any was offered.
+fn answerEarly(self: *Client, verdict: Terms.EarlyVerdict) Error!void {
+    const scratch = self.scratch.?;
+    if (scratch.early_protocol == null) return;
+    scratch.early_protocol = null;
+    try self.push(.{ .early_data = verdict });
+}
+
+/// Keeps `bytes` for early data with this connection's sessions: those in the cache and those to
+/// come. Nothing without `Options.early_data`.
+pub fn remember(self: *Client, bytes: *const Ticket.Remembered) void {
+    const early = self.kept.early orelse return;
+    early.remembered = bytes.*;
+    self.kept.resumption.?.cache.remember(early.connection, bytes);
 }
 
 /// Whether a session's pin is one of this connection's: `Info.pin` is an index into the caller's
@@ -1331,6 +1412,7 @@ fn sendHello(self: *Client) Error!void {
     self.writeBinders(&scratch.transcripts, offers, hello, resumption.bindersLength());
     try self.state.advance(.client_hello, .initial, .parsed, true);
     try self.queueMessage(.initial, hello);
+    try self.sendEarly(&scratch.transcripts);
 }
 
 /// Whether a hello names the PSK exchange it takes (psk_key_exchange_modes): with a ticket cache or
@@ -1358,6 +1440,7 @@ fn resumeOffer(self: *const Client, offers: []const Offer, out: *[Hello.max_psk_
         }
     }
     resumption.offers = out[0..offers.len];
+    resumption.early = self.scratch.?.early_protocol != null;
     return resumption;
 }
 
@@ -1504,6 +1587,7 @@ fn sendEchHello(self: *Client) Error!void {
     if (first) e.ext = try self.gpa.dupe(u8, outer[span.start..][0..span.len]);
     try self.state.advance(.client_hello, .initial, .parsed, true);
     try self.queueMessage(.initial, outer);
+    try self.sendEarly(&e.inner);
 }
 
 /// The second hello after a retry request that did not accept ECH: the outer hello alone, its
@@ -1622,6 +1706,9 @@ fn onServerHello(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) E
             },
         }
     }
+    // Without the ticket, or under another suite than its own, the server cannot have the early
+    // data's keys (RFC 8446 section 4.2.10).
+    if (!self.resumed or self.offered.?.entry.suite.tls13().? != parsed.suite) try self.answerEarly(.refused);
     const group = parsed.group.?;
     const share = for (&self.scratch.?.shares) |*slot| {
         if (slot.*) |*candidate| if (candidate.group == group) break candidate;
@@ -1764,6 +1851,8 @@ fn onHelloVerify(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) E
 fn onRetry(self: *Client, msg: []const u8, parsed: Hello.ServerHello, epoch: Epoch, boundary: bool) Error!void {
     @setRuntimeSafety(true);
     try self.state.advance(.hello_retry, epoch, .parsed, boundary);
+    // The second hello offers none, and the server passes over what was sent (RFC 9001 section 4.6.2).
+    try self.answerEarly(.refused);
     if (self.options.ech == .config_list) try self.retryEch(msg, parsed);
     self.scratch.?.transcripts.select(parsed.suite);
     try self.scratch.?.transcripts.retry(msg);
@@ -1847,7 +1936,9 @@ fn onEncrypted(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) Err
     // whatever the inner one names.
     var answered = self.options.hello;
     if (e.status.current() == .rejected) answered.sni = self.echConfig().?.public_name;
-    const parsed = try Hello.encrypted(msg, answered, .{ .ech = self.options.ech == .config_list or e.ext.len != 0 });
+    const parsed = try Hello.encrypted(msg, answered, .{ .ech = self.options.ech == .config_list or e.ext.len != 0, .early = self.scratch.?.early_protocol != null });
+    // Early data is taken in the protocol it was sent in or not at all (RFC 8446 section 4.2.10).
+    if (parsed.early_data and !std.mem.eql(u8, parsed.alpn, self.scratch.?.early_protocol.?)) return error.IllegalParameter;
     if (parsed.ech) |list| switch (e.status.current()) {
         // Retry configurations answer only a hello whose ECH the server did not use.
         .accepted => return error.UnsolicitedExtension,
@@ -1859,6 +1950,8 @@ fn onEncrypted(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) Err
     for (self.options.hello.alpn) |offered| if (std.mem.eql(u8, offered, parsed.alpn)) {
         self.alpn = offered;
     };
+    try self.answerEarly(if (parsed.early_data) .taken else .refused);
+    if (self.kept.early) |early| early.alpn = SessionCache.Protocol.fromSlice(parsed.alpn) catch aegis.assert.never("a one-byte length says at most 255");
     self.srtp = parsed.srtp;
     try self.limitRecords(parsed.record_size_limit, .tls13);
     // RFC 7250: a client that asked for the raw key alone takes no certificate (a server that
@@ -2148,7 +2241,7 @@ fn onTicket(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) Error!
     const ticket = try Messages.newSessionTicket(msg);
     // QUIC has its own limits on early data, and a ticket's says only that it is taken (RFC 9001
     // section 4.6.1).
-    if (self.state.mode == .quic) if (ticket.early_data) |limit| if (limit != 0xffffffff) return error.IllegalParameter;
+    if (self.state.mode == .quic) if (ticket.early_data) |limit| if (limit != Messages.quic_early_data) return error.IllegalParameter;
     try self.storeTicket(&ticket);
     try self.push(.ticket);
 }
@@ -2192,6 +2285,7 @@ fn storeTicket(self: *Client, ticket: *const Messages.Ticket) Error!void {
                 .authenticated = self.authenticated,
                 .pin = self.pin,
                 .lasting = self.kept.cache_lasting,
+                .early = if (ticket.early_data == null) null else if (self.kept.early) |early| early.* else null,
             });
         },
     }

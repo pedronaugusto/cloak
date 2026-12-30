@@ -19,6 +19,11 @@ const suites = @import("crypto/Suite.zig");
 const Duo = @import("../testing/Duo.zig");
 const DatagramPair = @import("../testing/DatagramPair.zig");
 const QuicLoop = @import("../testing/QuicLoop.zig").QuicLoop;
+const QuicOptions = @import("../testing/QuicLoop.zig").Options;
+const certificates = @import("../certificates.zig");
+const SessionCache = @import("resumption/SessionCache.zig");
+const TicketKeys = @import("resumption/TicketKeys.zig");
+const ReplayGuard = @import("resumption/ReplayGuard.zig");
 const pki = Duo.pki;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
@@ -436,36 +441,67 @@ test "F93 catalogue_secret_diagnostics_and_release_campaign (DTLS 1.2: both ends
 
 test "F93 catalogue_secret_diagnostics_and_release_campaign (QUIC: both handshakes released after every step leave no secret on the stack or in released memory)" {
     var step: usize = 0;
-    var done = false;
-    while (!done) : (step += 1) {
-        var stack: Stack = try .init();
-        defer stack.deinit();
-        var grave: Graveyard = .{ .child = std.testing.allocator };
-        defer grave.deinit();
-        var needles: Needles = .{};
-        defer needles.deinit();
+    while (try releaseQuic(.{ .mutual = true }, step)) step += 1;
+}
+
+test "F93 catalogue_secret_diagnostics_and_release_campaign (QUIC early data: both handshakes released after every step leave no secret, the early one among them, on the stack or in released memory)" {
+    const gpa = std.testing.allocator;
+    const later = pki.time + 100;
+    var step: usize = 0;
+    var more = true;
+    while (more) : (step += 1) {
+        var cache = try SessionCache.init(gpa, .{});
+        defer cache.deinit();
+        var keys = try TicketKeys.init(gpa, .{});
+        defer keys.deinit();
+        try keys.rotate(&@as([32]u8, @splat(0x44)), certificates.types.RealSeconds.fromRaw(pki.time).toTimestamp());
+        var guard = try ReplayGuard.init(gpa, .{ .max_entries = .fromRaw(16) }, &@as([32]u8, @splat(0x45)), certificates.types.RealSeconds.fromRaw(pki.time).toTimestamp());
+        defer guard.deinit();
+        const first = try QuicLoop(.aes_128_gcm_sha256).init(gpa, .{ .cache = &cache, .tickets = &keys, .guard = &guard, .client_remembers = "limits" });
         {
-            const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, .{ .mutual = true, .handshake_gpa = grave.allocator() });
-            defer pair.deinit();
-            for (0..step) |_| if (!try pair.step()) break;
-            done = !try pair.step();
-            for ([_]*const @TypeOf(pair.client){ &pair.client, &pair.server }) |side| {
-                for (side.secrets.items) |*secret| try needles.add(secret.bytes[0..secret.len]);
-            }
+            defer first.deinit();
+            try first.run();
         }
-        stack.capture();
-        try needles.add(pki.p256_secret[0..32]);
-        try needles.add(pki.client_secret[0..32]);
-        needles.expectAbsent(stack.bytes, "the stack") catch |err| {
-            std.debug.print("\nQUIC after step {d}\n", .{step});
-            return err;
-        };
-        if (heap_searched) needles.expectAbsent(grave.buried.items, "released memory") catch |err| {
-            std.debug.print("\nQUIC released after step {d}\n", .{step});
-            return err;
-        };
-        try grave.expectUntouched();
+        more = try releaseQuic(.{ .seed = 2, .time = later, .cache = &cache, .tickets = &keys, .guard = &guard, .client_remembers = "limits" }, step);
     }
+}
+
+/// Both ends of a QUIC handshake released `step` steps in: neither the stack nor released memory holds
+/// a secret either was given. Whether the run had steps left.
+fn releaseQuic(options: QuicOptions, step: usize) !bool {
+    var stack: Stack = try .init();
+    defer stack.deinit();
+    var grave: Graveyard = .{ .child = std.testing.allocator };
+    defer grave.deinit();
+    var needles: Needles = .{};
+    defer needles.deinit();
+    var more = true;
+    {
+        var buried = options;
+        buried.handshake_gpa = grave.allocator();
+        const pair = try QuicLoop(.aes_128_gcm_sha256).init(std.testing.allocator, buried);
+        defer pair.deinit();
+        for (0..step) |_| if (!try pair.step()) break;
+        more = try pair.step();
+        for ([_]*const @TypeOf(pair.client){ &pair.client, &pair.server }) |side| {
+            for (side.secrets.items) |*secret| try needles.add(secret.bytes[0..secret.len]);
+        }
+        // The last run held the early secret too.
+        if (!more and options.guard != null) try std.testing.expect(pair.server.secretOf(.early, .read) != null);
+    }
+    stack.capture();
+    try needles.add(pki.p256_secret[0..32]);
+    try needles.add(pki.client_secret[0..32]);
+    needles.expectAbsent(stack.bytes, "the stack") catch |err| {
+        std.debug.print("\nQUIC after step {d}\n", .{step});
+        return err;
+    };
+    if (heap_searched) needles.expectAbsent(grave.buried.items, "released memory") catch |err| {
+        std.debug.print("\nQUIC released after step {d}\n", .{step});
+        return err;
+    };
+    try grave.expectUntouched();
+    return more;
 }
 
 /// What a key expands to, sixteen bytes at a time: AES's round keys, GHASH's powers, ChaCha20's key.

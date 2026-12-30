@@ -4,6 +4,7 @@ const shakedown = @import("shakedown");
 const inputs = @import("../../testing/inputs.zig");
 const ClientHello = @import("ClientHello.zig");
 const Hello = @import("Hello.zig");
+const Transport = @import("../crypto/Suite.zig").Transport;
 
 fn encode(out: []u8, options: Hello.Options, session: []const u8, cookie: []const u8) ![]u8 {
     const x: [32]u8 = @splat(7);
@@ -106,6 +107,29 @@ test "client hello fingerprint ignores the extensions a retry may change" {
     try std.testing.expect(!std.mem.eql(u8, &first.fingerprint(), &reseeded.fingerprint()));
 }
 
+/// A QUIC hello that offers early data with a ticket.
+fn earlyHello(out: []u8) ![]u8 {
+    const x: [32]u8 = @splat(7);
+    const ticket: [40]u8 = @splat(5);
+    const offers = [_]Hello.PskOffer{.{ .identity = &ticket, .age = 0x01020304, .binder_len = 32 }};
+    const wire = try Hello.client(out, &@as([32]u8, @splat(9)), "", "", &.{.{ .group = .x25519, .bytes = &x }}, "", .{ .sni = "example.com", .alpn = &.{"h3"}, .transport = .quic, .parameters = "tp" }, .{ .modes = true, .offers = &offers, .early = true });
+    // The binder, which its writer fills in.
+    @memset(wire[wire.len - 32 ..], 0xbb);
+    return wire;
+}
+
+test "a QUIC hello's early data, its ticket, age and binder are read as they were written" {
+    var out: [1024]u8 = undefined;
+    const wire = try earlyHello(&out);
+    const hello = try ClientHello.parse(wire, .quic);
+    try std.testing.expect(hello.early_data and hello.has_psk and hello.psk_dhe);
+    const offer = hello.pskIdentity(0).?;
+    try expect.equalSlices(u8, &@as([40]u8, @splat(5)), offer.identity);
+    try expect.equal(@as(u32, 0x01020304), offer.age);
+    try expect.equalSlices(u8, &@as([32]u8, @splat(0xbb)), hello.pskBinder(0));
+    try std.testing.expect(hello.pskIdentity(1) == null);
+}
+
 test "fuzz client hello parser" {
     try shakedown.check(std.testing.allocator, {}, fuzz, .{});
 }
@@ -115,15 +139,20 @@ fn fuzz(_: void, case: *shakedown.Case) !void {
     var bytes: [4096]u8 = undefined;
     var input: []u8 = inputs.draw(case, &bytes, &.{}, 48);
     var real: [1024]u8 = undefined;
+    var transport: Transport = .stream;
     if (shakedown.gen.boolean(s)) {
-        // Start from a real hello and overwrite a few bytes of it.
-        const seed = try encode(&real, .{ .sni = "example.com", .alpn = &.{"h2"} }, "", "");
+        // Start from a real hello, QUIC's with early data among them, and overwrite a few bytes of it.
+        if (shakedown.gen.boolean(s)) transport = .quic;
+        const seed = if (transport == .quic) try earlyHello(&real) else try encode(&real, .{ .sni = "example.com", .alpn = &.{"h2"} }, "", "");
         for (0..shakedown.gen.int(s, u3)) |_| seed[shakedown.gen.intRange(s, u16, 0, @intCast(seed.len - 1))] = shakedown.gen.int(s, u8);
         input = seed;
     }
     // a fuzzed hello may parse or not; the target checks only what parses
-    if (ClientHello.parse(input, .stream)) |hello| {
+    if (ClientHello.parse(input, transport)) |hello| {
         try std.testing.expect(hello.random.len == 32 and hello.session.len <= 32);
+        // Every identity a server may look at has a binder of a digest's length.
+        var index: usize = 0;
+        while (hello.pskIdentity(index)) |_| : (index += 1) try std.testing.expect(hello.pskBinder(index).len >= 32);
         // No supported_versions extension (a TLS 1.2 hello, or the extension's type edited away) leaves no versions.
         try std.testing.expect(hello.versions.len == 0 or (hello.versions.len >= 2 and hello.versions.len % 2 == 0));
         try std.testing.expect(hello.suites.len >= 2);

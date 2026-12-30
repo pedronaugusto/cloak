@@ -910,6 +910,8 @@ fn drain(self: *Connection) Error!void {
                 self.split = true;
             },
             .rejected => return error.EchRejected,
+            // Early data is QUIC's: a stream never offers or takes any.
+            .early_offer, .early_secret, .early_data => return error.UnexpectedMessage,
         }
     }
     self.hs.recycle();

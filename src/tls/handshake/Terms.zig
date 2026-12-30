@@ -6,6 +6,7 @@ const types = certificates.types;
 const Hello = @import("Hello.zig");
 const Messages = @import("Messages.zig");
 const Delegation = @import("Delegation.zig");
+const Suite13 = @import("../crypto/Suite.zig").Suite13;
 
 pub const Limits = struct {
     /// One handshake message, header included.
@@ -64,7 +65,24 @@ pub const Need = union(enum) {
     sign,
     /// Peer QUIC transport parameters need an accept or reject.
     parameters,
+    /// A server's caller says whether it wants the early data a client offers.
+    early_data,
 };
+
+/// QUIC early data as the session it resumes has it (RFC 9001 section 4.6): a client has offered it,
+/// or a server is offered it.
+pub const EarlyOffer = struct {
+    /// The session's application protocol: the early data speaks no other.
+    alpn: []const u8,
+    /// The session's cipher suite, which protects the early data.
+    suite: Suite13,
+    /// The caller's bytes: at a client what it had the session remember, at a server what its options
+    /// said when the ticket was issued.
+    remembered: []const u8,
+};
+
+/// Whether the server takes the early data: all of it or none.
+pub const EarlyVerdict = enum { taken, refused };
 
 /// What a key held elsewhere must sign. `prehashed` content is already the digest of the
 /// scheme's hash (a TLS 1.2 CertificateVerify signs the transcript hash); sign it as is.

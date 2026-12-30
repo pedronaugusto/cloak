@@ -7,6 +7,8 @@ const Client = @import("Client.zig");
 const Flight = @import("Flight.zig");
 const PeerChain = @import("PeerChain.zig");
 const Server = @import("Server.zig");
+const Terms = @import("Terms.zig");
+const Ticket = @import("../resumption/Ticket.zig");
 pub const PostAuth = @import("PostAuth.zig");
 
 pub const Epoch = Flight.Epoch;
@@ -209,6 +211,31 @@ pub fn provideParameters(self: Machine, accept: bool) Error!void {
     return switch (self.state) {
         inline else => |m| m.provideParameters(accept),
     };
+}
+
+/// QUIC: the early data a client has offered and the server has not answered, or a server is offered;
+/// lent until the peer or the caller says something more.
+pub fn earlyOffer(self: Machine) ?Terms.EarlyOffer {
+    return switch (self.state) {
+        inline else => |m| m.earlyOffer(),
+    };
+}
+
+/// QUIC: whether a server's caller wants the early data it is offered.
+pub fn provideEarlyData(self: Machine, allow: bool) Error!void {
+    return switch (self.state) {
+        .client => error.UnexpectedService,
+        .server => |m| m.provideEarlyData(allow),
+    };
+}
+
+/// QUIC: what a client keeps with this connection's sessions for their early data. A server keeps
+/// what its options say.
+pub fn remember(self: Machine, bytes: *const Ticket.Remembered) void {
+    switch (self.state) {
+        .client => |m| m.remember(bytes),
+        .server => {},
+    }
 }
 
 /// The peer's leaf certificate as the handshake proved it (`Connection.peerLeaf`); empty when

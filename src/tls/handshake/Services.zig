@@ -95,11 +95,11 @@ pub fn init(generation: types.ConnectionGeneration) Services {
     return .{ .generation = generation };
 }
 
-/// The service the handshake is waiting for, if any. Parameters wait on the QUIC owner.
+/// The service the handshake is waiting for, if any. Parameters and early data wait on the QUIC owner.
 pub fn request(self: *Services, client: Machine) ?Request {
     @setRuntimeSafety(true);
     const need = client.need();
-    if (need == .none or need == .parameters) return null;
+    if (need == .none or need == .parameters or need == .early_data) return null;
     if (self.open == null) {
         aegis.assert.invariant(self.issued != std.math.maxInt(u64), "a connection's request numbers never repeat");
         self.issued += 1;
@@ -114,7 +114,7 @@ pub fn request(self: *Services, client: Machine) ?Request {
             .choose => .{ .choose = client.clientOffer() },
             .verify => .{ .verify = client.verification(token) },
             .sign => .{ .sign = client.signRequest() },
-            .none, .parameters => unreachable, // filtered above
+            .none, .parameters, .early_data => unreachable, // filtered above
         },
     };
 }

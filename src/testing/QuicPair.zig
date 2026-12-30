@@ -41,7 +41,7 @@ pub fn QuicPair(comptime suite: Suite13) type {
         client_credentials: [1]@import("../tls/handshake/Client.zig").Credential = undefined,
         rng: std.Random.DefaultPrng,
         options: Options,
-        sent: [3]std.ArrayList(u8) = .{ .empty, .empty, .empty },
+        sent: [4]std.ArrayList(u8) = @splat(.empty),
         secrets: std.ArrayList(Secret) = .empty,
         events: std.ArrayList(u8) = .empty,
         peer_parameters: std.ArrayList(u8) = .empty,
@@ -136,7 +136,12 @@ pub fn QuicPair(comptime suite: Suite13) type {
                     .handshake_data => |d| {
                         const take = @min(d.bytes.len, self.options.chunk);
                         try self.sent[@backingInt(d.level)].appendSlice(self.gpa, d.bytes[0..take]);
-                        try self.peer.feedLevel(@fromBackingInt(@intCast(@backingInt(d.level))), d.bytes[0..take]);
+                        try self.peer.feedLevel(switch (d.level) {
+                            .initial => .initial,
+                            .early => return error.EarlyHandshakeData,
+                            .handshake => .handshake,
+                            .application => .application,
+                        }, d.bytes[0..take]);
                         try self.note('d');
                         self.hs.ack(take);
                     },
@@ -148,6 +153,8 @@ pub fn QuicPair(comptime suite: Suite13) type {
                         try self.note(if (s.direction == .read) 'r' else 'w');
                         self.hs.ack(0);
                     },
+                    // The peer issues no ticket that permits any.
+                    .early_offer, .early_data => return error.UnexpectedEarlyData,
                     .peer_parameters => |p| {
                         try self.peer_parameters.appendSlice(self.gpa, p);
                         try self.note('p');
@@ -187,7 +194,11 @@ pub fn QuicPair(comptime suite: Suite13) type {
                 const bytes = self.peer.level(which);
                 if (bytes.len != 0) {
                     const take = bytes[0..@min(bytes.len, self.options.chunk)];
-                    const n = try self.hs.receive(@fromBackingInt(@intCast(@backingInt(which))), take);
+                    const n = try self.hs.receive(switch (which) {
+                        .initial => .initial,
+                        .handshake => .handshake,
+                        .application => .application,
+                    }, take);
                     if (n != 0) moved = true;
                     self.peer.levelDrained(which, n);
                     break;
