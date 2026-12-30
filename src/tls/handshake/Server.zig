@@ -265,6 +265,7 @@ srtp: ?Hello.Srtp = null,
 credential: ?u8 = null,
 scheme: Hello.SignatureScheme = .ed25519,
 keys: ?Keys = null,
+/// The client's QUIC transport parameters, owned; freed at deinit.
 peer_parameters: []u8 = &.{},
 now: ?std.Io.Timestamp = null,
 authenticated: bool = false,
@@ -296,7 +297,8 @@ retried: bool = false,
 answered: bool = false,
 ccs_sent: bool = false,
 app_read: ?Traffic = null,
-/// The client's server name, kept for `info` when the connection is established; owned.
+/// The client's server name, kept for `info` when the connection is established; owned, freed at
+/// deinit.
 server_name_copy: []const u8 = &.{},
 /// The handshake resumed a session from a ticket.
 resumed: bool = false,
@@ -308,7 +310,7 @@ ech_accepted: bool = false,
 /// suite is chosen (the key itself proves at the client's Finished).
 external: bool = false,
 /// The identity of the provisioned key that authenticated the client (an imported key's external
-/// identity), owned; empty until one did.
+/// identity), owned; empty until one did, freed at deinit.
 psk_identity: []const u8 = &.{},
 /// DTLS: the first hello was answered statelessly (`resumeRetry`), so the second is also the
 /// first this server sees whole: what a first hello records is recorded from it.
@@ -529,11 +531,15 @@ pub fn deinit(self: *Server) void {
     releaseCredentials(gpa, self.options.credentials);
     if (self.post_auth) |post| post.deinit();
     PeerChain.release(gpa, &self.peer);
+    gpa.free(self.peer_parameters);
+    gpa.free(self.server_name_copy);
+    gpa.free(self.psk_identity);
     self.* = undefined;
     gpa.destroy(self);
 }
 
-/// Erases secrets and releases buffers.
+/// Erases secrets and releases the handshake's buffers. What `info` and `peer` lend is public and
+/// stays until `deinit`.
 pub fn wipe(self: *Server) void {
     @setRuntimeSafety(true);
     self.releaseScratch();
@@ -553,18 +559,6 @@ pub fn wipe(self: *Server) void {
     if (self.held.len != 0) {
         self.gpa.free(self.held);
         self.held = &.{};
-    }
-    if (self.peer_parameters.len != 0) {
-        self.gpa.free(self.peer_parameters);
-        self.peer_parameters = &.{};
-    }
-    if (self.server_name_copy.len != 0) {
-        self.gpa.free(self.server_name_copy);
-        self.server_name_copy = &.{};
-    }
-    if (self.psk_identity.len != 0) {
-        self.gpa.free(self.psk_identity);
-        self.psk_identity = &.{};
     }
     self.state.fail();
 }
@@ -2016,9 +2010,10 @@ pub fn settle(self: *Server) void {
     }
 }
 
+/// What was negotiated, once the connection is established; a later failure leaves it.
 pub fn info(self: *const Server) ?Info {
     @setRuntimeSafety(true);
-    if (!self.established or self.state.phase() == .failed) return null;
+    if (!self.established) return null;
     return .{
         .version = self.version,
         .suite = if (self.suite12) |suite| suites.Suite.from12(suite) else suites.Suite.from13(self.suite.?),

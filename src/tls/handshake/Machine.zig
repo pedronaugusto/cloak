@@ -37,6 +37,8 @@ pub fn deinit(self: Machine) void {
     }
 }
 
+/// Erases secrets and releases the handshake's buffers; what is lent of the peer stays until
+/// `deinit`.
 pub fn wipe(self: Machine) void {
     switch (self.state) {
         inline else => |m| m.wipe(),
@@ -118,6 +120,7 @@ pub fn settle(self: Machine) void {
     }
 }
 
+/// What was negotiated, once the connection is established; a later failure leaves it.
 pub fn info(self: Machine) ?Info {
     return switch (self.state) {
         inline else => |m| m.info(),

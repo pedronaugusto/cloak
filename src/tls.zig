@@ -129,6 +129,7 @@ test {
     _ = @import("tls/Resumption_test.zig");
     _ = @import("tls/PeerLeaf_test.zig");
     _ = @import("tls/PeerChain_test.zig");
+    _ = @import("tls/Lent_test.zig");
     _ = @import("tls/handshake/PeerChain.zig");
     _ = @import("tls/Ech_test.zig");
     _ = @import("tls/Grease_test.zig");

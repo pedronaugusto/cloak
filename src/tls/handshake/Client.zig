@@ -118,6 +118,10 @@ pub const Emit = Flight.Emit;
 pub const Need = Terms.Need;
 pub const SignRequest = Terms.SignRequest;
 
+/// What a handshake negotiated. Its texts are lent: `peer_parameters`, and at a server
+/// `server_name` and `external_psk`, by the connection until its `deinit`, whatever fails
+/// meanwhile; `alpn`, and at a client `server_name` and `external_psk`, are the caller's own, from
+/// its options or its choice.
 pub const Info = struct {
     version: suites.Version,
     suite: suites.Suite,
@@ -228,6 +232,7 @@ group: ?Group = null,
 keys: ?Keys = null,
 alpn: []const u8 = "",
 srtp: ?Hello.Srtp = null,
+/// The server's QUIC transport parameters, owned; freed at deinit.
 peer_parameters: []u8 = &.{},
 held: []u8 = &.{},
 now: ?std.Io.Timestamp = null,
@@ -627,11 +632,13 @@ pub fn deinit(self: *Client) void {
     if (self.post_auth) |post| post.deinit();
     if (self.ech_retry) |list| gpa.free(list);
     PeerChain.release(gpa, &self.peer);
+    gpa.free(self.peer_parameters);
     self.* = undefined;
     gpa.destroy(self);
 }
 
-/// Erases secrets and releases buffers; callable once the connection is established.
+/// Erases secrets and releases the handshake's buffers; callable once the connection is
+/// established. What `info`, `peer` and `echRetryConfigs` lend is public and stays until `deinit`.
 pub fn wipe(self: *Client) void {
     @setRuntimeSafety(true);
     self.releaseOffer();
@@ -653,10 +660,6 @@ pub fn wipe(self: *Client) void {
     if (self.held.len != 0) {
         self.gpa.free(self.held);
         self.held = &.{};
-    }
-    if (self.peer_parameters.len != 0) {
-        self.gpa.free(self.peer_parameters);
-        self.peer_parameters = &.{};
     }
     self.state.fail();
 }
@@ -2228,9 +2231,10 @@ pub fn settle(self: *Client) void {
     }
 }
 
+/// What was negotiated, once the connection is established; a later failure leaves it.
 pub fn info(self: *const Client) ?Info {
     @setRuntimeSafety(true);
-    if (!self.established or self.state.phase() == .failed) return null;
+    if (!self.established) return null;
     return .{
         .version = self.version,
         .suite = if (self.suite12) |suite| suites.Suite.from12(suite) else suites.Suite.from13(self.suite.?),

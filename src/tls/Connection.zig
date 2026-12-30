@@ -526,7 +526,8 @@ pub fn peerChain(self: *const Connection) ?PeerChain.View {
     return self.hs.peerChain();
 }
 
-/// Negotiated parameters; null before the handshake completes and after a failure.
+/// Negotiated parameters; null before the handshake completes and after a failure. What was
+/// returned before a failure stays valid until `deinit`.
 pub fn info(self: *const Connection) ?Info {
     if (self.phase() == .failed) return null;
     return self.negotiated;
@@ -768,7 +769,8 @@ pub fn owes(self: *Connection) bool {
     return bits & ~owe_key_update != 0 or (bits != 0 and self.tx_kernel);
 }
 
-/// Ciphertext to write to the transport, after what the read half owes is written.
+/// Ciphertext to write to the transport, after what the read half owes is written. Valid until the
+/// write half's next call; before the handshake completes, until the connection's.
 pub fn output(self: *Connection) []const u8 {
     aegis.assert.invariant(!self.tx_kernel, "a kernel that holds the write keys writes the records");
     if (self.owes()) self.writeOwed();
@@ -1410,7 +1412,8 @@ pub fn offloadRecords(self: *Connection, direction: Direction, records: u64) Err
 
 // ---------------------------------------------------------------- inbound
 
-/// Plaintext waiting for the application; empty when none.
+/// Plaintext waiting for the application; empty when none. Valid until it is consumed or the read
+/// half's next `receive`.
 pub fn readable(self: *const Connection) []const u8 {
     @setRuntimeSafety(true);
     if (self.plain_kind != .application) return &.{};

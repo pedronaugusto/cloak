@@ -640,7 +640,8 @@ pub fn peerChain(self: *const Datagram) ?PeerChain.View {
     return self.hs.peerChain();
 }
 
-/// What the handshake negotiated; null before it completes and after a failure.
+/// What the handshake negotiated; null before it completes and after a failure. What was returned
+/// before a failure stays valid until `deinit`.
 pub fn info(self: *const Datagram) ?Info {
     if (self.phase_now == .failed) return null;
     return self.negotiated;
@@ -668,7 +669,9 @@ pub const ConnectionIds = struct {
 };
 
 /// The connection IDs the hellos agreed on (RFC 9146), either of them possibly empty; null when
-/// they agreed on none, or before the hellos. Records under keys carry them.
+/// they agreed on none, or before the hellos. Records under keys carry them. They lie in the
+/// association: `receive` stays as it is, `send` until the peer's next one takes its place, in this
+/// end's `receive` or `useSpareConnectionId`.
 pub fn connectionIds(self: *const Datagram) ?ConnectionIds {
     if (!self.cids_agreed) return null;
     return .{ .receive = self.own_cid[0..self.own_cid_len], .send = self.peer_cid[0..self.peer_cid_len] };
@@ -1805,7 +1808,8 @@ pub fn useSpareConnectionId(self: *Datagram) bool {
     return true;
 }
 
-/// The next application datagram the last `receive` opened, or null.
+/// The next application datagram the last `receive` opened, or null: a part of the datagram that
+/// call was given, valid until the next `receive`.
 pub fn read(self: *Datagram) ?[]const u8 {
     if (self.readable_at == self.readable_len) return null;
     defer self.readable_at += 1;

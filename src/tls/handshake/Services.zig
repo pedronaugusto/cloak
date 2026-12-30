@@ -11,6 +11,9 @@ const Alert = @import("../wire/Alert.zig").Alert;
 
 pub const SignRequest = Client.SignRequest;
 
+/// What the handshake asks of its caller. What a request lends (an offer, a chain and its evidence,
+/// content to sign) stays until the request is answered or the handshake fails, whichever is first:
+/// work that may outlive the handshake takes a copy.
 pub const Service = union(enum) {
     /// Exactly this many fresh CSPRNG bytes.
     entropy: usize,

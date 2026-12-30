@@ -142,8 +142,9 @@ pub const ServerName = union(enum) {
     none,
 };
 
-/// A unit of work for the caller. Borrowed bytes stay valid until `ack`, a request answered
-/// meanwhile included; a failure alone ends them sooner, an `alert` taking the event's place.
+/// A unit of work for the caller. Handshake bytes and a secret stay valid until `ack`, a request
+/// answered meanwhile included; a failure alone ends them sooner, an `alert` taking the event's
+/// place. What `peer_parameters` and `authenticated` lend stays until `deinit`.
 pub const Event = union(enum) {
     /// Handshake bytes to send as CRYPTO data at `level`. `flight_end` hints that nothing
     /// more is queued now: a scheduling hint, not a packet boundary.
@@ -283,24 +284,26 @@ pub fn deinit(self: *Handshake) void {
 }
 
 /// The certificates the peer presented and the path its verification accepted, with
-/// `keep_peer_chain`: as `Connection.peerChain`. Valid until `deinit`.
+/// `keep_peer_chain`: as `Connection.peerChain`, but that a later failure leaves it, as it leaves
+/// `info`. Valid until `deinit`.
 pub fn peerChain(self: *const Handshake) ?PeerChain.View {
     if (self.info() == null) return null;
     return self.hs.peerChain();
 }
 
-/// Negotiated parameters; null before authentication.
+/// Negotiated parameters; null before authentication. A failure after it leaves them, and
+/// `failure` tells of it. What they lend is valid until `deinit`.
 pub fn info(self: *const Handshake) ?Info {
-    if (self.failed) return null;
     return self.hs.info();
 }
 
+/// The alert the handshake failed with, before or after authentication; null when it did not.
 pub fn failure(self: *const Handshake) ?Alert {
     return self.alert;
 }
 
 /// After an ech_required failure: the authenticated retry configurations; see
-/// `Connection.echRetryConfigs`.
+/// `Connection.echRetryConfigs`. Valid until `deinit`.
 pub fn echRetryConfigs(self: *const Handshake) ?[]const u8 {
     return self.hs.echRetryConfigs();
 }

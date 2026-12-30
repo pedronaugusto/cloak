@@ -1128,6 +1128,22 @@ replaced by a post-handshake answer that proves another; a resumed session has n
 presented. They are copies the connection owns, held by one pointer, off by default: it is a chain's
 bytes twice for the life of the connection. QUIC and DTLS have it as the stream does.
 
+### What a connection lends
+
+A failure erases every secret at once and frees the handshake's working memory. What is public and was
+handed out stays until `deinit`: the texts of `info` (the server name and the provisioned key's identity
+as a server read them, the peer's QUIC transport parameters), the certificates of `peerLeaf` and
+`peerChain`, and the retry configurations of `echRetryConfigs`. A program may so read a name it was given
+without asking first whether the peer has ended the connection since. Whether `info` still answers is each
+carrier's own: `quic.Handshake` answers as before, for its failure is one more event of a connection
+that QUIC holds, while `Connection`, `Datagram` and `Session` answer null, their failure being the
+connection's end. The application protocol is the caller's own text at either end, and at a client the
+server name and the provisioned identity are too.
+
+What lives shorter is said where it is handed out: a request's content (an offer, a chain, bytes to sign)
+until its answer or a failure, a QUIC event's handshake bytes and secret until `ack` or a failure,
+plaintext and output until the next call of their half.
+
 ## TLS 1.3 resumption
 
 Resumption is PSK-DHE only (RFC 8446 section 2.2): a ticket replaces the certificate flight

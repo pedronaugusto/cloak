@@ -14,6 +14,14 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `tls.quic.retry`: a Retry packet's integrity tag in either version, made with `tag` and checked in constant time with
   `check`.
 
+### Changed
+
+- `tls.quic.Handshake.info` and `peerChain` answer after a failure as they did before it, once the peer was
+  authenticated; `failure` tells of the failure.
+- What a connection lends of its peer is valid until its `deinit`, after a failure too, on every carrier: the texts of
+  `info`, the certificates of `peerLeaf` and `peerChain`, and the transport parameters of a QUIC `peer_parameters` event.
+  Secrets are erased at the failure.
+
 ## [0.27.0] - 2026-12-29
 
 ### Breaking

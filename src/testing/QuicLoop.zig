@@ -7,6 +7,7 @@ const SuiteAll = @import("../tls/crypto/Suite.zig").Suite;
 const certificates = @import("../certificates.zig");
 const peer_module = @import("Peer.zig");
 const Handshake = @import("../tls/quic/Handshake.zig");
+const Psk = @import("../tls/handshake/Psk.zig");
 const Server = @import("../tls/handshake/Server.zig");
 const Suite13 = @import("../tls/crypto/Suite.zig").Suite13;
 const Group = @import("../tls/crypto/Group.zig").Group;
@@ -49,6 +50,9 @@ pub const Options = struct {
     tickets: ?*TicketKeys = null,
     /// What the server answers its client with, asked once it read the offer (`ServerOptions.choose`).
     server_choice: ?Server.Choice = null,
+    /// Provisioned keys: the client's and the server's lookup.
+    client_psks: []const Psk.External = &.{},
+    server_psk: ?*Psk.Lookup = null,
     /// Both ends keep the peer's chain (`peerChain`).
     keep_peer_chain: bool = false,
 };
@@ -130,6 +134,7 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                 .suites = &.{comptime SuiteAll.from13(suite)},
                 .groups = options.client_groups,
                 .credentials = self.credentialsOf(self.client_auth),
+                .external_psks = options.client_psks,
                 .resumption = if (options.cache) |cache| .{ .cache = cache } else null,
                 .generation = .fromRaw(9),
                 .keep_peer_chain = options.keep_peer_chain,
@@ -143,6 +148,7 @@ pub fn QuicLoop(comptime suite: Suite13) type {
                 .groups = options.server_groups,
                 .client_auth = if (options.mutual or options.mutual_without_identity) .required else .none,
                 .client_verify = if (options.mutual or options.mutual_without_identity) .{ .full = .{ .trust_generation = self.snapshot.generation() } } else .none,
+                .external_psk = options.server_psk,
                 .tickets = options.tickets,
                 .choose = options.server_choice != null,
                 .generation = .fromRaw(11),

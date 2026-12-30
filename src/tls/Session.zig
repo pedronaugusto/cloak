@@ -606,7 +606,8 @@ pub fn deinit(session: *Session) void {
     session.* = undefined;
 }
 
-/// Negotiated parameters; null once the session failed, which erases what the handshake held.
+/// Negotiated parameters; null once the session failed. What was returned before stays valid until
+/// `deinit`.
 pub fn info(session: *const Session) ?Connection.Info {
     return session.conn.info();
 }
