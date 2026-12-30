@@ -76,11 +76,20 @@ test "connection survives every record layout and one-byte delivery" {
 
 /// The handshake must fail with `expected`, send `alert`, and leave nothing authenticated.
 fn fails(comptime suite: Suite13, config: peer_module.Config, options: Options, expected: anyerror, alert: ?Alert) !void {
+    return failsWith(suite, config, options, expected, alert, .nobody);
+}
+
+/// `fails`, once the server was authenticated: who it was still answers.
+fn failsAfter(comptime suite: Suite13, config: peer_module.Config, options: Options, expected: anyerror, alert: ?Alert) !void {
+    return failsWith(suite, config, options, expected, alert, .server);
+}
+
+fn failsWith(comptime suite: Suite13, config: peer_module.Config, options: Options, expected: anyerror, alert: ?Alert, known: enum { nobody, server }) !void {
     const pair = try Pair(suite).init(std.testing.allocator, config, options);
     defer pair.deinit();
     try expect.failure(expected, pair.handshake());
     try expect.equal(Connection.Phase.failed, pair.conn.phase());
-    try std.testing.expect(pair.conn.info() == null);
+    try expect.equal(known == .server, pair.conn.info() != null);
     try expect.equal(@as(usize, 0), pair.conn.readable().len);
     try expect.equal(alert, pair.conn.diagnostics().alert_sent);
     if (alert != null) {
@@ -538,8 +547,8 @@ test "the peer exhausting its record budget is asked to update" {
 }
 
 test "F37 catalogue_keyupdate_flood_and_step_budget" {
-    try fails(.aes_128_gcm_sha256, .{ .tamper = .ticket_flood }, .{}, error.ControlFlood, .unexpected_message);
-    try fails(.aes_128_gcm_sha256, .{ .tamper = .key_update_flood }, .{}, error.ControlFlood, .unexpected_message);
+    try failsAfter(.aes_128_gcm_sha256, .{ .tamper = .ticket_flood }, .{}, error.ControlFlood, .unexpected_message);
+    try failsAfter(.aes_128_gcm_sha256, .{ .tamper = .key_update_flood }, .{}, error.ControlFlood, .unexpected_message);
 }
 
 test "empty application records are taken, and count with the control messages between data" {
@@ -570,7 +579,7 @@ test "empty application records are taken, and count with the control messages b
 }
 
 test "compatibility change_cipher_spec is tolerated once and nowhere else" {
-    try fails(.aes_128_gcm_sha256, .{ .tamper = .ccs_after_finished }, .{}, error.UnexpectedRecord, .unexpected_message);
+    try failsAfter(.aes_128_gcm_sha256, .{ .tamper = .ccs_after_finished }, .{}, error.UnexpectedRecord, .unexpected_message);
 }
 
 test "F38 catalogue_eof_at_every_record_and_application_boundary" {
