@@ -1311,9 +1311,11 @@ the flight, which says early_data in EncryptedExtensions.
 
 **The verdict** is one event at each end, wherever early data was offered. A client has it before any
 secret of the application level: at the retry request, at a ServerHello without the ticket or under
-another suite, or at EncryptedExtensions. A server that says it takes what was not offered, or takes it in
-another protocol, ends the handshake. What was refused is not sent again here: whether it may be, and in
-which protocol, its sender knows. A refusal is never a failure, the session resumes all the same.
+another suite, or at EncryptedExtensions. A server that says it takes what the hello did not offer ends the
+handshake (unsupported_extension, RFC 8446 section 4.2), and so does one that takes what its ServerHello
+had refused, or takes it in another protocol (illegal_parameter). What was refused is not sent again
+here: whether it may be, and in which protocol, its sender knows. A refusal is never a failure, the
+session resumes all the same.
 
 **The guard** (`quic.ReplayGuard`) is ClientHello recording with a freshness check (RFC 9846 sections 8.2
 and 8.3). A first message was sent at the time its ticket was issued and the age the client gives it,

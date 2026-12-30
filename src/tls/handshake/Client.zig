@@ -385,9 +385,9 @@ pub const Scratch = struct {
     server_public_len: u8 = 0,
     share12: ?Exchange.Share = null,
     ech: EchScratch = .{},
-    /// The protocol of the early data that goes with the ticket offered, borrowed from the options,
-    /// until its server says whether it takes it.
-    early_protocol: ?[]const u8 = null,
+    /// The early data the last hello offered with its ticket: until the server says whether it takes
+    /// it, the protocol it goes in, borrowed from the options.
+    early_sent: union(Hello.Sent.Early) { none, open: []const u8, answered } = .none,
 };
 
 /// ECH's course: offered with the first hello, accepted by a retry request (which binds the
@@ -1027,7 +1027,7 @@ fn takeTicket(self: *Client) void {
         var taken = found;
         if (self.pinListed(taken.entry.pin) and self.options.hello.offers13(taken.entry.suite.tls13().?)) self.offered = taken else taken.release();
     };
-    self.scratch.?.early_protocol = self.earlyProtocol();
+    if (self.earlyProtocol()) |protocol| self.scratch.?.early_sent = .{ .open = protocol };
     if (self.sendsTickets12()) if (resumption.cache.take(&self.cache_key, .tls12, self.origin)) |found| {
         var taken = found;
         if (self.pinListed(taken.entry.pin) and self.options.hello.offers12(taken.entry.suite.tls12().?)) self.offered12 = taken else taken.release();
@@ -1048,7 +1048,10 @@ fn earlyProtocol(self: *const Client) ?[]const u8 {
 /// The early data offered, lent from its ticket until the server's answer; null when none is.
 pub fn earlyOffer(self: *const Client) ?Terms.EarlyOffer {
     const scratch = self.scratch orelse return null;
-    const protocol = scratch.early_protocol orelse return null;
+    const protocol = switch (scratch.early_sent) {
+        .open => |protocol| protocol,
+        .none, .answered => return null,
+    };
     const taken = self.offered orelse return null;
     return .{ .alpn = protocol, .suite = taken.entry.suite.tls13().?, .remembered = taken.entry.early.?.remembered.constItems() };
 }
@@ -1078,8 +1081,8 @@ fn sendEarly(self: *Client, transcripts: *const Transcripts) Error!void {
 /// Tells whether the server takes the early data, once, when any was offered.
 fn answerEarly(self: *Client, verdict: Terms.EarlyVerdict) Error!void {
     const scratch = self.scratch.?;
-    if (scratch.early_protocol == null) return;
-    scratch.early_protocol = null;
+    if (scratch.early_sent != .open) return;
+    scratch.early_sent = .answered;
     try self.push(.{ .early_data = verdict });
 }
 
@@ -1440,7 +1443,7 @@ fn resumeOffer(self: *const Client, offers: []const Offer, out: *[Hello.max_psk_
         }
     }
     resumption.offers = out[0..offers.len];
-    resumption.early = self.scratch.?.early_protocol != null;
+    resumption.early = self.scratch.?.early_sent == .open;
     return resumption;
 }
 
@@ -1853,6 +1856,7 @@ fn onRetry(self: *Client, msg: []const u8, parsed: Hello.ServerHello, epoch: Epo
     try self.state.advance(.hello_retry, epoch, .parsed, boundary);
     // The second hello offers none, and the server passes over what was sent (RFC 9001 section 4.6.2).
     try self.answerEarly(.refused);
+    self.scratch.?.early_sent = .none;
     if (self.options.ech == .config_list) try self.retryEch(msg, parsed);
     self.scratch.?.transcripts.select(parsed.suite);
     try self.scratch.?.transcripts.retry(msg);
@@ -1936,9 +1940,9 @@ fn onEncrypted(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) Err
     // whatever the inner one names.
     var answered = self.options.hello;
     if (e.status.current() == .rejected) answered.sni = self.echConfig().?.public_name;
-    const parsed = try Hello.encrypted(msg, answered, .{ .ech = self.options.ech == .config_list or e.ext.len != 0, .early = self.scratch.?.early_protocol != null });
+    const parsed = try Hello.encrypted(msg, answered, .{ .ech = self.options.ech == .config_list or e.ext.len != 0, .early = self.scratch.?.early_sent });
     // Early data is taken in the protocol it was sent in or not at all (RFC 8446 section 4.2.10).
-    if (parsed.early_data and !std.mem.eql(u8, parsed.alpn, self.scratch.?.early_protocol.?)) return error.IllegalParameter;
+    if (parsed.early_data and !std.mem.eql(u8, parsed.alpn, self.scratch.?.early_sent.open)) return error.IllegalParameter;
     if (parsed.ech) |list| switch (e.status.current()) {
         // Retry configurations answer only a hello whose ECH the server did not use.
         .accepted => return error.UnsolicitedExtension,

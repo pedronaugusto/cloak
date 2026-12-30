@@ -1268,7 +1268,16 @@ pub const Sent = struct {
     /// encrypted_client_hello, real or GREASE.
     ech: bool = false,
     /// early_data.
-    early: bool = false,
+    early: Early = .none,
+
+    pub const Early = enum {
+        /// This hello has none: an answer to it is unsolicited.
+        none,
+        /// The server may take it yet.
+        open,
+        /// The server's answer is known already.
+        answered,
+    };
 };
 pub fn encrypted(message: []const u8, options: Options, sent: Sent) ParseError!EncryptedExtensions {
     @setRuntimeSafety(true);
@@ -1322,7 +1331,13 @@ pub fn encrypted(message: []const u8, options: Options, sent: Sent) ParseError!E
             has_parameters = true;
         },
         early_data_extension => {
-            if (!sent.early) return error.InvalidHello;
+            // An answer to nothing is unsupported_extension (RFC 8446 section 4.2); a second answer to
+            // what the hello did ask is illegal_parameter.
+            switch (sent.early) {
+                .none => return error.UnsolicitedExtension,
+                .answered => return error.InvalidHello,
+                .open => {},
+            }
             if (item.bytes.len != 0) return error.DecodeError;
             early_data = true;
         },

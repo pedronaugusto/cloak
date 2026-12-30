@@ -399,23 +399,37 @@ test "early data is refused with a session the server cannot open, under another
     }
 }
 
-test "a client ends the handshake when a server takes early data it was not offered, or in another protocol" {
-    // The server says it takes what the client did not offer.
-    {
+test "a client ends the handshake when a server takes early data that is not on offer, or in another protocol" {
+    const Offer = enum { never, before_retry, refused };
+    for ([_]Offer{ .never, .before_retry, .refused }) |offer| {
         var bench: Bench = undefined;
         try bench.init();
         defer bench.deinit();
         try leave(bench.first());
+        var others = try ticketKeys(0x22);
+        defer others.deinit();
         var options = bench.second();
-        options.client_remembers = null;
+        switch (offer) {
+            .never => options.client_remembers = null,
+            // The second hello offers none.
+            .before_retry => {
+                options.client_groups = &.{ .x25519, .p256 };
+                options.server_groups = &.{.p256};
+            },
+            // The server cannot open the ticket, so its ServerHello refuses the early data too.
+            .refused => options.tickets = &others,
+        }
         const pair = try Loop.init(gpa, options);
         defer pair.deinit();
         const message = try gpa.dupe(u8, try firstMessage(pair));
         defer gpa.free(message);
-        try expect.failure(error.NoVerdict, judge(pair, message));
+        if (offer == .never) try expect.failure(error.NoVerdict, judge(pair, message)) else try expect.equal(.refused, try judge(pair, message));
         pair.server.inbox[@backingInt(Handshake.Level.initial)].clearRetainingCapacity();
+        // Its EncryptedExtensions say all the same that it takes them.
         pair.server.hs.hs.state.server.scratch.?.early_taken = true;
-        try expect.failure(error.InvalidHello, pair.run());
+        // RFC 8446 section 4.2: unsupported_extension where the hello did not ask.
+        try expect.failure(@as(anyerror, if (offer == .refused) error.InvalidHello else error.UnsolicitedExtension), pair.run());
+        try expect.equal(@as(?Alert, if (offer == .refused) .illegal_parameter else .unsupported_extension), pair.client.alert);
         try std.testing.expect(!pair.client.authenticated);
     }
     // It takes what was offered, and answers with another protocol than the early data's.

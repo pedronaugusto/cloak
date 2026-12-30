@@ -73,6 +73,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - The secret that `tls.Connection.exportKeyingMaterial` and `tls.Session.exportKeyingMaterial` derive from is erased as
   the connection fails, in whichever half and with the halves on two tasks: an export at that moment is whole or
   `WrongPhase`, and every later one is `WrongPhase`.
+- A client answers an early_data extension in EncryptedExtensions that its hello did not ask for with
+  unsupported_extension (`UnsolicitedExtension`, RFC 8446 section 4.2), where it was illegal_parameter (`InvalidHello`).
 
 ## [0.27.0] - 2026-12-29
 

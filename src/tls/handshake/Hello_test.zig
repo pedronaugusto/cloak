@@ -377,17 +377,19 @@ test "early_data: a QUIC hello offers it before its PSK, in every form, and no o
     }
 }
 
-test "early_data: a server's yes is empty, and only for a hello that offered it" {
+test "early_data: a server's yes is empty, and only for a hello whose offer is open" {
     const quic: H.Options = .{ .transport = .quic, .alpn = &.{"h3"} };
     var buf: [128]u8 = undefined;
     const taken = try H.buildEncrypted(&buf, .{ .alpn = "h3", .parameters = "", .early_data = true });
     // The three extensions, by RFC 8446 section 4.2.10 and RFC 9001 section 8.2.
     try expect.equalSlices(u8, "\x08\x00\x00\x13\x00\x11" ++ "\x00\x10\x00\x05\x00\x03\x02h3" ++ "\x00\x39\x00\x00" ++ "\x00\x2a\x00\x00", taken);
-    try std.testing.expect((try H.encrypted(taken, quic, .{ .early = true })).early_data);
-    try expect.failure(error.InvalidHello, H.encrypted(taken, quic, .{}));
-    try expect.failure(error.DecodeError, H.encrypted("\x08\x00\x00\x14\x00\x12" ++ "\x00\x10\x00\x05\x00\x03\x02h3" ++ "\x00\x39\x00\x00" ++ "\x00\x2a\x00\x01\x00", quic, .{ .early = true }));
+    try std.testing.expect((try H.encrypted(taken, quic, .{ .early = .open })).early_data);
+    // Never offered: unsupported_extension. Offered, and answered before: illegal_parameter.
+    try expect.failure(error.UnsolicitedExtension, H.encrypted(taken, quic, .{}));
+    try expect.failure(error.InvalidHello, H.encrypted(taken, quic, .{ .early = .answered }));
+    try expect.failure(error.DecodeError, H.encrypted("\x08\x00\x00\x14\x00\x12" ++ "\x00\x10\x00\x05\x00\x03\x02h3" ++ "\x00\x39\x00\x00" ++ "\x00\x2a\x00\x01\x00", quic, .{ .early = .open }));
     const refused = try H.buildEncrypted(&buf, .{ .alpn = "h3", .parameters = "" });
-    try std.testing.expect(!(try H.encrypted(refused, quic, .{ .early = true })).early_data);
+    try std.testing.expect(!(try H.encrypted(refused, quic, .{ .early = .open })).early_data);
 }
 
 test "permute_extensions: the same extensions in a random order per key, the same order for one key, the ends kept" {
