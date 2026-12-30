@@ -35,6 +35,8 @@ pub const Error = State.AdvanceError || Hello.ParseError || Hello.EncodeError ||
     ChoiceRefused,
     /// The settings chosen for a client are ones no server could be made with.
     InvalidChoice,
+    /// QUIC: a ticket whose early_data gives another limit than 0xffffffff (RFC 9001 section 4.6.1).
+    TicketEarlyDataLimit,
     CertificateRequired,
     UnexpectedCookie,
     InappropriateFallback,

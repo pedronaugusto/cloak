@@ -22,6 +22,22 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   one more case, and an array indexed by it one more place. A handshake without early data has no event of that level,
   and `tls.quic.Handshake.receive` at it is `UnexpectedMessage`. The handshake's private state has a place for it, in
   `tls.quic.Handshake.partial` and `tls.quic.Handshake.Current`.
+- The TLS error sets have `TicketEarlyDataLimit`, which `tls.quic.Handshake.receive` alone gives: a server's ticket with an
+  early data limit other than the one QUIC has, until now `IllegalParameter`. A QUIC implementation closes the
+  connection for it with PROTOCOL_VIOLATION (RFC 9001 section 4.6.1). A `switch` that names each error needs one more
+  case. It is in `tls.Connection.Error`, `tls.Connection.ProvideError`, `tls.Connection.ReceiveError`,
+  `tls.Connection.SendError`, `tls.Connection.FinishError`, `tls.Connection.RequestError`, `tls.quic.Handshake.Error`,
+  `tls.dtls.Datagram.Error`, `tls.dtls.Datagram.ProvideError`, `tls.Session.OpenError`, `tls.Session.RequestError`,
+  `tls.Session.FinishError` and `tls.Session.KeyUpdateError`, in `reason` and `alert_unsent` of the diagnostics
+  (`tls.Connection.Diagnostics.reason`, `tls.Connection.Diagnostics.alert_unsent`, `tls.Session.Diagnostics.reason`,
+  `tls.Session.Diagnostics.alert_unsent`), and in the error sets of `tls.Connection.provide`, `tls.Connection.receive`,
+  `tls.Connection.receiveControl`, `tls.Connection.receiveEof`, `tls.Connection.send`, `tls.Connection.keyUpdate`,
+  `tls.Connection.finish`, `tls.Connection.requestCertificate`, `tls.Connection.offloadRecords`,
+  `tls.quic.Handshake.provide`, `tls.quic.Handshake.acceptParameters`, `tls.quic.Handshake.receive`,
+  `tls.dtls.Datagram.provide`, `tls.dtls.Datagram.receive`, `tls.dtls.Datagram.send`, `tls.dtls.Datagram.write`,
+  `tls.dtls.Datagram.keyUpdate`, `tls.dtls.Datagram.newConnectionIds`, `tls.dtls.Datagram.requestConnectionIds`,
+  `tls.dtls.Datagram.failure`, `tls.Session.open`, `tls.Session.accept`, `tls.Session.requestCertificate`,
+  `tls.Session.keyUpdate` and `tls.Session.finish`, and what the private field `tls.dtls.Datagram.failure_now` holds.
 - `tls.quic.Handshake.Event` has `early_offer` and `early_data`: a `switch` over it needs two more cases, which only a
   handshake made with `early_data` reaches.
 - `tls.SessionCache.save` writes version 2 of its form, and `tls.SessionCache.load` reads that one alone: sessions saved by

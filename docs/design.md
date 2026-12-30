@@ -1300,10 +1300,11 @@ is over the inner hello, which is the one a server that takes the data reads.
 
 **The server** gives `early_data` a guard and the bytes its tickets remember. A ticket then says
 0xffffffff, the one limit QUIC has for it (RFC 9001 section 4.6.1; a client ends a connection whose ticket
-says another), and holds the guard's mark, the time it was issued in milliseconds and those bytes. A
-client's early data is refused at once after a retry request, without the ticket, with a ticket that is
-not its first identity, and under another suite than the ticket's; the protocol is the ticket's or the
-session does not resume (RFC 8446 section 4.2.10). For any other the caller is asked, once it has taken
+says another with `TicketEarlyDataLimit`, for which QUIC has a code of its own, PROTOCOL_VIOLATION), and
+holds the guard's mark, the time it was issued in milliseconds and those bytes. A client's early
+data is refused at once after a retry request, without the ticket, with a ticket that is not its first
+identity, and under another suite than the ticket's; the protocol is the ticket's or the session does not
+resume (RFC 8446 section 4.2.10). For any other the caller is asked, once it has taken
 the client's transport parameters: `early_offer` gives it the ticket's bytes, and it refuses where it
 promises less now, as QUIC and HTTP/3 have it (RFC 9000 section 7.4.1, RFC 9114 section 7.2.4.2). Only its yes
 reaches the guard, so a refusal costs no place there. Then the verdict, the secret, and the entropy for

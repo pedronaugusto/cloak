@@ -179,7 +179,7 @@ pub fn alertFor(err: anyerror) Alert {
         error.CertificateRequired => .certificate_required,
         error.DecodeError => .decode_error,
         error.UnexpectedCookie => .illegal_parameter,
-        error.DuplicateExtension, error.InvalidHello, error.IllegalParameter, error.UnofferedSelection, error.InvalidShare, error.WeakKey, error.InvalidRetry => .illegal_parameter,
+        error.DuplicateExtension, error.InvalidHello, error.IllegalParameter, error.UnofferedSelection, error.InvalidShare, error.WeakKey, error.InvalidRetry, error.TicketEarlyDataLimit => .illegal_parameter,
         error.UnsolicitedExtension => .unsupported_extension,
         error.EchRejected => .ech_required,
         error.EchDecryptFailed => .decrypt_error,
@@ -2245,7 +2245,7 @@ fn onTicket(self: *Client, msg: []const u8, epoch: Epoch, boundary: bool) Error!
     const ticket = try Messages.newSessionTicket(msg);
     // QUIC has its own limits on early data, and a ticket's says only that it is taken (RFC 9001
     // section 4.6.1).
-    if (self.state.mode == .quic) if (ticket.early_data) |limit| if (limit != Messages.quic_early_data) return error.IllegalParameter;
+    if (self.state.mode == .quic) if (ticket.early_data) |limit| if (limit != Messages.quic_early_data) return error.TicketEarlyDataLimit;
     try self.storeTicket(&ticket);
     try self.push(.ticket);
 }

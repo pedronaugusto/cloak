@@ -492,6 +492,10 @@ fn blocked(self: *const Handshake) bool {
 /// Takes the contiguous handshake bytes of `level`, starting where the last call at that
 /// level ended, and processes each complete message. It consumes less than all of `bytes`
 /// when events or a request are outstanding; drain them and call again with the rest.
+///
+/// `TicketEarlyDataLimit` is a server's ticket with an early data limit other than 0xffffffff. QUIC
+/// closes the connection for it with PROTOCOL_VIOLATION (RFC 9001 section 4.6.1), not with the code of
+/// the `alert` event, which comes all the same.
 pub fn receive(self: *Handshake, level: Level, bytes: []const u8) Error!usize {
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();

@@ -188,8 +188,14 @@ test "a QUIC ticket's early data limit is the one value RFC 9001 gives it" {
         const pair = try P.init(std.testing.allocator, .{ .alpn = "h3" }, .{});
         defer pair.deinit();
         try pair.run();
-        try expect.failure(error.IllegalParameter, pair.hs.receive(.application, ticket));
+        try expect.failure(error.TicketEarlyDataLimit, pair.hs.receive(.application, ticket));
+        try expect.equal(.illegal_parameter, pair.hs.failure().?);
     }
+    // A ticket wrong in anything else has the error of that: here, a lifetime of more than seven days.
+    const pair = try P.init(std.testing.allocator, .{ .alpn = "h3" }, .{});
+    defer pair.deinit();
+    try pair.run();
+    try expect.failure(error.IllegalParameter, pair.hs.receive(.application, "\x04\x00\x00\x1a\x00\x09\x3a\x81" ++ head[8..] ++ "\xff\xff\xff\xff"));
 }
 
 test "quic client certificate response goes out at the handshake level" {
