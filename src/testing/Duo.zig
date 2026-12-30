@@ -409,7 +409,8 @@ pub fn credentials(self: *Duo) []const Server.Credential {
     return self.credential_list[0 .. 1 + self.also_count];
 }
 
-fn keyOf(gpa: std.mem.Allocator, cert: Cert) !certificates.PrivateKey {
+/// The private key of `cert`'s leaf.
+pub fn keyOf(gpa: std.mem.Allocator, cert: Cert) !certificates.PrivateKey {
     return certificates.PrivateKey.parse(gpa, switch (cert) {
         .p256, .dc_p256, .dc_no_signature, .ct_leaf, .ct_plain => pki.p256_pem,
         .p384 => pki.p384_pem,

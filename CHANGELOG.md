@@ -70,6 +70,11 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   numbers, key phases and the limits of use are the caller's: the same number is never sealed twice under a key.
 - `tls.quic.retry`: a Retry packet's integrity tag in either version, made with `tag` and checked in constant time with
   `check`.
+- `PrivateKey.pin` gives the pin of a key, the SHA-256 of its SubjectPublicKeyInfo, as a peer lists it in `pins` to trust
+  the key raw (RFC 7250) or in a certificate; `certificates.certificate.PublicKey.pin` gives it from a public key, with the
+  errors of `certificates.certificate.Algorithm.encodePublicKey` (now named, `Algorithm.EncodeError`), and
+  `certificates.certificate.Algorithm.pinOf` from the DER bytes, a certificate's `spki` among them. (Also as
+  `certificates.PrivateKey.pin` and `certificates.certificate.Algorithm.PublicKey.pin`.)
 - `keep_peer_leaf` in the options of `tls.quic.Handshake.client` and `tls.quic.Handshake.server`, and
   `tls.quic.Handshake.peerLeaf`: the peer's leaf certificate once its key signed the handshake, as `tls.Connection` has
   it.

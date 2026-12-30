@@ -1566,7 +1566,9 @@ empty Certificate.
 
 An `Identity` has a form: certificates, or a raw key (`initRawKey`, `initRawKeyExternal`), whose
 `chain()` is empty and whose `entries()` is the one SubjectPublicKeyInfo a Certificate carries
-(`PrivateKey.publicKeyInfo` writes it from the key alone, the bytes its certificate would hold);
+(`PrivateKey.publicKeyInfo` writes it from the key alone, the bytes its certificate would hold, and
+`PrivateKey.pin` its SHA-256, the pin its peer lists; `PublicKey.pin` does from the public half, and
+`Algorithm.pinOf` from the bytes, by which every pin is compared);
 `publicKey()` is the key either form signs with, so no step reads a raw key as a certificate. A
 server picks the first credential answering the name whose form the client takes (X.509
 unless its server_certificate_type lists only other types; the raw key when it lists one) and

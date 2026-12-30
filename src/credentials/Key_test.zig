@@ -509,7 +509,10 @@ test "a private key writes its public half as the SubjectPublicKeyInfo its certi
     try expect.equal(out.len, key.publicKeyInfo(&out).len);
     // A key restricted to RSASSA-PSS carries its parameters in its certificate: not written.
     const rsa = try certificate.Algorithm.publicKey((try certificate.parse(pki.rsa, .{})).spki);
-    try expect.failure(error.UnsupportedAlgorithm, certificate.Algorithm.encodePublicKey(.{ .rsa = .{ .modulus = rsa.rsa.modulus, .exponent = rsa.rsa.exponent, .pss_only = true } }, &out));
+    const pss: certificate.PublicKey = .{ .rsa = .{ .modulus = rsa.rsa.modulus, .exponent = rsa.rsa.exponent, .pss_only = true } };
+    try expect.failure(error.UnsupportedAlgorithm, certificate.Algorithm.encodePublicKey(pss, &out));
+    // Nor has it a pin but by those bytes.
+    try expect.failure(error.UnsupportedAlgorithm, pss.pin());
     // A key a caller builds that no encoding fits, or with no RSA modulus, is refused, not
     // written past `out`.
     const long: [out.len]u8 = @splat(4);

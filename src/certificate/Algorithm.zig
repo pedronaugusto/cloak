@@ -31,7 +31,24 @@ pub const PublicKey = union(enum) {
     /// An X25519 public key (RFC 7748, RFC 8410): 32 bytes, for key agreement alone. No
     /// signature verifies under it and TLS authenticates with none.
     x25519: []const u8,
+
+    /// This key's pin, `pinOf` the SubjectPublicKeyInfo `encodePublicKey` writes, whose errors it has.
+    /// A certificate may write an RSA key otherwise, restricted to RSASSA-PSS or without the NULL
+    /// parameters of RFC 3279: its pin is `pinOf` the certificate's own bytes, `Certificate.spki`.
+    pub fn pin(key: PublicKey) EncodeError![32]u8 {
+        @setRuntimeSafety(true);
+        var out: [max_public_key_info]u8 = undefined;
+        return pinOf(try encodePublicKey(key, &out));
+    }
 };
+
+/// The pin of a public key: the SHA-256 of `spki`, its DER SubjectPublicKeyInfo. It is what every
+/// `pins` option holds and what a peer's key is compared by.
+pub fn pinOf(spki: []const u8) [32]u8 {
+    var hash: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(spki, &hash, .{});
+    return hash;
+}
 pub const rsa_oid = "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01";
 pub const pss_oid = "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0a";
 const ed_oid = "\x2b\x65\x70";
@@ -266,13 +283,15 @@ pub fn publicKey(encoded: []const u8) Error!PublicKey {
 /// 4096-bit RSA key's is 556).
 pub const max_public_key_info = 22 + mldsa.Scheme(.mldsa87).public_key_length;
 
+pub const EncodeError = error{ UnsupportedAlgorithm, InvalidPublicKey };
+
 /// `key` as the DER SubjectPublicKeyInfo `publicKey` reads, in `out` (RFC 5280 section 4.1.2.7):
 /// rsaEncryption with NULL parameters (RFC 3279), id-ecPublicKey with the named curve and the
 /// uncompressed point (RFC 5480), id-Ed25519 (RFC 8410) and id-ML-DSA-* (RFC 9881), with no
 /// parameters. A key restricted to RSASSA-PSS is UnsupportedAlgorithm: its parameters are its
 /// certificate's to carry. A key built by a caller whose encoding does not fit `out` (longer than
 /// any key cloak reads), or an RSA key with an empty modulus or exponent, is InvalidPublicKey.
-pub fn encodePublicKey(key: PublicKey, out: *[max_public_key_info]u8) error{ UnsupportedAlgorithm, InvalidPublicKey }![]const u8 {
+pub fn encodePublicKey(key: PublicKey, out: *[max_public_key_info]u8) EncodeError![]const u8 {
     @setRuntimeSafety(true);
     // The AlgorithmIdentifier, and the subjectPublicKey's bytes (for RSA, their length).
     const identifier: []const u8, const raw: []const u8 = switch (key) {

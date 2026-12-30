@@ -449,10 +449,19 @@ pub fn matchesKey(key: PrivateKey, public_key: certificate.PublicKey) bool {
 pub const max_public_key_info = certificate.Algorithm.max_public_key_info;
 
 /// This key's public half as the DER SubjectPublicKeyInfo its certificate would carry, in `out`:
-/// what a raw public key (RFC 7250, `Identity.initRawKey`) or a pin is made of.
+/// what a raw public key (RFC 7250, `Identity.initRawKey`) is made of, and its pin (`pin`).
 pub fn publicKeyInfo(key: PrivateKey, out: *[max_public_key_info]u8) []const u8 {
     @setRuntimeSafety(true);
     return certificate.Algorithm.encodePublicKey(key.publicKey(), out) catch aegis.assert.never("a private key is never restricted to RSASSA-PSS, and its parts are its material's fixed arrays, each within the longest key `out` holds");
+}
+
+/// This key's pin, the SHA-256 of `publicKeyInfo`: what a peer lists in `pins` to take this key,
+/// raw (RFC 7250, `tls.Connection.Verify.raw_key`) or in a certificate (`leaf_key`, or beside full
+/// verification). It is no secret.
+pub fn pin(key: PrivateKey) [32]u8 {
+    @setRuntimeSafety(true);
+    var out: [max_public_key_info]u8 = undefined;
+    return certificate.Algorithm.pinOf(key.publicKeyInfo(&out));
 }
 
 /// This key's public half, borrowing the key: valid while the key is retained.

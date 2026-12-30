@@ -46,7 +46,8 @@ pub const Trust = union(enum) {
     /// The caller's verifier, for native or custom policy.
     custom: *Custom,
     /// A raw public key (RFC 7250, TLS 1.3 and 1.2) trusted by its pin, the SHA-256 of its
-    /// SubjectPublicKeyInfo; no certificate is taken. `Info.pin` names the one proved.
+    /// SubjectPublicKeyInfo (`PrivateKey.pin`); no certificate is taken. `Info.pin` names the one
+    /// proved.
     raw_keys: []const [32]u8,
     /// A certificate trusted by its leaf's key alone, the SHA-256 of the leaf's
     /// SubjectPublicKeyInfo one of these pins; no path, name, validity, usage or revocation is

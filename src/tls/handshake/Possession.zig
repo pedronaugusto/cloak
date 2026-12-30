@@ -274,8 +274,7 @@ pub fn pinnedKey(entries: []const []const u8, pins: []const [32]u8) KeyError!u16
     @setRuntimeSafety(true);
     if (entries.len != 1) return error.IllegalParameter;
     _ = certificates.certificate.parsePublicKey(entries[0]) catch return error.InvalidCertificate;
-    var hash: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(entries[0], &hash, .{});
+    const hash = Algorithm.pinOf(entries[0]);
     for (pins, 0..) |*pin, i| {
         if (aegis.secret.equal(32, &hash, pin).declassify("which pinned key the peer holds is reported")) return @intCast(i); // at most max_pins
     }
@@ -287,8 +286,7 @@ pub fn pinnedKey(entries: []const []const u8, pins: []const [32]u8) KeyError!u16
 pub fn pinnedLeaf(leaf: []const u8, pins: []const [32]u8) KeyError!u16 {
     @setRuntimeSafety(true);
     const cert = certificates.certificate.parse(leaf, .{}) catch return error.InvalidCertificate;
-    var hash: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(cert.spki, &hash, .{});
+    const hash = Algorithm.pinOf(cert.spki);
     for (pins, 0..) |*pin, i| {
         if (aegis.secret.equal(32, &hash, pin).declassify("which pinned key the peer holds is reported")) return @intCast(i); // at most max_pins
     }

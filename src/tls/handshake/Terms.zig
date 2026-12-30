@@ -32,7 +32,8 @@ pub const Verify = union(enum) {
     leaf_key: Pins,
     pub const Pins = struct {
         /// The SHA-256 of each SubjectPublicKeyInfo the peer may hold, at least one and at most
-        /// `max_pins`; `Info.pin` names the one it proved.
+        /// `max_pins`, as `PrivateKey.pin` and `PublicKey.pin` make them; `Info.pin` names the one it
+        /// proved.
         pins: []const [32]u8,
         pub const max_pins = 1024;
     };

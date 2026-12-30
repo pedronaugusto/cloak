@@ -5,6 +5,7 @@ const expect = @import("shakedown").expect;
 const certificates = @import("../certificates.zig");
 const Duo = @import("../testing/Duo.zig");
 const Pair = @import("../testing/Pair.zig").Pair;
+const Connection = @import("Connection.zig");
 const Possession = @import("handshake/Possession.zig");
 const Hello = @import("handshake/Hello.zig");
 const Ech = @import("handshake/Ech.zig");
@@ -57,6 +58,37 @@ test "raw public keys: a client trusts the server's pinned key, every key type, 
         try exportsMatch(duo);
         var out: [8]u8 = undefined;
         try expect.equalSlices(u8, "raw", try duo.echo(&duo.client, &duo.server, "raw", &out));
+    }
+}
+
+test "raw public keys: the pin a key gives is the one its peer takes it by, and another key's is not" {
+    const client_key = try certificates.PrivateKey.parse(gpa, pki.client_pem, .{});
+    defer client_key.deinit();
+    const client_pins = [_][32]u8{client_key.pin()};
+    for ([_]Duo.Cert{ .p256, .p384, .ed25519, .rsa, .mldsa65 }) |cert| {
+        const key = try Duo.keyOf(gpa, cert);
+        defer key.deinit();
+        const pins = [_][32]u8{key.pin()};
+        try expect.equalSlices(u8, &Duo.pinOf(leafOf(cert)), &pins[0]);
+        const public = (try certificates.certificate.parse(leafOf(cert), .{})).public_key;
+        const public_pins = [_][32]u8{try public.pin()};
+        // Each end knows the other by the pin made from the other's key.
+        for ([_][]const [32]u8{ &pins, &public_pins }) |server_key| {
+            const duo = try connect(.{ .cert = cert, .server_raw = .only, .client_raw_pins = server_key, .client_auth = .required, .client_cert = true, .client_raw = true, .server_raw_pins = &client_pins });
+            defer duo.deinit();
+            for ([_]*Connection{ &duo.client, &duo.server }) |conn| {
+                try std.testing.expect(conn.info().?.peer_authenticated);
+                try expect.equal(@as(?u16, 0), conn.info().?.pin);
+            }
+        }
+        {
+            const duo = try Duo.init(gpa, .{ .cert = cert, .server_raw = .only, .client_raw_pins = &client_pins });
+            defer duo.deinit();
+            try expect.failure(error.PinMismatch, duo.handshake());
+        }
+        const duo = try Duo.init(gpa, .{ .cert = cert, .server_raw = .only, .client_raw_pins = &pins, .client_auth = .required, .client_cert = true, .client_raw = true, .server_raw_pins = &pins });
+        defer duo.deinit();
+        try expect.failure(error.PinMismatch, duo.handshake());
     }
 }
 
