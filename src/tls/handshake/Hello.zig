@@ -512,15 +512,7 @@ pub fn clientForm(out: []u8, random: *const [32]u8, session_in: []const u8, lega
     if (!compress) try supportedGroups(&w, options, tls13);
     // ec_point_formats: uncompressed only (RFC 8422 section 5.1.2).
     if (tls12) try extension(&w, 11, &.{ 1, 0 });
-    var taken: [max_peer_schemes]SignatureScheme = undefined;
-    const offered = peerSchemes(options.peer_schemes, if (!tls12) verifySchemes(options) else if (tls13) &schemes_both else &schemes12, &taken);
-    var signature_bytes: [4 + schemes_both.len * 2]u8 = undefined;
-    var s: Writer = .{ .bytes = &signature_bytes };
-    // At most fifteen two-byte schemes, and GREASE one more.
-    try s.int(u16, @intCast((offered.len + @intFromBool(options.grease != null)) * 2));
-    if (options.grease) |grease| try s.int(u16, grease.scheme);
-    for (offered) |scheme| try s.int(u16, @backingInt(scheme));
-    if (!compress) try extension(&w, 13, signature_bytes[0..s.pos]);
+    if (!compress) try signatureAlgorithms(&w, options, tls12, tls13);
     if (tls12) {
         // extended_master_secret (RFC 7627) and an empty renegotiation_info (RFC 5746).
         try extension(&w, 23, "");
@@ -580,6 +572,20 @@ pub fn clientForm(out: []u8, random: *const [32]u8, session_in: []const u8, lega
     std.mem.writeInt(u24, out[1..4], @intCast(w.pos - 4), .big);
     return out[0..w.pos];
 }
+
+/// signature_algorithms: what this client verifies of the versions offered, after a GREASE one.
+fn signatureAlgorithms(w: *Writer, options: Options, tls12: bool, tls13: bool) EncodeError!void {
+    var taken: [max_peer_schemes]SignatureScheme = undefined;
+    const offered = peerSchemes(options.peer_schemes, if (!tls12) verifySchemes(options) else if (tls13) &schemes_both else &schemes12, &taken);
+    var bytes: [4 + schemes_both.len * 2]u8 = undefined;
+    var s: Writer = .{ .bytes = &bytes };
+    // At most fifteen two-byte schemes, and GREASE one more.
+    try s.int(u16, @intCast((offered.len + @intFromBool(options.grease != null)) * 2));
+    if (options.grease) |grease| try s.int(u16, grease.scheme);
+    for (offered) |scheme| try s.int(u16, @backingInt(scheme));
+    try extension(w, 13, bytes[0..s.pos]);
+}
+
 /// The cipher suites of the versions offered, in the caller's order, after a GREASE one.
 fn cipherSuites(w: *Writer, options: Options, tls12: bool, tls13: bool) EncodeError!void {
     var offered: usize = @intFromBool(options.grease != null);

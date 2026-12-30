@@ -633,11 +633,12 @@ test "server memory: a connection holds no handshake scratch until a peer sends 
     // schemes; 1288 since the provisioned key's identity (`Info.external_psk`); 1304 since the
     // schemes taken from the client (`peer_schemes`); 1312 since a credential that signs only
     // through its delegated credential (`delegated_only`); 1328 since the client's leaf kept for
-    // `peerLeaf` (`peer`, and `keep_peer_leaf` among the options). In Debug, aegis's shared
-    // handles carry a witness of their use: the table's identity and delegated credential are a
-    // word larger each there.
+    // `peerLeaf` (`peer`, and `keep_peer_leaf` among the options); 1360 since QUIC's early data
+    // (a guard and what is remembered, among the options). In Debug, aegis's shared handles carry
+    // a witness of their use: the table's identity and delegated credential are a word larger
+    // each there.
     const witness = @sizeOf(certificates.Identity) - @sizeOf(*anyopaque);
-    try std.testing.expect(created <= 1328 + 2 * witness);
+    try std.testing.expect(created <= 1360 + 2 * witness);
     // A connection the peer never speaks on is released without ever having built it.
     try std.testing.expect(!pair.conn.hs.state.server.pending());
     try pair.client.start();
