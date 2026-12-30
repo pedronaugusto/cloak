@@ -4,7 +4,7 @@
 //! 13-byte nonce, so this is cloak's: one AES key schedule for the CBC-MAC and the counter, the
 //! tag compared in constant time, plaintext released only after it, and every intermediate
 //! (key schedule, MAC state, keystream block) erased. It has the shape of std's AEADs, so the
-//! record layer takes it as it takes AES-GCM.
+//! record layer takes it as it takes AES-GCM, and that of `Keyed.zig`'s, for a key that is kept.
 const std = @import("std");
 const aegis = @import("aegis");
 const crypto = std.crypto;
@@ -25,38 +25,60 @@ fn AesCcm(comptime Aes: type, comptime tag_bytes: comptime_int) type {
         const length_bytes = 15 - nonce_length;
         /// The longest message `length_bytes` bytes of length can state.
         pub const max_message = (1 << (8 * length_bytes)) - 1;
-        const Context = @TypeOf(Aes.initEnc(@as([key_length]u8, undefined)));
+        /// The key as it is kept by a caller that uses it for many messages: AES's round keys.
+        pub const Key = crypto.core.aes.AesEncryptCtx(Aes);
+
+        /// Makes the round keys of `key` in place.
+        pub fn expand(kept: *Key, key: *const [key_length]u8) void {
+            kept.* = Aes.initEnc(key.*);
+        }
+
+        /// `seal` under a key used for this message alone.
+        pub fn encrypt(c: []u8, tag: *[tag_length]u8, m: []const u8, ad: []const u8, npub: [nonce_length]u8, key: [key_length]u8) void {
+            var kept: aegis.Secret(Key) = .init(undefined);
+            defer kept.deinit();
+            expand(kept.exposeMut(), &key);
+            seal(kept.expose(), c, tag, m, ad, npub);
+        }
+
+        /// `open` under a key used for this message alone.
+        pub fn decrypt(m: []u8, c: []const u8, tag: [tag_length]u8, ad: []const u8, npub: [nonce_length]u8, key: [key_length]u8) crypto.errors.AuthenticationError!void {
+            var kept: aegis.Secret(Key) = .init(undefined);
+            defer kept.deinit();
+            expand(kept.exposeMut(), &key);
+            return open(kept.expose(), m, c, &tag, ad, npub);
+        }
 
         /// Seals `m` into `c` (the same length; `c` may be `m`) and writes the tag.
-        pub fn encrypt(c: []u8, tag: *[tag_length]u8, m: []const u8, ad: []const u8, npub: [nonce_length]u8, key: [key_length]u8) void {
+        pub fn seal(kept: *const Key, c: []u8, tag: *[tag_length]u8, m: []const u8, ad: []const u8, npub: [nonce_length]u8) void {
             @setRuntimeSafety(true);
             aegis.assert.invariant(c.len == m.len, "CCM seals in place or into an equal buffer");
             aegis.assert.invariant(m.len <= max_message, "a CCM message is within its counter's reach");
-            var owner: aegis.Secret(struct { ctx: Context, mac: [block_length]u8, s0: [block_length]u8 }) = .init(.{ .ctx = Aes.initEnc(key), .mac = undefined, .s0 = undefined });
+            var owner: aegis.Secret(struct { mac: [block_length]u8, s0: [block_length]u8 }) = .init(undefined);
             defer owner.deinit();
             const s = owner.exposeMut();
-            cbcMac(&s.ctx, &s.mac, m, ad, npub);
-            s.ctx.encrypt(&s.s0, &counterBlock(npub, 0));
+            cbcMac(kept, &s.mac, m, ad, npub);
+            kept.encrypt(&s.s0, &counterBlock(npub, 0));
             for (tag, s.mac[0..tag_length], s.s0[0..tag_length]) |*t, a, b| t.* = a ^ b;
-            ctr(&s.ctx, c, m, npub);
+            ctr(kept, c, m, npub);
         }
 
         /// Opens `c` into `m` (the same length; `m` may be `c`). On a wrong tag `m` holds `c` again:
         /// the keystream is applied a second time, so nothing derived from the key is left in it.
-        pub fn decrypt(m: []u8, c: []const u8, tag: [tag_length]u8, ad: []const u8, npub: [nonce_length]u8, key: [key_length]u8) crypto.errors.AuthenticationError!void {
+        pub fn open(kept: *const Key, m: []u8, c: []const u8, tag: *const [tag_length]u8, ad: []const u8, npub: [nonce_length]u8) crypto.errors.AuthenticationError!void {
             @setRuntimeSafety(true);
             aegis.assert.invariant(c.len == m.len, "CCM opens in place or into an equal buffer");
             if (c.len > max_message) return error.AuthenticationFailed;
-            var owner: aegis.Secret(struct { ctx: Context, mac: [block_length]u8, expected: [block_length]u8 }) = .init(.{ .ctx = Aes.initEnc(key), .mac = undefined, .expected = undefined });
+            var owner: aegis.Secret(struct { mac: [block_length]u8, expected: [block_length]u8 }) = .init(undefined);
             defer owner.deinit();
             const s = owner.exposeMut();
-            ctr(&s.ctx, m, c, npub);
-            cbcMac(&s.ctx, &s.mac, m, ad, npub);
-            s.ctx.encrypt(&s.expected, &counterBlock(npub, 0));
+            ctr(kept, m, c, npub);
+            cbcMac(kept, &s.mac, m, ad, npub);
+            kept.encrypt(&s.expected, &counterBlock(npub, 0));
             for (&s.expected, s.mac) |*e, a| e.* ^= a;
-            if (!aegis.secret.equal(tag_length, s.expected[0..tag_length], &tag).declassify("a bad tag drops the record")) {
+            if (!aegis.secret.equal(tag_length, s.expected[0..tag_length], tag).declassify("a bad tag drops the record")) {
                 // m ^ keystream is c, public: the plaintext and the keystream both leave m.
-                ctr(&s.ctx, m, m, npub);
+                ctr(kept, m, m, npub);
                 return error.AuthenticationFailed;
             }
         }
@@ -71,7 +93,7 @@ fn AesCcm(comptime Aes: type, comptime tag_bytes: comptime_int) type {
         }
 
         /// Counter mode from counter 1 (counter 0 masks the tag).
-        fn ctr(ctx: *const Context, out: []u8, in: []const u8, npub: [nonce_length]u8) void {
+        fn ctr(ctx: *const Key, out: []u8, in: []const u8, npub: [nonce_length]u8) void {
             var keystream_owner: aegis.Secret([block_length]u8) = .init(undefined);
             defer keystream_owner.deinit();
             const keystream = keystream_owner.exposeMut();
@@ -88,7 +110,7 @@ fn AesCcm(comptime Aes: type, comptime tag_bytes: comptime_int) type {
 
         /// CBC-MAC over B0, the encoded additional data padded to a block, then the message
         /// padded to a block (RFC 3610 section 2.2).
-        fn cbcMac(ctx: *const Context, mac: *[block_length]u8, m: []const u8, ad: []const u8, npub: [nonce_length]u8) void {
+        fn cbcMac(ctx: *const Key, mac: *[block_length]u8, m: []const u8, ad: []const u8, npub: [nonce_length]u8) void {
             mac.* = @splat(0);
             var state: Absorb = .{ .ctx = ctx, .chain = mac };
             var b0: [block_length]u8 = undefined;
@@ -121,7 +143,7 @@ fn AesCcm(comptime Aes: type, comptime tag_bytes: comptime_int) type {
         /// The CBC chain, kept in the caller's MAC block, and the bytes of the current block
         /// absorbed so far.
         const Absorb = struct {
-            ctx: *const Context,
+            ctx: *const Key,
             chain: *[block_length]u8,
             filled: usize = 0,
 

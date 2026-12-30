@@ -8,6 +8,7 @@
 //! Availability is not policy permission.
 const std = @import("std");
 const ccm = @import("Ccm.zig");
+const keyed = @import("Keyed.zig");
 const aegis = @import("aegis");
 
 /// Protocol versions, by their wire number on a stream. DTLS shares them: DTLS 1.2 and 1.3 are
@@ -248,6 +249,16 @@ pub fn Aead(comptime suite: Suite13) type {
     return AeadOf(cipherOf(suite));
 }
 
+/// The suite's AEAD under a key expanded once and kept (`Keyed.zig`): QUIC's packets.
+pub fn Keyed(comptime suite: Suite13) type {
+    return switch (suite) {
+        .aes_128_gcm_sha256 => keyed.Aes128Gcm,
+        .aes_256_gcm_sha384 => keyed.Aes256Gcm,
+        .chacha20_poly1305_sha256 => keyed.ChaCha20Poly1305,
+        .aes_128_ccm_sha256 => keyed.Aes128Ccm,
+    };
+}
+
 pub fn Hash(comptime suite: Suite13) type {
     return if (suite == .aes_256_gcm_sha384) std.crypto.hash.sha2.Sha384 else std.crypto.hash.sha2.Sha256;
 }
@@ -262,6 +273,11 @@ comptime {
         aegis.assert.invariant(AeadOf(cipher).tag_length == cipher.tagLength(), "AeadOf(cipher).tag_length == cipher.tagLength()");
         aegis.assert.invariant(AeadOf(cipher).key_length == cipher.keyLength(), "AeadOf(cipher).key_length == cipher.keyLength()");
         aegis.assert.invariant(AeadOf(cipher).nonce_length == 12, "AeadOf(cipher).nonce_length == 12");
+    }
+    for (std.enums.values(Suite13)) |suite| {
+        aegis.assert.invariant(Keyed(suite).key_length == Aead(suite).key_length, "Keyed(suite).key_length == Aead(suite).key_length");
+        aegis.assert.invariant(Keyed(suite).tag_length == Aead(suite).tag_length, "Keyed(suite).tag_length == Aead(suite).tag_length");
+        aegis.assert.invariant(Keyed(suite).nonce_length == Aead(suite).nonce_length, "Keyed(suite).nonce_length == Aead(suite).nonce_length");
     }
     for (std.enums.values(Suite)) |suite| aegis.assert.invariant((suite.tls13() == null) != (suite.tls12() == null), "(suite.tls13() == null) != (suite.tls12() == null)");
     aegis.assert.invariant(std.enums.values(Suite).len == std.enums.values(Suite13).len + std.enums.values(Suite12).len, "std.enums.values(Suite).len == std.enums.values(Suite13).len + std.enums.values(Suite12).len");
