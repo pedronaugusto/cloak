@@ -16,6 +16,8 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `tls.Session.VerifyError` has `WrongVerificationRequest`, for a request made for another trust: a `switch` that names
   each error needs one more case. It is also in `tls.Session.Diagnostics.verification` and in what
   `tls.Session.Custom.verify` may return.
+- `Trust.Snapshot.judge` (`certificates.Trust.Snapshot.judge`), until now marked private, returns `Trust.Snapshot.JudgeError`,
+  which is `VerifyError` and `WrongVerificationRequest`. Migration: a `switch` that names each error needs one more case.
 
 ### Added
 
