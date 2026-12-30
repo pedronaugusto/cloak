@@ -40,7 +40,7 @@ fn Context(comptime suite: Suite13) type {
 
         fn setup(self: *Self) WorkError!void {
             const secret: [harness.suites.Hash(suite).digest_length]u8 = @splat(1);
-            self.keys.init(suite, &secret);
+            self.keys.init(.v1, suite, &secret);
             errdefer self.keys.deinit();
             self.sealUnder(0, run_length);
             self.sealed = self.packets;

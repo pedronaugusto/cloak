@@ -87,7 +87,7 @@ pub fn sealPacket(keys: *const cloak.tls.quic.Keys, number: u62, packet: []u8, h
 test "documented packets: a packet sealed and hidden is uncovered and opened under its own number alone" {
     @setRuntimeSafety(true);
     var keys: cloak.tls.quic.Keys = undefined;
-    try keys.initInitial(.client, "\x83\x94\xc8\xf0\x3e\x51\x57\x08");
+    try keys.initInitial(.v1, .client, "\x83\x94\xc8\xf0\x3e\x51\x57\x08");
     defer keys.deinit();
     const header = "\xc3\x00\x00\x00\x01\x08\x83\x94\xc8\xf0\x3e\x51\x57\x08\x00\x00\x44\x9e\x00\x00\x00\x02";
     var packet: [1200]u8 = @splat(0);

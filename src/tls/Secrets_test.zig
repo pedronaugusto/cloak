@@ -477,7 +477,7 @@ test "F93 catalogue_secret_diagnostics_and_release_campaign (QUIC packets: keys 
             const phases = try gpa.create([2]PacketKeys);
             defer gpa.destroy(phases);
             const secret: [suites.Hash(suite).digest_length]u8 = @splat(0x9d);
-            phases[0].init(suite, &secret);
+            phases[0].init(.v1, suite, &secret);
             defer phases[0].deinit();
             phases[0].next(&phases[1]);
             defer phases[1].deinit();

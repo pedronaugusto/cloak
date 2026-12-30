@@ -6,12 +6,13 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Added
 
-- `tls.quic.Keys`, the keys of QUIC version 1's packets (RFC 9001): made from a traffic secret and its suite, or from
-  the client's first connection id for Initial packets. `seal`, `open`, `mask` for the header, and `next` for the keys
-  of the following key phase. The key is expanded once and erased with the keys, and `sealRun`, `openRun` and `maskRun`
-  take several packets for one erasing of the stack. Packet numbers, key phases and the limits of use are the caller's:
-  the same number is never sealed twice under a key.
-- `tls.quic.retry`: a Retry packet's integrity tag, made with `tag` and checked in constant time with `check`.
+- `tls.quic.Keys`, the keys of QUIC's packets, in version 1 (RFC 9001) and version 2 (RFC 9369): made for a
+  `tls.quic.Version` from a traffic secret and its suite, or from the client's first connection id for Initial packets.
+  `seal`, `open`, `mask` for the header, and `next` for the keys of the following key phase. The key is expanded once and
+  erased with the keys, and `sealRun`, `openRun` and `maskRun` take several packets for one erasing of the stack. Packet
+  numbers, key phases and the limits of use are the caller's: the same number is never sealed twice under a key.
+- `tls.quic.retry`: a Retry packet's integrity tag in either version, made with `tag` and checked in constant time with
+  `check`.
 
 ## [0.27.0] - 2026-12-29
 

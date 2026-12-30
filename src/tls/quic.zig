@@ -4,6 +4,8 @@
 //! implementation that drives them.
 pub const Handshake = @import("quic/Handshake.zig");
 pub const Level = Handshake.Level;
+/// The version of QUIC that packets are of: `Keys` and `retry` take it.
+pub const Version = @import("quic/version.zig").Version;
 /// The keys of one direction at one level: a packet sealed, opened, its header masked, the keys of
 /// the next key phase, and Initial packets' keys.
 pub const Keys = @import("quic/Keys.zig");

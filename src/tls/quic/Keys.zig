@@ -1,6 +1,6 @@
-//! The keys that protect QUIC version 1's packets (RFC 9001 section 5): one direction of one
-//! encryption level, in one key phase. Made from a traffic secret a `Handshake` hands over and its
-//! suite, or for Initial packets from the client's connection id.
+//! The keys that protect QUIC's packets (RFC 9001 section 5), of version 1 or version 2 (RFC 9369):
+//! one direction of one encryption level, in one key phase. Made from a traffic secret a `Handshake`
+//! hands over and its suite, or for Initial packets from the client's connection id.
 //!
 //! What they do is the cipher: seal a packet's payload, open it, and give the mask that hides its
 //! header. **The rest is the caller's**, and no call here can check it:
@@ -21,6 +21,8 @@ const aegis = @import("aegis");
 const suites = @import("../crypto/Suite.zig");
 const Labels = @import("../crypto/Labels.zig");
 const Kernels = @import("../crypto/Kernels.zig");
+const versions = @import("version.zig");
+const Version = versions.Version;
 
 const Keys = @This();
 
@@ -32,7 +34,8 @@ pub const tag_length = 16;
 pub const sample_length = 16;
 /// Bytes of a header's mask: one for its first byte, four for the longest packet number.
 pub const mask_length = 5;
-/// The longest connection id of QUIC version 1 (RFC 9000 section 17.2).
+/// The longest connection id of QUIC versions 1 and 2 (RFC 9000 section 17.2, which RFC 9369 leaves as
+/// it is).
 pub const max_connection_id = 20;
 
 /// A packet to seal, where it lies: its number, header, payload and room for the tag.
@@ -41,14 +44,13 @@ pub const Sealing = Kernels.Sealing;
 pub const Opening = Kernels.Opening;
 /// Whose packets keys protect: the end that seals under them.
 pub const Sender = enum { client, server };
-/// A connection id is longer than QUIC version 1 has.
+/// A connection id is longer than `max_connection_id`.
 pub const InitialError = error{InvalidConnectionId};
 /// The packet is not one the peer sealed under these keys and this number with this header.
 pub const OpenError = error{AuthenticationFailed};
 
-/// RFC 9001 section 5.2.
-const initial_salt = [20]u8{ 0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17, 0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a };
-
+/// Private: the version the keys were made for, and `next` makes the following ones for.
+version: Version,
 /// Private: the suite's keys.
 state: State,
 
@@ -61,10 +63,10 @@ pub const State = union(Suite) {
 };
 
 /// Makes `self` the keys of a traffic secret: the `suite` and `bytes` of a handshake's `secret`
-/// event, as they are. The secret is copied, for `next`, so the event may be acknowledged after.
+/// event, as they are, for packets of `version`, the one both ends agreed on. The secret is copied, for `next`, so the event may be acknowledged after.
 /// Keys are made where they are kept and never copied: each copy is one more to erase. End them with
 /// `deinit`. A secret that is not its suite's hash length is a mistake of the program and stops it.
-pub fn init(self: *Keys, suite: Suite, secret: []const u8) void {
+pub fn init(self: *Keys, version: Version, suite: Suite, secret: []const u8) void {
     @setRuntimeSafety(true);
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
@@ -72,8 +74,8 @@ pub fn init(self: *Keys, suite: Suite, secret: []const u8) void {
         inline else => |tag| {
             const length = Phase(tag).secret_length;
             aegis.assert.invariant(secret.len == length, "a traffic secret is the suite's hash length");
-            self.* = .{ .state = @unionInit(State, @tagName(tag), undefined) };
-            @field(self.state, @tagName(tag)).init(secret[0..length]);
+            self.* = .{ .version = version, .state = @unionInit(State, @tagName(tag), undefined) };
+            @field(self.state, @tagName(tag)).init(versions.constants(version), secret[0..length]);
         },
     }
 }
@@ -81,14 +83,15 @@ pub fn init(self: *Keys, suite: Suite, secret: []const u8) void {
 /// Makes `self` the keys of the Initial packets `sender` sends (RFC 9001 section 5.2), from the
 /// Destination Connection ID of the client's first Initial packet, or of its first after a Retry:
 /// the id the server chose there. Both ends make both. They keep nobody out, since the id is in the
-/// packet for all to read. After an error `self` holds no keys.
-pub fn initInitial(self: *Keys, sender: Sender, connection_id: []const u8) InitialError!void {
+/// packet for all to read. `version` is that of the packets: where the two ends move to another
+/// version, its Initial packets have keys of their own. After an error `self` holds no keys.
+pub fn initInitial(self: *Keys, version: Version, sender: Sender, connection_id: []const u8) InitialError!void {
     @setRuntimeSafety(true);
     if (connection_id.len > max_connection_id) return error.InvalidConnectionId;
     const Hash = std.crypto.hash.sha2.Sha256;
     var common: aegis.Secret([Hash.digest_length]u8) = .init(undefined);
     defer common.deinit();
-    Labels.extract(Hash, common.exposeMut(), &initial_salt, connection_id);
+    Labels.extract(Hash, common.exposeMut(), &versions.constants(version).initial_salt, connection_id);
     var secret: aegis.Secret([Hash.digest_length]u8) = .init(undefined);
     defer secret.deinit();
     const label = switch (sender) {
@@ -96,13 +99,13 @@ pub fn initInitial(self: *Keys, sender: Sender, connection_id: []const u8) Initi
         .server => "server in",
     };
     Labels.derive(Hash, .tls13, secret.exposeMut(), common.expose(), label, "");
-    self.init(.aes_128_gcm_sha256, secret.expose());
+    self.init(version, .aes_128_gcm_sha256, secret.expose());
 }
 
-/// Makes `following` the keys of the next key phase (RFC 9001 section 6): a new packet key and IV,
-/// and the header protection key these have, which stays for the whole connection. `following` holds
-/// no keys before; these stay as they are, for packets still on their way. Only the application
-/// level has key phases.
+/// Makes `following` the keys of the next key phase (RFC 9001 section 6), for the version these are
+/// for: a new packet key and IV, and the header protection key these have, which stays for the whole
+/// connection. `following` holds no keys before; these stay as they are, for packets still on their
+/// way. Only the application level has key phases.
 ///
 /// When to do it is the caller's. Make the keys to open the next phase with before a packet asks for
 /// them: made only then, the time it takes tells an observer that the phase changed (RFC 9001
@@ -114,8 +117,8 @@ pub fn next(self: *const Keys, following: *Keys) void {
     defer timing.end();
     switch (self.state) {
         inline else => |*phase, tag| {
-            following.* = .{ .state = @unionInit(State, @tagName(tag), undefined) };
-            phase.next(&@field(following.state, @tagName(tag)));
+            following.* = .{ .version = self.version, .state = @unionInit(State, @tagName(tag), undefined) };
+            phase.next(versions.constants(self.version), &@field(following.state, @tagName(tag)));
         },
     }
 }
@@ -221,30 +224,30 @@ pub fn Phase(comptime suite: Suite) type {
 
         const unset: Self = .{ .secret = .init(undefined), .iv = .init(undefined), .packet = .init(undefined), .header = .init(undefined) };
 
-        fn init(self: *Self, secret: *const [secret_length]u8) void {
+        fn init(self: *Self, constants: *const versions.Constants, secret: *const [secret_length]u8) void {
             self.* = unset;
             self.secret.exposeMut().* = secret.*;
-            self.derive();
+            self.derive(constants);
             var key: aegis.Secret([32]u8) = .init(@splat(0));
             defer key.deinit();
             // As long as the packet key (section 5.1).
-            Labels.derive(Hash, .tls13, key.exposeMut()[0..K.key_length], self.secret.expose(), "quic hp", "");
+            Labels.derive(Hash, .tls13, key.exposeMut()[0..K.key_length], self.secret.expose(), constants.header, "");
             Kernels.expandMask(header_cipher, self.header.exposeMut(), key.expose());
         }
 
         /// The packet key and IV of the secret.
-        fn derive(self: *Self) void {
+        fn derive(self: *Self, constants: *const versions.Constants) void {
             var key: aegis.Secret([K.key_length]u8) = .init(undefined);
             defer key.deinit();
-            Labels.derive(Hash, .tls13, key.exposeMut(), self.secret.expose(), "quic key", "");
-            Labels.derive(Hash, .tls13, self.iv.exposeMut(), self.secret.expose(), "quic iv", "");
+            Labels.derive(Hash, .tls13, key.exposeMut(), self.secret.expose(), constants.key, "");
+            Labels.derive(Hash, .tls13, self.iv.exposeMut(), self.secret.expose(), constants.iv, "");
             Kernels.expand(K, self.packet.exposeMut(), key.expose());
         }
 
-        fn next(self: *const Self, following: *Self) void {
+        fn next(self: *const Self, constants: *const versions.Constants, following: *Self) void {
             following.* = unset;
-            Labels.derive(Hash, .tls13, following.secret.exposeMut(), self.secret.expose(), "quic ku", "");
-            following.derive();
+            Labels.derive(Hash, .tls13, following.secret.exposeMut(), self.secret.expose(), constants.update, "");
+            following.derive(constants);
             // Byte by byte in place, so no copy of the round keys passes through this frame.
             @memcpy(std.mem.asBytes(following.header.exposeMut()), std.mem.asBytes(self.header.expose()));
         }
