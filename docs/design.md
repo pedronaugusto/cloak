@@ -1333,9 +1333,20 @@ each server (section 8.2's single storage zone). A server that starts again has 
 
 Both ends count a ticket's age from the time their handshake was given, which each reads once, so between
 two cloaks the sum is off by what one first message's way took more than the other's. Another
-implementation may count from the ticket itself, a round trip or so later, which the window covers. A
-ticket it sends long after its handshake seems older to a cloak client than it is, and that session's
-early data may be refused.
+implementation may count from the ticket itself, a round trip or so later, which the window covers.
+
+A handshake that takes longer than the window is not covered: early data with its tickets is refused.
+
+- A client certificate that a person has to unlock takes that long: a cloak server has dated the ticket
+  from the start, a client that counts from the ticket says less, and its message seems sent too early.
+- A server's choice (`choose`) takes that long: the server is given the time after it, so to a cloak
+  client's message, which counts from before it, the ticket was issued too late, and the message seems
+  sent in the future.
+- Another server's handshake takes that long, or it sends a ticket long after it: to a cloak client the
+  ticket is older than it is.
+
+Such a sum refuses early data and never lets a copy in. The session resumes, and the
+tickets of that next connection are good if its own handshake is quicker.
 
 There is no EndOfEarlyData in QUIC, and handshake bytes at the level `early` end the handshake (RFC 9001
 section 8.3). The secret goes to the key log as CLIENT_EARLY_TRAFFIC_SECRET. The packets, when the client
