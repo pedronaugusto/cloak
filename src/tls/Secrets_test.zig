@@ -10,9 +10,11 @@ const Connection = @import("Connection.zig");
 const Session = @import("Session.zig");
 const Datagram = @import("dtls/Datagram.zig");
 const QuicHandshake = @import("quic/Handshake.zig");
+const PacketKeys = @import("quic/Keys.zig");
 const Hpke = @import("crypto/Hpke.zig");
 const Labels = @import("crypto/Labels.zig");
 const Prf = @import("crypto/Prf.zig");
+const suites = @import("crypto/Suite.zig");
 const Duo = @import("../testing/Duo.zig");
 const DatagramPair = @import("../testing/DatagramPair.zig");
 const QuicLoop = @import("../testing/QuicLoop.zig").QuicLoop;
@@ -432,6 +434,86 @@ test "F93 catalogue_secret_diagnostics_and_release_campaign (QUIC: both handshak
         };
         if (heap_searched) needles.expectAbsent(grave.buried.items, "released memory") catch |err| {
             std.debug.print("\nQUIC released after step {d}\n", .{step});
+            return err;
+        };
+        try grave.expectUntouched();
+    }
+}
+
+/// What a key expands to, sixteen bytes at a time: AES's round keys, GHASH's powers, ChaCha20's key.
+fn addExpanded(needles: *Needles, bytes: []const u8) !void {
+    var at: usize = 0;
+    while (at + 16 <= bytes.len) : (at += 16) try needles.add(bytes[at..][0..16]);
+}
+
+fn addPacketKeys(needles: *Needles, keys: *const PacketKeys) !void {
+    switch (keys.state) {
+        inline else => |*phase, tag| {
+            try needles.add(phase.secret.expose());
+            try needles.add(phase.iv.expose());
+            try addExpanded(needles, std.mem.asBytes(phase.header.expose()));
+            const kept = phase.packet.expose();
+            switch (tag) {
+                .aes_128_gcm_sha256, .aes_256_gcm_sha384 => {
+                    try addExpanded(needles, std.mem.asBytes(&kept.aes));
+                    try addExpanded(needles, std.mem.asBytes(&kept.hash.hx));
+                },
+                .chacha20_poly1305_sha256, .aes_128_ccm_sha256 => try addExpanded(needles, std.mem.asBytes(kept)),
+            }
+        },
+    }
+}
+
+test "F93 catalogue_secret_diagnostics_and_release_campaign (QUIC packets: keys made, used one packet and a run at a time, followed and released leave none of what they expand to on the stack or in released memory, every suite)" {
+    inline for (comptime std.enums.values(PacketKeys.Suite)) |suite| {
+        var stack: Stack = try .init();
+        defer stack.deinit();
+        var grave: Graveyard = .{ .child = std.testing.allocator };
+        defer grave.deinit();
+        var needles: Needles = .{};
+        defer needles.deinit();
+        {
+            const gpa = grave.allocator();
+            const phases = try gpa.create([2]PacketKeys);
+            defer gpa.destroy(phases);
+            const secret: [suites.Hash(suite).digest_length]u8 = @splat(0x9d);
+            phases[0].init(suite, &secret);
+            defer phases[0].deinit();
+            phases[0].next(&phases[1]);
+            defer phases[1].deinit();
+            for (phases) |*keys| {
+                var packets: [3][64 + PacketKeys.tag_length]u8 = @splat(@splat(0x21));
+                var sealings: [packets.len]PacketKeys.Sealing = undefined;
+                var openings: [packets.len]PacketKeys.Opening = undefined;
+                var samples: [packets.len]*const [PacketKeys.sample_length]u8 = undefined;
+                for (&packets, &sealings, &openings, &samples, 0..) |*packet, *sealing, *opening, *sample, number| {
+                    // Below 3.
+                    sealing.* = .{ .number = @intCast(number), .header = "header", .payload = packet[0..64], .tag = packet[64..] };
+                    opening.* = .{ .number = sealing.number, .header = "header", .sealed = packet };
+                    sample.* = packet[0..PacketKeys.sample_length];
+                }
+                keys.sealRun(sealings[0..2]);
+                keys.seal(sealings[2]);
+                var masks: [packets.len][PacketKeys.mask_length]u8 = undefined;
+                keys.maskRun(&samples, &masks);
+                std.mem.doNotOptimizeAway(keys.mask(samples[0]));
+                // One of the run is refused.
+                packets[1][0] ^= 1;
+                var plain: [2]?[]u8 = @splat(null);
+                keys.openRun(openings[0..2], &plain);
+                try std.testing.expect(plain[0] != null);
+                try std.testing.expect(plain[1] == null);
+                _ = try keys.open(openings[2]);
+            }
+            stack.capture();
+            for (phases) |*keys| try addPacketKeys(&needles, keys);
+        }
+        needles.expectAbsent(stack.bytes, "the stack") catch |err| {
+            std.debug.print("\nQUIC packets {t}\n", .{suite});
+            return err;
+        };
+        if (heap_searched) needles.expectAbsent(grave.buried.items, "released memory") catch |err| {
+            std.debug.print("\nQUIC packets {t}\n", .{suite});
             return err;
         };
         try grave.expectUntouched();

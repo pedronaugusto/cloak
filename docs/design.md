@@ -12,7 +12,7 @@ the decisions first, then each layer.
 | Question | Decision | Why |
 |---|---|---|
 | Boundary | cloak owns the TLS handshake, records, verification, credentials, tickets and TLS-specific kernel offload. No dialer, HTTP, DNS, scheduler or QUIC transport. | One owner; uplink and a QUIC stack each need TLS. |
-| Shape | One sans-I/O handshake. `Connection` adds stream records, `dtls.Datagram` datagram records, `quic.Handshake` levels and transport parameters; `Session` is the std.Io adapter over a caller's `Reader` and `Writer`. | No second engine per transport. |
+| Shape | One sans-I/O handshake. `Connection` adds stream records, `dtls.Datagram` datagram records, `quic.Handshake` levels and transport parameters, beside `quic.Keys` for its packets; `Session` is the std.Io adapter over a caller's `Reader` and `Writer`. | No second engine per transport. |
 | Module | One module, `cloak`, with `certificates` and `tls` namespaces; DTLS and QUIC are namespaces of `tls`. | Every TLS user links the native trust store anyway; a split buys nothing. |
 | Versions | TLS 1.3 and 1.2 (ECDHE and AEAD only), both roles, default range 1.2 to 1.3, preferring 1.3. QUIC is 1.3 only. DTLS 1.3 and 1.2. | The modern rivals' general-purpose scope. |
 | Suites | 1.3: AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305. 1.2: ECDHE_RSA and ECDHE_ECDSA with the same ciphers. Only when listed: TLS 1.3's AES-128-CCM, TLS 1.2's ECDHE_ECDSA with AES-CCM and AES-128-CCM_8, and its plain PSK suites with CCM (RFC 7925's CoAP profile). | A small modern surface. |
@@ -24,11 +24,11 @@ the decisions first, then each layer.
 | Negotiation | ALPN, SNI, several server identities, mTLS, exporters, certificate_authorities (a preference unless `must_match_issuer`), record_size_limit, GREASE and ClientHello extension permutation (off by default). ECH client and server with a supplied ECHConfigList and keys; discovery (HTTPS/SVCB) is the resolver's. | HTTP/2 and QUIC need ALPN; discovery is upstream. |
 | Resumption | TLS 1.3 PSK-DHE only, by default when a cache or ticket ring is supplied. TLS 1.2: RFC 5077 tickets alone, opt-in at both ends, the extended master secret required in both handshakes; no server session-ID cache (Go's line). Each ticket is sealed under its own key, HKDF of the ring key over a fresh 128-bit salt, so no nonce state exists to coordinate across processes. The caller owns the cache, the ring, rotation (default every 6 h) and the clock. | 1.3 keeps a fresh ephemeral exchange; tickets make server session state unnecessary. |
 | 0-RTT | Not offered on streams, DTLS or QUIC. A server skips a rejected early-data offer within a bound. | Keeps the replay-free contract; the lost resumed-flight latency is the stated cost. |
-| Key update | TLS 1.3 stream updates at exact record boundaries. QUIC's key updates are QUIC's. Records and bytes per epoch are capped (`Connection.Limits`), and TLS 1.2, which cannot rekey, ends a direction at the record cap. | A TLS KeyUpdate is illegal in QUIC. |
+| Key update | TLS 1.3 stream updates at exact record boundaries. QUIC decides when its keys change; `quic.Keys.next` makes them. Records and bytes per epoch are capped (`Connection.Limits`), and TLS 1.2, which cannot rekey, ends a direction at the record cap. | A TLS KeyUpdate is illegal in QUIC. |
 | kTLS | Explicit offload of a clean direction to the kernel, Linux and FreeBSD behind one seam (`offload.Installer`); the handshake stays in software, and software is the default. | Serve offload users without making kernel APIs part of the core. |
 | Memory | Caller-sized handshake scratch, taken on a server's first byte and released at completion; no allocation in record processing; idle per-connection state of at most 2 KiB (see Targets). | uplink returns empty buffers to its pool, and a flood of silent connections costs no scratch. |
 | Limits | The certificates' limits (verification, trust, PKCS#12, the session cache) are aegis scalars: sizes `aegis.units.Bytes(usize)`, counts `types.Limit(.name)`, a Count named by what it counts, each checked through its own comparison (internal `limit.zig`). A connection's, a datagram association's and the service budget's are plain integers in named fields. | Where one call takes several sizes and counts, two of different things cannot be compared or swapped. |
-| State and records | Checked role, version and mode transitions; `Connection` alone owns record sequences; no public raw seal or open. | A second seal path would make nonce and control ordering a caller obligation. |
+| State and records | Checked role, version and mode transitions; `Connection` alone owns record sequences; no public raw seal or open of a record. QUIC's packet keys take the caller's packet number. | A second seal path would make nonce and control ordering a caller obligation, which it is in QUIC: packet numbers belong to loss recovery, and packets arrive in any order. |
 | Revocation | Offline: `.if_present` by default, supplied CRLs and OCSP validated, Must-Staple enforced, `.required` fails closed; clock skew 5 minutes and evidence without nextUpdate fresh for 24 h by default. No online OCSP, AIA or CRL fetching. | No network side effects in a leaf, and no claim of comprehensive revocation. |
 | Native services | No hidden thread. Native verification runs on the caller's executor under a bounded budget (64 jobs by default); overload fails `ServiceBusy` before copying. | A timeout storm cannot become unbounded memory, and no late OS result writes into freed state. |
 | Deadlines | `Session` takes no timeout: it cannot interrupt a read on a stream it does not own. The deadline is the transport's (a deadline-enforcing stream) or the task's (std.Io cancellation); a cancelled session fails, stays failed and is safe to deinit. One `receive` processes at most 64 records. | The owner of the transport is the only one who can enforce a deadline. |
@@ -39,8 +39,9 @@ the decisions first, then each layer.
 
 - **Does not own:** name resolution, HTTP protocol choice, connect retries, an HTTP request's
   total budget, application sessions, passphrase acquisition, certificate fetching, the meaning of
-  replayed data. QUIC packets, Initial and packet keys, CRYPTO offsets, loss recovery and
-  congestion are QUIC's; ECH configuration discovery is uplink's, reactor's or the QUIC caller's.
+  replayed data. QUIC packets, their numbers, key phases and limits of use, CRYPTO offsets, loss
+  recovery and congestion are QUIC's; the keys that protect its packets are cloak's (`quic.Keys`).
+  ECH configuration discovery is uplink's, reactor's or the QUIC caller's.
 - **Caller obligations the engine cannot prove:** HTTP compression (BREACH), STARTTLS and
   plaintext use before attachment, ALPACA across applications sharing names and ALPN, PSK
   provisioning and authorization, QUIC flow control and amplification, source immutability under
@@ -52,7 +53,7 @@ the decisions first, then each layer.
   shakedown (tests) are for cloak's own development, and a project that uses cloak never fetches
   them. No reactor, uplink, warp, libcrypto or other TLS implementation in the runtime
   closure. Users: uplink (origin and proxy TLS), relic (credentials and trust directly), bay
-  (`cloak-nuget-check`, see CMS) and a future QUIC stack through `quic.Handshake`.
+  (`cloak-nuget-check`, see CMS) and a future QUIC stack through `quic.Handshake` and `quic.Keys`.
 
 ## Left out
 
@@ -222,7 +223,10 @@ Where std runs AES in software (x86_64 without AES-NI and AVX, AArch64 without
 its AES instructions) its rounds keep the key schedule and tables in std's frames,
 about 19 KiB optimized, so the AES kernels erase 32 KiB there (128 KiB in Debug);
 ChaCha20's keep 4 KiB. ECH's HPKE context seals and opens through the same
-kernels. The AEAD nonce is made inside the kernel from the IV and the public
+kernels. QUIC's packets are short, so expanding the key and erasing the stack for each would be paid
+about fourteen times as often as for full records: `quic.Keys` keeps its keys expanded in their owners
+(`tls/crypto/Keyed.zig`), and a run of packets is one kernel, erased once, to the same depth, before the
+call returns. There is no call that leaves the erasing for later. The AEAD nonce is made inside the kernel from the IV and the public
 counter (HPKE's from its base nonce and sequence number). And
 every owner of them is made where it is kept and moved, never passed or returned
 by value: the key schedule, the handshake's outputs (claimed in their queue slot,
@@ -934,6 +938,15 @@ transport parameters (provisional until accepted), authentication, and an alert.
 installs a level's secrets before it yields data at that level. It has no record, no
 ChangeCipherSpec, no close_notify and no KeyUpdate, and it refuses a post-handshake
 CertificateRequest. Transport parameters are opaque bytes to cloak.
+
+`quic.Keys` is one direction of one level in one key phase (RFC 9001 section 5): the traffic secret, the
+IV, and the packet and header protection keys expanded. `next` derives the following phase's from the
+secret and copies the header protection key, which never changes. It seals and opens in place, one packet
+or a run, and gives header masks; it neither parses nor writes a header, since where the packet number
+lies is QUIC's to know. It holds no count: the packet number, which must never repeat under a key, the
+key phase and the limits of RFC 9001 section 6.6 are the caller's, and a packet that does not open leaves
+the keys as they were, where a TLS record that does not open ends its epoch. Only version 1 has keys
+here, no 0-RTT ones among them.
 
 ## TLS 1.3 server
 

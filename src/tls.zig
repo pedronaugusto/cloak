@@ -30,7 +30,7 @@ pub const PeerChain = @import("tls/handshake/PeerChain.zig").View;
 pub const ClientCertificate = @import("tls/handshake/Server.zig").Auth;
 /// A sans-I/O connection, client or server.
 pub const Connection = @import("tls/Connection.zig");
-/// The record-free handshake for QUIC.
+/// The record-free handshake for QUIC, and its packets' keys.
 pub const quic = @import("tls/quic.zig");
 /// DTLS 1.3 and 1.2: the handshake over datagrams.
 pub const dtls = @import("tls/dtls.zig");

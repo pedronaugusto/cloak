@@ -148,8 +148,9 @@ pub const Event = union(enum) {
     /// Handshake bytes to send as CRYPTO data at `level`. `flight_end` hints that nothing
     /// more is queued now: a scheduling hint, not a packet boundary.
     handshake_data: struct { level: Level, bytes: []const u8, flight_end: bool },
-    /// A traffic secret (a hash-length byte string) to derive packet keys from. Copy it
-    /// before `ack`, which erases it. Direction is relative to this endpoint.
+    /// A traffic secret (a hash-length byte string) to derive packet keys from: `Keys.init` takes
+    /// its suite and bytes. Copy it before `ack`, which erases it. Direction is relative to this
+    /// endpoint.
     secret: struct { level: Level, direction: Direction, suite: Suite13, bytes: []const u8 },
     /// The peer's transport parameters, provisional until it is authenticated (a server is
     /// authenticated by its certificate, a client by its Finished); answer with

@@ -1,4 +1,4 @@
-//! The README's examples of files, choices and kept sessions, compiled and run against the public
+//! The README's examples of files, choices, QUIC packets and kept sessions, compiled and run against the public
 //! surface alone.
 const std = @import("std");
 const cloak = @import("cloak");
@@ -61,6 +61,45 @@ test "documented choice: the name a client asks for picks the host's credential,
     try std.testing.expectEqual(hosts.credentials.ptr + 1, choice.settings.credentials.?.ptr);
     offer.server_name = "c.example";
     try std.testing.expectEqual(cloak.tls.Session.Chooser.Refusal.unrecognized_name, (try hosts.chooser.choose(&hosts.chooser, std.testing.io, &offer)).refused);
+}
+
+// --- README:packets ---
+/// Seals one QUIC packet where it lies and hides its header. `packet` is the header, which ends in a
+/// packet number of four bytes, then the payload, then 16 bytes of room for the tag. `number` is the
+/// whole packet number, and never one these keys sealed before.
+pub fn sealPacket(keys: *const cloak.tls.quic.Keys, number: u62, packet: []u8, header_len: usize) void {
+    @setRuntimeSafety(true);
+    const payload_end = packet.len - 16;
+    keys.seal(.{
+        .number = number,
+        .header = packet[0..header_len],
+        .payload = packet[header_len..payload_end],
+        .tag = packet[payload_end..][0..16],
+    });
+    // The sample starts four bytes after the packet number does: here, right behind it.
+    const mask = keys.mask(packet[header_len..][0..16]);
+    const hidden: u8 = if (packet[0] & 0x80 != 0) 0x0f else 0x1f;
+    packet[0] ^= mask[0] & hidden;
+    for (packet[header_len - 4 ..][0..4], mask[1..]) |*byte, m| byte.* ^= m;
+}
+// --- README:packets ---
+
+test "documented packets: a packet sealed and hidden is uncovered and opened under its own number alone" {
+    @setRuntimeSafety(true);
+    var keys: cloak.tls.quic.Keys = undefined;
+    try keys.initInitial(.client, "\x83\x94\xc8\xf0\x3e\x51\x57\x08");
+    defer keys.deinit();
+    const header = "\xc3\x00\x00\x00\x01\x08\x83\x94\xc8\xf0\x3e\x51\x57\x08\x00\x00\x44\x9e\x00\x00\x00\x02";
+    var packet: [1200]u8 = @splat(0);
+    packet[0..header.len].* = header.*;
+    sealPacket(&keys, 2, &packet, header.len);
+    const mask = keys.mask(packet[header.len..][0..16]);
+    packet[0] ^= mask[0] & 0x0f;
+    for (packet[header.len - 4 ..][0..4], mask[1..]) |*byte, m| byte.* ^= m;
+    try std.testing.expectEqualStrings(header, packet[0..header.len]);
+    const payload = try keys.open(.{ .number = 2, .header = packet[0..header.len], .sealed = packet[header.len..] });
+    try std.testing.expect(std.mem.allEqual(u8, payload, 0));
+    try std.testing.expectError(error.AuthenticationFailed, keys.open(.{ .number = 3, .header = packet[0..header.len], .sealed = packet[header.len..] }));
 }
 
 // --- README:sessions ---
