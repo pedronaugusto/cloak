@@ -17,6 +17,10 @@
 //! Either half may then move to a kernel record layer (kTLS, `offload`): the kernel seals or
 //! opens that direction's records, the application's data passes the connection by, and the
 //! connection keeps the rest of TLS for that direction through `receiveControl` and `control`.
+//!
+//! A failure of either half ends the connection: `phase` and `diagnostics` tell of it. What the
+//! handshake proved of the peer (`info`, `peerLeaf`, `peerChain`) it goes on answering until
+//! `deinit`; `exportKeyingMaterial` refuses, its secret erased at the failure.
 const std = @import("std");
 const aegis = @import("aegis");
 const certificates = @import("../certificates.zig");
@@ -505,10 +509,10 @@ pub fn certificateRequested(self: *const Connection) bool {
 /// verification policy (under `.none` nothing checked it) and the leaf's key signed the
 /// handshake (CertificateVerify, or a TLS 1.2 server's ServerKeyExchange). A server's later
 /// post-handshake answer that proves a certificate replaces it as that answer settles. Null
-/// before the handshake completes, after a failure, when the peer proved no certificate (none
-/// asked for, an empty Certificate, a raw public key), and on resumption: tickets do not carry
-/// the leaf, and do not grow to. Only the leaf is kept (what RFC 8705 binds a token to). Valid
-/// until `deinit`; at a server, until the answer to its next `requestCertificate` settles.
+/// before the handshake completes, when the peer proved no certificate (none asked for, an empty
+/// Certificate, a raw public key), and on resumption: tickets do not carry the leaf, and do not
+/// grow to. Only the leaf is kept (what RFC 8705 binds a token to). A later failure leaves it.
+/// Valid until `deinit`; at a server, until the answer to its next `requestCertificate` settles.
 pub fn peerLeaf(self: *const Connection) ?[]const u8 {
     if (self.info() == null) return null;
     if (self.hs.postAuth()) |post| if (post.latestLeaf()) |leaf| return leaf;
@@ -526,10 +530,10 @@ pub fn peerChain(self: *const Connection) ?PeerChain.View {
     return self.hs.peerChain();
 }
 
-/// Negotiated parameters; null before the handshake completes and after a failure. What was
-/// returned before a failure stays valid until `deinit`.
+/// Negotiated parameters; null before the handshake completes, and so for good when it fails. A
+/// failure after it leaves them: `phase` and `diagnostics` tell of that. What they lend is valid
+/// until `deinit`.
 pub fn info(self: *const Connection) ?Info {
-    if (self.phase() == .failed) return null;
     return self.negotiated;
 }
 
@@ -548,7 +552,8 @@ pub fn readClosed(self: *const Connection) bool {
 pub const ExportError = Client.ExportError;
 /// Keying material (RFC 5705, RFC 8446 section 7.5) under `label`. In TLS 1.2 a context, even
 /// an empty one, enters with its length and null leaves it out, which RFC 5705 tells apart; in
-/// TLS 1.3 null and empty are the same.
+/// TLS 1.3 null and empty are the same. `WrongPhase` before the handshake completes and after a
+/// failure, which erases the secret it derives from.
 pub fn exportKeyingMaterial(self: *const Connection, out: []u8, label: []const u8, context: ?[]const u8) ExportError!void {
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
@@ -574,7 +579,8 @@ pub fn trimOutput(self: *Connection) void {
 
 // ---------------------------------------------------------------- services
 
-/// The service the engine is waiting for, if any. Answer it with `provide`.
+/// The service the engine is waiting for, if any. Answer it with `provide`. A failure of the
+/// connection ends a request still open, and what it lent: null from then on.
 pub fn request(self: *Connection) ?Request {
     @setRuntimeSafety(true);
     if (self.phase() == .failed) return null;
@@ -617,7 +623,8 @@ fn alerts(err: Error) bool {
 /// the alert is owed to the write half, which sends it at its next call and erases its keys. The
 /// failure and what it owes are published together, under the lock the write half takes both
 /// under: one that sees the failure has its alert. A failure after the write half's own owes no
-/// alert, since the write half sent the connection's.
+/// alert, since the write half sent the connection's. The exporter's secret, which both halves
+/// read, goes with the first failure of either.
 fn failRead(self: *Connection, err: Error) void {
     @setRuntimeSafety(true);
     if (!self.split) return self.failWhole(err);
@@ -632,6 +639,7 @@ fn failRead(self: *Connection, err: Error) void {
         }
         held.value().* |= bits;
     }
+    self.hs.eraseExporter();
     if (self.rx) |*p| p.deinit();
     self.rx = null;
     self.plain_kind = null;
@@ -645,6 +653,7 @@ fn failWrite(self: *Connection, err: Error) void {
     if (!self.split) return self.failWhole(err);
     if (self.phase() == .failed and self.tx == null) return;
     if (!self.recordFailure(err)) return self.writeOwed();
+    self.hs.eraseExporter();
     if (alerts(err) and self.tx != null) self.sendAlert(2, self.alertFor(err));
     if (self.tx) |*p| p.deinit();
     self.tx = null;
@@ -1005,7 +1014,7 @@ pub fn requestCertificate(self: *Connection) RequestError!u64 {
 }
 
 /// The post-handshake authentications completed so far and the last one's verdict; null when
-/// the connection keeps none. From either task.
+/// the connection keeps none, and after a failure: nothing more is granted on it. From either task.
 pub fn postAuthentication(self: *const Connection) ?PostAuthOutcome {
     if (self.phase() == .failed) return null;
     const post = self.hs.postAuth() orelse return null;

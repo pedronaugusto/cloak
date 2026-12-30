@@ -11,6 +11,7 @@ const Connection = @import("Connection.zig");
 const Alert = @import("wire/Alert.zig").Alert;
 const Server = @import("handshake/Server.zig");
 const Suite = @import("crypto/Suite.zig").Suite;
+const Version = @import("crypto/Suite.zig").Version;
 const Duo = @import("../testing/Duo.zig");
 const Pipe = @import("../testing/Pipe.zig");
 const pki = @import("../testing/Peer.zig").pki;
@@ -153,6 +154,38 @@ test "concurrent reading and writing of a TLS 1.2 session, with a close mid-stre
 test "a session's reading task takes what has arrived between its reads while another task writes, through key updates and a close" {
     try duplex(Suite.tls13_only, 64 * 1024, 1500, true);
     try duplex(&.{.ecdhe_ecdsa_aes_128_gcm_sha256}, 0, 1 << 24, true);
+}
+
+/// Exports until the connection refuses; each export before that is `want`, whole.
+fn exportUntilRefused(end: *const Connection, want: *const [32]u8) !void {
+    // Far more exports than the other task needs to fail the connection.
+    for (0..1 << 22) |_| {
+        var out: [32]u8 = undefined;
+        end.exportKeyingMaterial(&out, "EXPORTER-test", "") catch |err| switch (err) {
+            error.WrongPhase => return,
+            else => |other| return other,
+        };
+        if (!std.mem.eql(u8, want, &out)) return error.Corrupted;
+        if (!end.info().?.peer_authenticated) return error.PeerForgotten;
+    }
+    return error.NeverRefused;
+}
+
+test "while either half fails a connection the other exports whole keying material until it is refused, and info goes on answering" {
+    const io = std.testing.io;
+    for ([_]Version{ .tls13, .tls12 }) |version| for (std.enums.values(Duo.Half)) |half| for (0..8) |_| {
+        const duo = try Duo.init(std.testing.allocator, .{ .client_max = version });
+        defer duo.deinit();
+        try duo.handshake();
+        var want: [32]u8 = undefined;
+        try duo.client.exportKeyingMaterial(&want, "EXPORTER-test", "");
+        var exporting = try io.concurrent(exportUntilRefused, .{ &duo.client, &want });
+        const failed = Duo.failHalf(&duo.client, half);
+        const exported = exporting.await(io);
+        try failed;
+        try exported;
+        try std.testing.expect(duo.client.info().?.peer_authenticated);
+    };
 }
 
 const ResumeEnd = struct {

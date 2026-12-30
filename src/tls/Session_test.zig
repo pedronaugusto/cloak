@@ -238,8 +238,10 @@ test "session treats a bare transport end as truncation unless allowed" {
         if (eof == .strict) {
             try expect.failure(error.ReadFailed, session.reader().readSliceShort(&line));
             try expect.equal(error.Truncated, session.failure().?);
-            // A failed session erased what the handshake held: no parameters, and no crash.
-            try expect.equal(null, session.info());
+            // What the handshake proved of the peer is still told; its secrets are gone.
+            try std.testing.expect(session.info().?.peer_authenticated);
+            var material: [32]u8 = undefined;
+            try expect.failure(error.WrongPhase, session.exportKeyingMaterial(&material, "EXPORTER-test", ""));
         } else {
             try expect.equal(@as(usize, 0), try session.reader().readSliceShort(&line));
             // The end came without close_notify, and the caller can tell.

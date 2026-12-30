@@ -224,12 +224,13 @@ test "keying material after a failed connection is WrongPhase, not a crash, in b
         defer duo.deinit();
         var out: [32]u8 = undefined;
         try duo.client.exportKeyingMaterial(&out, "EXPORTER-test", "");
+        const info = duo.client.info().?;
         // One forged application record: the connection fails and erases its secrets.
         var junk: [5 + 40]u8 = @splat(0x55);
         junk[0..5].* = .{ 23, 3, 3, 0, 40 };
         try expect.failure(error.BadRecord, duo.client.receive(&junk));
         try expect.failure(error.WrongPhase, duo.client.exportKeyingMaterial(&out, "EXPORTER-test", ""));
-        try expect.equal(@as(?@import("Connection.zig").Info, null), duo.client.info());
+        try std.testing.expectEqualDeep(info, duo.client.info().?);
     }
 }
 

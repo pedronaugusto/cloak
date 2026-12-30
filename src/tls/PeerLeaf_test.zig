@@ -89,6 +89,10 @@ test "peerLeaf: a post-handshake answer that proves a certificate sets it; an em
         try expect.equalSlices(u8, pki.client, duo.server.peerLeaf().?);
         // The client's view of the server is the handshake's.
         try expect.equalSlices(u8, pki.p256, duo.client.peerLeaf().?);
+        // A failure leaves the leaf the last answer proved, and grants nothing more.
+        try Duo.failHalf(&duo.server, .read);
+        try expect.equalSlices(u8, pki.client, duo.server.peerLeaf().?);
+        try expect.equal(null, duo.server.postAuthentication());
     }
     {
         const duo = try connect(.{ .client_post_auth = true, .server_post_auth = true, .keep_peer_leaf = true });

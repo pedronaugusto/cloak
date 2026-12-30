@@ -141,6 +141,13 @@ pub fn exportKeyingMaterial(self: Machine, out: []u8, label: []const u8, context
     };
 }
 
+/// Erases what `exportKeyingMaterial` derives from; from either half of a connected stream.
+pub fn eraseExporter(self: Machine) void {
+    switch (self.state) {
+        inline else => |m| m.eraseExporter(),
+    }
+}
+
 pub fn provideEntropy(self: Machine, entropy: []const u8) Error!void {
     return switch (self.state) {
         inline else => |m| m.provideEntropy(entropy),

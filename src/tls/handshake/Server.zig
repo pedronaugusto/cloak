@@ -25,6 +25,7 @@ const Flight = @import("Flight.zig");
 const Hello = @import("Hello.zig");
 const Messages = @import("Messages.zig");
 const PeerChain = @import("PeerChain.zig");
+const Exporter = @import("Exporter.zig");
 const Possession = @import("Possession.zig");
 const Delegation = @import("Delegation.zig");
 const transparency = @import("../../verify/transparency.zig");
@@ -321,6 +322,7 @@ suite12: ?suites.Suite12 = null,
 /// TLS 1.2 secrets that outlive the handshake (the exporter needs them), allocated only for a
 /// TLS 1.2 connection.
 tls12: ?*Flight.Secrets12 = null,
+exporter: Exporter = .{},
 
 pub const Scratch = struct {
     /// The chosen credential's stapled OCSP status goes to a client that asked for it (RFC 6066
@@ -2035,19 +2037,14 @@ pub fn info(self: *const Server) ?Info {
 
 pub const ExportError = Client.ExportError;
 
-pub fn exportKeyingMaterial(self: *const Server, out: []u8, label: []const u8, context: ?[]const u8) ExportError!void {
-    @setRuntimeSafety(true);
-    // A failed connection has erased its secrets; established stays true for the record.
-    if (!self.established or self.state.phase() == .failed) return error.WrongPhase;
-    if (self.version == .tls12) {
-        const secrets = self.tls12 orelse return error.WrongPhase;
-        return secrets.exportKeyingMaterial(self.suite12 orelse return error.WrongPhase, out, label, context);
-    }
-    const keys = if (self.keys) |*keys| keys else return error.WrongPhase;
-    switch (keys.*) {
-        // TLS 1.3 has one form: no context is the empty one (RFC 8446 section 7.5).
-        inline else => |*k| try k.schedule.exportBytes(out, label, context orelse ""),
-    }
+pub fn exportKeyingMaterial(self: *Server, out: []u8, label: []const u8, context: ?[]const u8) ExportError!void {
+    return self.exporter.fill(self, out, label, context);
+}
+
+/// Erases what `exportKeyingMaterial` derives from, which refuses from then on: for a stream whose
+/// halves run on two tasks, where neither may `wipe`. From either half.
+pub fn eraseExporter(self: *Server) void {
+    self.exporter.erase(self);
 }
 
 test {

@@ -368,6 +368,26 @@ pub fn deinit(self: *Duo) void {
     gpa.destroy(self);
 }
 
+pub const Half = enum { read, write };
+
+/// Ends a connected `end` by a failure of one half: the read half's by a record no key opens, the
+/// write half's by an output it has no memory for.
+pub fn failHalf(end: *Connection, half: Half) !void {
+    switch (half) {
+        .read => {
+            const forged = [_]u8{ 0x17, 3, 3, 0, 32 } ++ @as([32]u8, @splat(0));
+            if (end.receive(&forged)) |_| return error.ForgedRecordTaken else |err| if (err != error.BadRecord) return err;
+        },
+        .write => {
+            end.trimOutput();
+            const gpa = end.gpa;
+            end.gpa = std.testing.failing_allocator;
+            defer end.gpa = gpa;
+            if (end.send("x")) |_| return error.SentWithoutMemory else |err| if (err != error.OutOfMemory) return err;
+        },
+    }
+}
+
 /// The client's credentials: its certificate (with its delegation), then the second.
 fn clientCredentials(self: *Duo) []const Client.Credential {
     var n: usize = 0;

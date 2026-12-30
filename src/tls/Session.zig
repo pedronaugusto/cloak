@@ -607,8 +607,8 @@ pub fn deinit(session: *Session) void {
     session.* = undefined;
 }
 
-/// Negotiated parameters; null once the session failed. What was returned before stays valid until
-/// `deinit`.
+/// Negotiated parameters. A failure of the session leaves them, and `failure` tells of it; they are
+/// valid until `deinit`.
 pub fn info(session: *const Session) ?Connection.Info {
     return session.conn.info();
 }
@@ -684,7 +684,8 @@ fn noteFailure(session: *Session, ended: Ended, err: anyerror) void {
     _ = session.failure_code.cmpxchgStrong(.none, code, .acq_rel, .acquire);
 }
 
-/// RFC 5705/8446 keying material; see `Connection.exportKeyingMaterial`.
+/// RFC 5705/8446 keying material; see `Connection.exportKeyingMaterial`. It refuses once the
+/// connection failed. A transport that fails under it is no failure of the connection, and leaves it.
 pub fn exportKeyingMaterial(session: *const Session, out: []u8, label: []const u8, context: ?[]const u8) Connection.ExportError!void {
     return session.conn.exportKeyingMaterial(out, label, context);
 }

@@ -640,10 +640,9 @@ pub fn peerChain(self: *const Datagram) ?PeerChain.View {
     return self.hs.peerChain();
 }
 
-/// What the handshake negotiated; null before it completes and after a failure. What was returned
-/// before a failure stays valid until `deinit`.
+/// What the handshake negotiated; null before it completes, and so for good when it fails. A
+/// failure after it leaves it, and `failure` tells of that. What it lends is valid until `deinit`.
 pub fn info(self: *const Datagram) ?Info {
-    if (self.phase_now == .failed) return null;
     return self.negotiated;
 }
 
@@ -654,6 +653,8 @@ pub fn echRetryConfigs(self: *const Datagram) ?[]const u8 {
     return self.hs.echRetryConfigs();
 }
 
+/// Keying material, as `Connection.exportKeyingMaterial`: `WrongPhase` before the handshake completes
+/// and after a failure, which erases the secret it derives from.
 pub fn exportKeyingMaterial(self: *const Datagram, out: []u8, label: []const u8, context: ?[]const u8) Client.ExportError!void {
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
@@ -779,6 +780,8 @@ fn dtls13(self: *const Datagram) bool {
 
 // ---------------------------------------------------------------- services
 
+/// The service the handshake is waiting for, if any. Answer it with `provide`. A failure of the
+/// association ends a request still open, and what it lent: null from then on.
 pub fn request(self: *Datagram) ?Request {
     if (self.phase_now == .failed or self.phase_now == .closed) return null;
     return self.services.request(self.hs);

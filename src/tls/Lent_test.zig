@@ -1,10 +1,11 @@
 //! What an end lends of its peer once the handshake completed (the texts of `info`, `peerChain`,
-//! `peerLeaf`) is held until `deinit`, whatever ends the connection meanwhile: both roles, over QUIC,
-//! datagrams and a stream.
+//! `peerLeaf`) is held and answered until `deinit`, whatever ends the connection meanwhile, while its
+//! exporter refuses: both roles, over QUIC, datagrams and a stream.
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const Connection = @import("Connection.zig");
+const Datagram = @import("dtls/Datagram.zig");
 const DatagramPair = @import("../testing/DatagramPair.zig");
 const Duo = @import("../testing/Duo.zig");
 const Handshake = @import("quic/Handshake.zig");
@@ -128,7 +129,7 @@ fn quicHandshake(allocator: std.mem.Allocator, proof: Proof) !void {
     try pair.run();
 }
 
-test "over datagrams, what info and the peer's chain lent stays after a failure, both roles and versions" {
+test "over datagrams, info and the peer's chain answer the same after a failure that follows the handshake, both roles and versions" {
     for ([_]struct { version: Version, proof: Proof }{
         .{ .version = .tls13, .proof = .certificates },
         .{ .version = .tls13, .proof = .provisioned },
@@ -156,7 +157,11 @@ test "over datagrams, what info and the peer's chain lent stays after a failure,
             try expect.failure(error.PeerAlert, end.dtls.receive(alert, pair.now));
             try expectTexts(info, case.proof, "", "");
             try expectChain(chain, case.proof, leaf);
-            try std.testing.expect(end.dtls.info() == null and end.dtls.peerChain() == null);
+            try expect.equal(@as(?Datagram.Error, error.PeerAlert), end.dtls.failure());
+            try std.testing.expectEqualDeep(info, end.dtls.info().?);
+            try std.testing.expectEqualDeep(chain, end.dtls.peerChain());
+            var out: [16]u8 = undefined;
+            try expect.failure(error.WrongPhase, end.dtls.exportKeyingMaterial(&out, "EXPORTER-test", ""));
         }
     }
 }
@@ -171,12 +176,12 @@ fn fatalAlert(pair: *DatagramPair, from: *DatagramPair.Side, out: []u8) ![]u8 {
     return if (tls13) keys.seal13(.alert, &.{ 2, 40 }, "", out) else keys.seal12(.alert, &.{ 2, 40 }, "", out);
 }
 
-test "over a stream, what info and the peer's certificates lent stays after a failure, both roles and versions" {
+test "over a stream, info and the peer's certificates answer the same after a failure of either half, both roles and versions" {
     for ([_]struct { version: Version, proof: Proof }{
         .{ .version = .tls13, .proof = .certificates },
         .{ .version = .tls13, .proof = .provisioned },
         .{ .version = .tls12, .proof = .certificates },
-    }) |case| {
+    }) |case| for (std.enums.values(Duo.Half)) |half| {
         const mutual = case.proof == .certificates;
         var lookup: Psk.Lookup = .{ .find = find };
         const duo = try Duo.init(gpa, .{
@@ -193,18 +198,21 @@ test "over a stream, what info and the peer's certificates lent stays after a fa
         });
         defer duo.deinit();
         try duo.handshake();
-        // A record no key opens ends the connection.
-        const forged = [_]u8{ 0x17, 3, 3, 0, 32 } ++ @as([32]u8, @splat(0));
         for ([_]*Connection{ &duo.client, &duo.server }, [_][]const u8{ pki.p256, pki.client }) |end, leaf| {
             const info = end.info().?;
             const chain = end.peerChain();
             const lent_leaf = end.peerLeaf();
             try expect.equal(case.version, info.version);
-            try expect.failure(error.BadRecord, end.receive(&forged));
+            try Duo.failHalf(end, half);
+            try expect.equal(Connection.Phase.failed, end.phase());
             try expectTexts(info, case.proof, "h2", "");
             try expectChain(chain, case.proof, leaf);
             try expectLeaf(lent_leaf, case.proof, leaf);
-            try std.testing.expect(end.info() == null and end.peerChain() == null and end.peerLeaf() == null);
+            try std.testing.expectEqualDeep(info, end.info().?);
+            try std.testing.expectEqualDeep(chain, end.peerChain());
+            try std.testing.expectEqualDeep(lent_leaf, end.peerLeaf());
+            var out: [16]u8 = undefined;
+            try expect.failure(error.WrongPhase, end.exportKeyingMaterial(&out, "EXPORTER-test", ""));
         }
-    }
+    };
 }

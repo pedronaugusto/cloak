@@ -863,8 +863,9 @@ are refused, and every selection must have been offered. Post-handshake control
 messages (tickets, key updates) are counted between application data and end the
 connection past a bound. A server that answers with an older version is refused with protocol_version, or
 illegal_parameter when its random carries the downgrade sentinel. Each failure sends one alert chosen by the failure class
-and then every call returns `Closed`. Nothing is authenticated, readable or
-exportable after a failure.
+and then every call returns `Closed`. After a failure nothing more is authenticated,
+readable or exportable; who the peer was proved to be before it is still told ("What a
+connection lends").
 
 Key updates. The write side sends KeyUpdate under the old key and then switches,
 before the record or byte budget can run out; the read side asks the peer to update
@@ -1135,15 +1136,20 @@ keeps the leaf alone for `peerLeaf`, on a stream and over QUIC.
 
 ### What a connection lends
 
-A failure erases every secret at once and frees the handshake's working memory. What is public and was
-handed out stays until `deinit`: the texts of `info` (the server name and the provisioned key's identity
-as a server read them, the peer's QUIC transport parameters), the certificates of `peerLeaf` and
-`peerChain`, and the retry configurations of `echRetryConfigs`. A program may so read a name it was given
-without asking first whether the peer has ended the connection since. Whether `info` still answers is each
-carrier's own: `quic.Handshake` answers as before, for its failure is one more event of a connection
-that QUIC holds, while `Connection`, `Datagram` and `Session` answer null, their failure being the
-connection's end. The application protocol is the caller's own text at either end, and at a client the
-server name and the provisioned identity are too.
+A failure frees the handshake's working memory and erases the secrets: every one at once, but for a
+connected stream, whose halves may be on two tasks. There the half that fails erases its record keys and
+the exporter's secret (`handshake/Exporter.zig`: one lock over exporting and erasing, since either half
+may export), the other half its own record keys at its next call, and the resumption secret, which only
+the read half uses, goes with `deinit`. What is public and was handed out stays until `deinit`: the
+texts of `info` (the server name and the provisioned key's identity as a server read them, the peer's
+QUIC transport parameters), the certificates of `peerLeaf` and `peerChain`, and the retry configurations
+of `echRetryConfigs`. A program may so read a name it was given without asking first whether the peer
+has ended the connection since. One rule holds on every carrier: what `info`, `peerLeaf` and `peerChain`
+answered once they answer until `deinit`, failed or not, so a server can write down who failed; that it
+failed is told by `failure`, or a `Connection`'s `phase` and `diagnostics`, alone. After a failure the
+exporter refuses, and so does `postAuthentication`, on which a caller grants something. The application
+protocol is the caller's own text at either end, and at a client the server name and the provisioned
+identity are too.
 
 What lives shorter is said where it is handed out: a request's content (an offer, a chain, bytes to sign)
 until its answer or a failure, a QUIC event's handshake bytes and secret until `ack` or a failure,

@@ -5,6 +5,7 @@
 //! caller's, outside cloak's confidentiality, and these tests read their needles from it.
 const builtin = @import("builtin");
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const Connection = @import("Connection.zig");
 const Session = @import("Session.zig");
@@ -315,6 +316,33 @@ test "F93 catalogue_secret_diagnostics_and_release_campaign (streams: both ends 
             return err;
         };
     }
+}
+
+/// What `end` exports from: TLS 1.3's exporter secret, TLS 1.2's master secret.
+fn exportedFrom(end: *const Connection) []const u8 {
+    return switch (end.hs.state) {
+        inline else => |machine| if (machine.tls12) |secrets| secrets.master.expose() else switch (machine.keys.?) {
+            inline else => |*keys| keys.schedule.exporter.expose(),
+        },
+    };
+}
+
+test "a stream's exporter secret is erased as either half fails, and no export follows, both roles and versions" {
+    const gpa = std.testing.allocator;
+    for ([_]suites.Version{ .tls13, .tls12 }) |version| for (std.enums.values(Duo.Half)) |half| {
+        const duo = try Duo.init(gpa, .{ .client_max = version });
+        defer duo.deinit();
+        try duo.handshake();
+        for ([_]*Connection{ &duo.client, &duo.server }) |end| {
+            try expect.equal(version, end.info().?.version);
+            var out: [32]u8 = undefined;
+            try end.exportKeyingMaterial(&out, "EXPORTER-test", "");
+            try std.testing.expect(!std.mem.allEqual(u8, exportedFrom(end), 0));
+            try Duo.failHalf(end, half);
+            try std.testing.expect(std.mem.allEqual(u8, exportedFrom(end), 0));
+            try expect.failure(error.WrongPhase, end.exportKeyingMaterial(&out, "EXPORTER-test", ""));
+        }
+    };
 }
 
 /// Copies of `secret` over the stack below the caller's frame, past the window a release below it

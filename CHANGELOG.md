@@ -6,6 +6,13 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Breaking
 
+- What a handshake proved of the peer is answered until `deinit`, a later failure or not, by one rule on every carrier:
+  `tls.Connection.info`, `tls.Connection.peerLeaf`, `tls.Connection.peerChain`, `tls.Session.info`,
+  `tls.Session.peerLeaf`, `tls.Session.peerChain`, `tls.dtls.Datagram.info`, `tls.dtls.Datagram.peerChain`,
+  `tls.quic.Handshake.info` and `tls.quic.Handshake.peerChain`. They are null after a failure only where the handshake
+  never completed. Code that takes a null `info()` for a failure asks for the failure itself: `conn.phase() == .failed`
+  of a `tls.Connection` (its cause in `conn.diagnostics().reason`), `failure() != null` of a `tls.Session`, a
+  `tls.dtls.Datagram` or a `tls.quic.Handshake`.
 - `tls.Session.VerifyError` has `WrongVerificationRequest`, for a request made for another trust: a `switch` that names
   each error needs one more case. It is also in `tls.Session.Diagnostics.verification` and in what
   `tls.Session.Custom.verify` may return.
@@ -35,11 +42,12 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ### Changed
 
-- `tls.quic.Handshake.info` and `peerChain` answer after a failure as they did before it, once the peer was
-  authenticated; `failure` tells of the failure.
 - What a connection lends of its peer is valid until its `deinit`, after a failure too, on every carrier: the texts of
   `info`, the certificates of `peerLeaf` and `peerChain`, and the transport parameters of a QUIC `peer_parameters` event.
   Secrets are erased at the failure.
+- The secret that `tls.Connection.exportKeyingMaterial` and `tls.Session.exportKeyingMaterial` derive from is erased as
+  the connection fails, in whichever half and with the halves on two tasks: an export at that moment is whole or
+  `WrongPhase`, and every later one is `WrongPhase`.
 
 ## [0.27.0] - 2026-12-29
 

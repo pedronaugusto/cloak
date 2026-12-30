@@ -18,6 +18,7 @@ const Hello = @import("Hello.zig");
 const Messages = @import("Messages.zig");
 const Flight = @import("Flight.zig");
 const PeerChain = @import("PeerChain.zig");
+const Exporter = @import("Exporter.zig");
 const Possession = @import("Possession.zig");
 const Schedule = @import("Schedule.zig");
 const State = @import("State.zig");
@@ -262,6 +263,7 @@ suite12: ?suites.Suite12 = null,
 /// TLS 1.2 secrets that outlive the handshake (the exporter needs them), allocated only for a
 /// TLS 1.2 connection.
 tls12: ?*Flight.Secrets12 = null,
+exporter: Exporter = .{},
 // Resumption.
 /// The cache key: everything the authority of a stored session depended on.
 cache_key: [32]u8 = @splat(0),
@@ -2256,20 +2258,15 @@ pub fn info(self: *const Client) ?Info {
 
 pub const ExportError = @import("Errors.zig").ExportError;
 
-/// RFC 8446 section 7.5 exporter; only after the connection is established.
-pub fn exportKeyingMaterial(self: *const Client, out: []u8, label: []const u8, context: ?[]const u8) ExportError!void {
-    @setRuntimeSafety(true);
-    // A failed connection has erased its secrets; established stays true for the record.
-    if (!self.established or self.state.phase() == .failed) return error.WrongPhase;
-    if (self.version == .tls12) {
-        const secrets = self.tls12 orelse return error.WrongPhase;
-        return secrets.exportKeyingMaterial(self.suite12 orelse return error.WrongPhase, out, label, context);
-    }
-    const keys = if (self.keys) |*keys| keys else return error.WrongPhase;
-    switch (keys.*) {
-        // TLS 1.3 has one form: no context is the empty one (RFC 8446 section 7.5).
-        inline else => |*k| try k.schedule.exportBytes(out, label, context orelse ""),
-    }
+/// RFC 5705 and RFC 8446 section 7.5 exporter; only after the connection is established.
+pub fn exportKeyingMaterial(self: *Client, out: []u8, label: []const u8, context: ?[]const u8) ExportError!void {
+    return self.exporter.fill(self, out, label, context);
+}
+
+/// Erases what `exportKeyingMaterial` derives from, which refuses from then on: for a stream whose
+/// halves run on two tasks, where neither may `wipe`. From either half.
+pub fn eraseExporter(self: *Client) void {
+    self.exporter.erase(self);
 }
 
 test {

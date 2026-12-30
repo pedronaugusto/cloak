@@ -165,7 +165,9 @@ pub const Event = union(enum) {
     peer_parameters: []const u8,
     /// The peer is authenticated and its Finished verified; the handshake is complete.
     authenticated: Info,
-    /// The handshake failed with this description (QUIC crypto error 0x100 plus it).
+    /// The handshake failed with this description (QUIC crypto error 0x100 plus it). A request still
+    /// unanswered ended with it, and what the request lent (an offer, a chain, content to sign) is
+    /// no longer valid: work begun on it stops, or holds a copy.
     alert: Alert,
 };
 
@@ -309,8 +311,7 @@ pub fn peerLeaf(self: *const Handshake) ?[]const u8 {
 }
 
 /// The certificates the peer presented and the path its verification accepted, with
-/// `keep_peer_chain`: as `Connection.peerChain`, but that a later failure leaves it, as it leaves
-/// `info`. Valid until `deinit`.
+/// `keep_peer_chain`: as `Connection.peerChain`. Valid until `deinit`.
 pub fn peerChain(self: *const Handshake) ?PeerChain.View {
     if (self.info() == null) return null;
     return self.hs.peerChain();
@@ -334,6 +335,8 @@ pub fn echRetryConfigs(self: *const Handshake) ?[]const u8 {
 }
 
 pub const ExportError = Client.ExportError;
+/// Keying material, as `Connection.exportKeyingMaterial`: `WrongPhase` before authentication and after
+/// a failure, which erases the secret it derives from.
 pub fn exportKeyingMaterial(self: *const Handshake, out: []u8, label: []const u8, context: ?[]const u8) ExportError!void {
     const timing = aegis.secret.Timing.begin();
     defer timing.end();
@@ -342,6 +345,8 @@ pub fn exportKeyingMaterial(self: *const Handshake, out: []u8, label: []const u8
 
 // ---------------------------------------------------------------- services
 
+/// The service the handshake is waiting for, if any. Answer it with `provide`. A failure ends a
+/// request still open, and what it lent: null from then on, and `Event.alert` is next.
 pub fn request(self: *Handshake) ?Request {
     if (self.failed) return null;
     return self.services.request(self.hs);
