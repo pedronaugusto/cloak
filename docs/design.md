@@ -23,7 +23,7 @@ the decisions first, then each layer.
 | Pins | SPKI pins add to full verification. `Verify.leaf_key` trusts a leaf's key by its pin and checks nothing else of the chain (curl's pinned key with verification off); `Verify.raw_key` is RFC 7250's; `.none` is explicit and reports an unauthenticated peer. Each is its own trust and cache namespace. | A pin is either an extra check or the whole trust, never silently both. |
 | Negotiation | ALPN, SNI, several server identities, mTLS, exporters, certificate_authorities (a preference unless `must_match_issuer`), record_size_limit, GREASE and ClientHello extension permutation (off by default). ECH client and server with a supplied ECHConfigList and keys; discovery (HTTPS/SVCB) is the resolver's. | HTTP/2 and QUIC need ALPN; discovery is upstream. |
 | Resumption | TLS 1.3 PSK-DHE only, by default when a cache or ticket ring is supplied. TLS 1.2: RFC 5077 tickets alone, opt-in at both ends, the extended master secret required in both handshakes; no server session-ID cache (Go's line). Each ticket is sealed under its own key, HKDF of the ring key over a fresh 128-bit salt, so no nonce state exists to coordinate across processes. The caller owns the cache, the ring, rotation (default every 6 h) and the clock. | 1.3 keeps a fresh ephemeral exchange; tickets make server session state unnecessary. |
-| 0-RTT | Not offered on streams, DTLS or QUIC. A server skips a rejected early-data offer within a bound. | Keeps the replay-free contract; the lost resumed-flight latency is the stated cost. |
+| 0-RTT | Not on streams or DTLS: none is offered or accepted, there is no option for it, and a server skips a client's offer within a bound. Over QUIC no program meets early data without having written the word: the client's option, and the server's with a replay guard (see Early data over QUIC). | Streams and DTLS keep the replay-free contract; the lost resumed-flight latency is the stated cost. In QUIC early data has streams of its own, so an application can say which of its requests may come twice. |
 | Key update | TLS 1.3 stream updates at exact record boundaries. QUIC decides when its keys change; `quic.Keys.next` makes them. Records and bytes per epoch are capped (`Connection.Limits`), and TLS 1.2, which cannot rekey, ends a direction at the record cap. | A TLS KeyUpdate is illegal in QUIC. |
 | kTLS | Explicit offload of a clean direction to the kernel, Linux and FreeBSD behind one seam (`offload.Installer`); the handshake stays in software, and software is the default. | Serve offload users without making kernel APIs part of the core. |
 | Memory | Caller-sized handshake scratch, taken on a server's first byte and released at completion; no allocation in record processing; idle per-connection state of at most 2 KiB (see Targets). | uplink returns empty buffers to its pool, and a flood of silent connections costs no scratch. |
@@ -60,7 +60,7 @@ the decisions first, then each layer.
 | Left out | Why |
 |---|---|
 | TLS 1.1 and older, SSL, renegotiation, TLS compression, static RSA, CBC suites, RC4, 3DES suites, DTLS 1.0 | Legacy protocol and attack surface. Old encrypted PEM and PKCS#12 files (RC2, 3DES) stay readable offline as key-file formats, never negotiated. |
-| 0-RTT early data | The replay-free contract. |
+| 0-RTT early data over streams and DTLS | The replay-free contract. There it would be bytes of the one stream, or datagrams like any other, that a program reads without seeing that they may be a copy. |
 | PSK-only key exchange | A fresh exchange is required; provisioned PSKs are PSK-DHE (raw or RFC 9258 imported). The one exception is TLS 1.2 and DTLS 1.2 plain PSK for CoAP and LwM2M, only when its suites are listed (see TLS 1.2 PSK). |
 | Old Kyber draft group IDs; experimental draft IDs in default policy | Drafts. |
 | ALPS, trust anchor IDs, SPAKE2+ credentials, Channel ID, NPN, False Start | Drafts, deprecated or obsolete; False Start sends data before the peer's Finished, which cloak never releases. |
@@ -950,7 +950,8 @@ secret and copies the header protection key, which never changes. It seals and o
 or a run, and gives header masks; it neither parses nor writes a header, since where the packet number
 lies is QUIC's to know. It holds no count: the packet number, which must never repeat under a key, the
 key phase and the limits of RFC 9001 section 6.6 are the caller's, and a packet that does not open leaves
-the keys as they were, where a TLS record that does not open ends its epoch. There are no 0-RTT keys.
+the keys as they were, where a TLS record that does not open ends its epoch. The keys of early data are
+made as the others are, from the secret of the level `early`.
 `quic.retry` is the Retry packet's tag, under a key the RFC prints. Both take a `quic.Version`: version 2
 (RFC 9369) differs from version 1 in the Initial salt, the labels and the Retry key, which
 `tls/quic/version.zig` holds for each, and keys keep their version for `next`. Which version a packet or a
@@ -1065,7 +1066,8 @@ with no usable share gets one HelloRetryRequest; the second hello must equal the
 first except for the key share, cookie, early data and PSK, which a SHA-256 over
 the random, session id, suites and sorted remaining extensions decides, so a client
 cannot change its offer between the hellos, and the second may not offer early data. A
-PSK resumes a session when the server has ticket keys (below); early data is never accepted.
+PSK resumes a session when the server has ticket keys (below); early data is accepted over QUIC
+alone, by a server that asked for it (see Early data over QUIC).
 
 Client authentication is `none`, `optional` or `required`. A presented chain goes out
 as a `verify` request, the receipt is bound to the request digest as on the client,
@@ -1204,7 +1206,8 @@ of another version (`UnsupportedVersion`) or written longer ago than the caller'
 (a day by default) or in the future (`StaleSessions`): all the entries go in, or none. The digest
 finds damage; it is no authentication, which the place of storage gives. An entry past its
 expiry is dropped both ways, and the expiries are the ones `store` set, so a file extends no
-session. What an entry says is held to what `store` could have been given (a suite of its version, a
+session. A session that remembers something for its early data is written with it, and the number of the
+connection it came on is not: after a run nothing more is added to it. What an entry says is held to what `store` could have been given (a suite of its version, a
 group cloak speaks, times that are not negative), and a pin's index to the pins of the connection
 that takes it, so bytes with a good digest and wrong content fail no assertion.
 
@@ -1243,19 +1246,19 @@ of the same hash, not expired, the same server name (ignoring case) and ALPN pro
 policy digest, a client certificate still valid if there was one, and one there if the server
 requires it. That identity's binder is checked in constant time and a wrong one is fatal
 (decrypt_error); a ticket that does not open or match is passed over for a full handshake.
-The obfuscated ticket age is not checked: it bounds 0-RTT replay, and nothing rides on it here.
+The obfuscated ticket age decides on early data alone, over QUIC (below); a resumption does not ride on
+it, and it is not checked for one.
 After each TLS 1.3 handshake whose client asked for PSK-DHE, the server sends two tickets under
 the application keys before the connection completes, outside the transcript, each with its own
 nonce, PSK, salt and age obfuscator; a resumed session's tickets keep the expiry its first
 had, and none outlives the client's authentication.
 
-No ticket permits early data and no connection accepts it. A server whose client offered early
-data skips the client's early records: when it answered with a retry request, every protected
+Over a stream and in datagrams no ticket permits early data and no connection accepts it. A stream's
+server whose client offered early data skips the client's early records: when it answered with a retry request, every protected
 record before the second hello (and nothing after it); otherwise each record that fails to open
 under the handshake keys, until one opens; at most 64 KiB in all, past which the connection ends with unexpected_message. An
-EndOfEarlyData is an unexpected message. QUIC resumes through the same engine (tickets travel at
-the application level) and offers no 0-RTT; its early packets are the QUIC stack's to drop. A ticket over QUIC
-that permits early data names the limit 0xffffffff and no other (RFC 9001 section 4.6.1).
+EndOfEarlyData is an unexpected message. QUIC resumes through the same engine, its tickets at
+the application level.
 
 TLS 1.2 resumes from session tickets (RFC 5077) when both ends ask: `Resumption.tls12` on the
 client, `tls12_tickets` on the server, from the same cache and ring. An abbreviated TLS 1.2
@@ -1274,6 +1277,67 @@ the server's ChangeCipherSpec and Finished, then the client's two. A NewSessionT
 exactly when promised and before the server's ChangeCipherSpec, in a full handshake too, and the
 client keeps it only once the server's Finished has proven it. A resumed session reports the
 original handshake's authentication and key exchange group.
+
+### Early data over QUIC
+
+A client that resumes can send application data with its first message, before the server has said
+anything. Nothing in that message is the server's, so whoever sees it can send it again, and forward
+secrecy is the ticket's: these are what early data costs, whoever writes the protocol (RFC 9846 section
+8, RFC 9001 section 9.2). So it is off at both ends, and no program meets it without having written the
+word. The code of streams and DTLS cannot do it: `Hello` refuses to encode early_data for them, their
+options have no field for it, and what the engine says of early data ends such a connection.
+
+**The client** sets `early_data`. It is offered with a session whose server permits it, whose protocol is
+one the client offers now, and for which the client remembers something. What it remembers is its
+caller's: up to 256 bytes that `remember` keeps with every session of the connection, those that came
+already and those to come, since a transport's limits are known with the server's first flight and an
+application's settings only after the tickets. RFC 9000 section 7.4.1 has early data held to the limits
+the server had given; a session with none remembered would be held to nothing, so none goes out for it.
+Right behind the ClientHello come `early_offer`, which says the protocol, the suite and the remembered
+bytes, and the secret of the level `early`, so the first datagram can carry the data. With provisioned
+PSKs there is none: a key set up by hand has no protocol, suite or age bound to it. Under ECH the secret
+is over the inner hello, which is the one a server that takes the data reads.
+
+**The server** gives `early_data` a guard and the bytes its tickets remember. A ticket then says
+0xffffffff, the one limit QUIC has for it (RFC 9001 section 4.6.1; a client ends a connection whose ticket
+says another), and holds the guard's mark, the time it was issued in milliseconds and those bytes. A
+client's early data is refused at once after a retry request, without the ticket, with a ticket that is
+not its first identity, and under another suite than the ticket's; the protocol is the ticket's or the
+session does not resume (RFC 8446 section 4.2.10). For any other the caller is asked, once it has taken
+the client's transport parameters: `early_offer` gives it the ticket's bytes, and it refuses where it
+promises less now, as QUIC and HTTP/3 have it (RFC 9000 section 7.4.1, RFC 9114 section 7.2.4.2). Only its yes
+reaches the guard, so a refusal costs no place there. Then the verdict, the secret, and the entropy for
+the flight, which says early_data in EncryptedExtensions.
+
+**The verdict** is one event at each end, wherever early data was offered. A client has it before any
+secret of the application level: at the retry request, at a ServerHello without the ticket or under
+another suite, or at EncryptedExtensions. A server that says it takes what was not offered, or takes it in
+another protocol, ends the handshake. What was refused is not sent again here: whether it may be, and in
+which protocol, its sender knows. A refusal is never a failure, the session resumes all the same.
+
+**The guard** (`quic.ReplayGuard`) is ClientHello recording with a freshness check (RFC 9846 sections 8.2
+and 8.3). A first message was sent at the time its ticket was issued and the age the client gives it,
+added up. One sent more than the window (ten seconds) from now is refused; one within it is remembered by
+the first sixteen bytes of its binder, which was checked, and refused when it comes again. Those times
+stand under the binder, so a copy has the same, and it is remembered exactly as long as they could let it
+in. The guard refuses whenever it cannot know: a set of places is full, less than a window has passed
+since it was made, or the clock stands before a time it has forgotten messages of. The table is made whole
+by `init` and holds nothing else, so a flood takes no memory and costs its clients a round trip.
+
+One guard serves all handshakes, from any thread, behind one lock held for one set of sixteen places. The
+mark names it: servers that share ticket keys resume each other's sessions, and each refuses the early
+data of tickets that are not its guard's, so there is one place where a message can be taken, not one in
+each server (section 8.2's single storage zone). A server that starts again has a new mark.
+
+Both ends count a ticket's age from the time their handshake was given, which each reads once, so between
+two cloaks the sum is off by what one first message's way took more than the other's. Another
+implementation may count from the ticket itself, a round trip or so later, which the window covers. A
+ticket it sends long after its handshake seems older to a cloak client than it is, and that session's
+early data may be refused.
+
+There is no EndOfEarlyData in QUIC, and handshake bytes at the level `early` end the handshake (RFC 9001
+section 8.3). The secret goes to the key log as CLIENT_EARLY_TRAFFIC_SECRET. The packets, when the client
+stops sending them and which frames they may hold are the QUIC implementation's.
 
 ## Encrypted Client Hello
 

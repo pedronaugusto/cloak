@@ -18,9 +18,32 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
   `tls.Session.Custom.verify` may return.
 - `Trust.Snapshot.judge` (`certificates.Trust.Snapshot.judge`), until now marked private, returns `Trust.Snapshot.JudgeError`,
   which is `VerifyError` and `WrongVerificationRequest`. Migration: a `switch` that names each error needs one more case.
+- `tls.quic.Level` (`tls.quic.Handshake.Level`) has `early`, between `initial` and `handshake`: a `switch` over it needs
+  one more case, and an array indexed by it one more place. A handshake without early data has no event of that level,
+  and `tls.quic.Handshake.receive` at it is `UnexpectedMessage`. The handshake's private state has a place for it, in
+  `tls.quic.Handshake.partial` and `tls.quic.Handshake.Current`.
+- `tls.quic.Handshake.Event` has `early_offer` and `early_data`: a `switch` over it needs two more cases, which only a
+  handshake made with `early_data` reaches.
+- `tls.SessionCache.save` writes version 2 of its form, and `tls.SessionCache.load` reads that one alone: sessions saved by
+  an earlier release are `UnsupportedVersion`, and the first connection makes new ones. Its private `tls.SessionCache.table` counts connections. (Also as
+  `tls.Connection.SessionCache` and `tls.Session.SessionCache`.)
 
 ### Added
 
+- Early data (0-RTT) in QUIC, off unless each end asks for it. `early_data` in the options of
+  `tls.quic.Handshake.client` offers it with a resumed session whose server permits it; `early_data` in those of
+  `tls.quic.Handshake.server`, a `tls.quic.Handshake.EarlyData`, has its tickets permit it. The event `early_offer`
+  gives the protocol, the suite and the bytes kept with the session (`tls.quic.Handshake.EarlyOffer`), a `secret` event
+  of the level `early` the secret for `tls.quic.Keys`, and the event `early_data` whether the server took it
+  (`tls.quic.Handshake.EarlyVerdict`). A server answers its `early_offer` with `tls.quic.Handshake.allowEarlyData` or
+  `tls.quic.Handshake.refuseEarlyData`. A retry request, a session not resumed, another suite and another protocol
+  refuse early data, and the handshake goes on. TLS over streams and DTLS neither offer nor accept any.
+- `tls.quic.ReplayGuard` admits a client's first message with early data once: by its ticket's age within a window of ten
+  seconds, then by its binder. One guard serves every handshake of a server, from any thread, in memory of a fixed size,
+  and refuses when it is full, just made, or the clock went back. Servers that share ticket keys and not a guard refuse
+  the early data of each other's tickets.
+- `tls.quic.Handshake.remember` keeps up to `tls.quic.Handshake.max_remembered` bytes with a client's sessions, in
+  `tls.SessionCache` and in what it saves; `EarlyData.remembered` is a server's, sealed in its tickets.
 - `tls.quic.Keys`, the keys of QUIC's packets, in version 1 (RFC 9001) and version 2 (RFC 9369): made for a
   `tls.quic.Version` from a traffic secret and its suite, or from the client's first connection id for Initial packets.
   `seal`, `open`, `mask` for the header, and `next` for the keys of the following key phase. The key is expanded once and
