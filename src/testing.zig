@@ -19,6 +19,7 @@ pub const s2n = @import("crypto/field.zig").s2n;
 pub const x25519 = @import("crypto/x25519.zig");
 pub const edwards25519 = @import("crypto/edwards25519.zig");
 pub const suites = @import("tls/crypto/Suite.zig");
+pub const Epoch = @import("tls/record/Epoch.zig");
 pub const Exchange = @import("tls/crypto/Exchange.zig");
 pub const Hpke = @import("tls/crypto/Hpke.zig");
 pub const Duo = @import("testing/Duo.zig");
