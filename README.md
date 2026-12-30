@@ -208,6 +208,9 @@ The same client without I/O is `cloak.tls.Connection`: feed it bytes, write what
 
 <!-- BEGIN GENERATED zig build docs -- packets -->
 ```zig
+const std = @import("std");
+const cloak = @import("cloak");
+
 /// Seals one QUIC packet where it lies and hides its header. `packet` is the header, which ends in a
 /// packet number of four bytes, then the payload, then 16 bytes of room for the tag. `number` is the
 /// whole packet number, and never one these keys sealed before.

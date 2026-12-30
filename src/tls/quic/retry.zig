@@ -2,7 +2,6 @@
 //! show that who sent it saw the client's Initial packet, and that it came unchanged. Versions 1 and 2
 //! (RFC 9369 section 3.3.3) each have a key for it, printed in the RFC, so it keeps out nobody who did
 //! see that packet.
-const std = @import("std");
 const aegis = @import("aegis");
 const Keyed = @import("../crypto/Keyed.zig");
 const Keys = @import("Keys.zig");
@@ -37,8 +36,9 @@ pub fn tag(version: Version, connection_id: []const u8, packet: []const u8) TagE
 
 /// Checks a Retry packet a client received, whole, its tag included, in constant time. `connection_id`
 /// is the Destination Connection ID of the client's first Initial packet, and `version` that packet's:
-/// a Retry of another version fails. A packet that fails is to be dropped, as if it never came. Taking one Retry at most, and none after another packet of the
-/// server's, is the caller's (RFC 9000 section 17.2.5.2).
+/// a Retry of another version fails. A packet that fails is to be dropped, as if it never came. Taking
+/// one Retry at most, and none after another packet of the server's, is the caller's (RFC 9000 section
+/// 17.2.5.2).
 pub fn check(version: Version, connection_id: []const u8, packet: []const u8) CheckError!void {
     @setRuntimeSafety(true);
     if (packet.len < Keys.tag_length) return error.AuthenticationFailed;
