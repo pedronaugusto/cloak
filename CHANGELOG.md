@@ -4,6 +4,12 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+### Breaking
+
+- `tls.Session.VerifyError` has `WrongVerificationRequest`, for a request made for another trust: a `switch` that names
+  each error needs one more case. It is also in `tls.Session.Diagnostics.verification` and in what
+  `tls.Session.Custom.verify` may return.
+
 ### Added
 
 - `tls.quic.Keys`, the keys of QUIC's packets, in version 1 (RFC 9001) and version 2 (RFC 9369): made for a
@@ -20,8 +26,9 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 - `Trust.Snapshot.judge` answers a handshake's `Service.verify`, for a caller that drives `tls.Connection`,
   `tls.quic.Handshake` or `tls.dtls.Datagram` itself: it takes the request as it comes, by the portable verifier or the
   system's as the snapshot's policy says, and its receipt is the one the handshake takes. `Trust.Snapshot.Clock` says by
-  which time a system's verdict must still hold. (Also as `certificates.Trust.Snapshot.judge` and
-  `certificates.Trust.Snapshot.Clock`.)
+  which time a system's verdict must still hold. A request made for another generation of the trust is
+  `WrongVerificationRequest`, in `Trust.Snapshot.JudgeError`. (Also as `certificates.Trust.Snapshot.judge`,
+  `certificates.Trust.Snapshot.Clock` and `certificates.Trust.Snapshot.JudgeError`.)
 - `tls.Connection.VerifyFailure.of` gives the answer to that request for a verifier's error, by the same table as
   `tls.Session`; `tls.Connection.VerifyFailure.Error` is what it takes. (Also of `tls.quic.Handshake.VerifyFailure` and
   `tls.dtls.Datagram.VerifyFailure`.)

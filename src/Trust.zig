@@ -444,6 +444,8 @@ pub const Snapshot = struct {
         anchor_policies: []const types.AnchorPolicy = &.{},
     };
     pub const VerifyError = verifier.VerifyError;
+    /// `VerifyError`, and a request made for another generation of the trust.
+    pub const JudgeError = VerifyError || error{WrongVerificationRequest};
 
     /// Checks a chain against this snapshot: by the portable verifier, or, for the system's policy
     /// on macOS and Windows, by the system's verifier on the calling task and then the portable one
@@ -453,7 +455,7 @@ pub const Snapshot = struct {
     /// result is the caller's, to `deinit`.
     pub fn verify(s: Snapshot, gpa: std.mem.Allocator, options: VerifyOptions) VerifyError!types.Verification {
         @setRuntimeSafety(true);
-        return s.judge(gpa, .{
+        return s.verdict(gpa, .{
             .chain = options.chain,
             .identity = options.identity,
             .purpose = options.purpose,
@@ -478,10 +480,19 @@ pub const Snapshot = struct {
     /// Checks what a handshake asks to have verified (`tls.Connection.Service.verify`, and QUIC's and
     /// DTLS's), as `verify` checks a chain, and gives the receipt that answers it: the receipt carries
     /// the request's own token and generations, which the handshake holds it to. Pass the request as it
-    /// came, to the snapshot whose generation the handshake was made with; `verify` is for a chain no
-    /// handshake asked about. Snapshot and request are borrowed for the call; the result is the
-    /// caller's, to `deinit`.
-    pub fn judge(s: Snapshot, gpa: std.mem.Allocator, request: types.Request, clock: Clock) VerifyError!types.Verification {
+    /// came, to the snapshot whose generation the handshake was made with: one of another generation is
+    /// `WrongVerificationRequest`, and is not looked at. Generations are counted by each `Trust`, so
+    /// that tells a snapshot from the same `Trust`'s earlier and later ones, not from another's.
+    /// `verify` is for a chain no handshake asked about. Snapshot and request are borrowed for the
+    /// call; the result is the caller's, to `deinit`.
+    pub fn judge(s: Snapshot, gpa: std.mem.Allocator, request: types.Request, clock: Clock) JudgeError!types.Verification {
+        @setRuntimeSafety(true);
+        if (request.trust_generation != s.generation()) return error.WrongVerificationRequest;
+        return s.verdict(gpa, request, clock);
+    }
+
+    /// The verdict on `request`, whichever trust it names.
+    fn verdict(s: Snapshot, gpa: std.mem.Allocator, request: types.Request, clock: Clock) VerifyError!types.Verification {
         @setRuntimeSafety(true);
         // The system knows no policy for an anchor, so it cannot answer for a path held to one.
         if (s.systemPolicy() == .portable or request.anchor_policies.len != 0) return verifier.indexed(gpa, request, s.issuers());

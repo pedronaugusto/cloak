@@ -121,7 +121,8 @@ roots, as its policy says. `Snapshot.judge` is the same check of a request a han
 made, for whoever drives one, a `Session` among them. They are two because a handshake
 takes only a receipt made for its own request, by the token and the generations in it:
 `verify` writes the request itself, from a chain and a time, and there is no token to
-give; `judge` takes the handshake's as it is. Atomic reference counts control lifetime.
+give; `judge` takes the handshake's as it is, and refuses one of another generation, as a
+server that read its roots anew might pass. Atomic reference counts control lifetime.
 Mutable admission and native completion payloads each have one owner behind one
 `aegis.Guarded` lock. There is no hidden root store, background network fetch or
 thread owner.

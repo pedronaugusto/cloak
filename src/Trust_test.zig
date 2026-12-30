@@ -373,6 +373,12 @@ test "a snapshot judges a handshake's request, and the receipt answers that requ
     other = request;
     other.identity = .{ .dns = "other.example" };
     try expect.failure(error.IdentityMismatch, snapshot.judge(gpa, other, .{ .fixed = other.time }));
+    // A request made with an earlier snapshot of the trust is that one's to answer.
+    try trust.addDer(vector.root, .{});
+    const later = try trust.freeze();
+    defer later.deinit();
+    try std.testing.expect(later.generation() != snapshot.generation());
+    try expect.failure(error.WrongVerificationRequest, later.judge(gpa, request, .{ .fixed = request.time }));
 }
 
 test "a snapshot verifies by every option it is given" {

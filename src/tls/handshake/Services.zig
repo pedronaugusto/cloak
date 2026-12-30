@@ -51,11 +51,11 @@ pub const VerifyFailure = enum {
     /// What a verifier may refuse a chain with: the errors of cloak's own (`Trust.Snapshot.verify` and
     /// `judge`), `Failed` for a reason of the caller's that no other error names, and what kept it from
     /// a verdict.
-    pub const Error = certificates.verify.VerifyError || error{ OutOfMemory, Failed } || std.Io.Cancelable;
+    pub const Error = certificates.Trust.Snapshot.JudgeError || error{ OutOfMemory, Failed } || std.Io.Cancelable;
 
-    /// The failure that tells the peer of `err`. A verifier short of memory or canceled reached no
-    /// verdict: `internal`, for a caller that ends the handshake over it; the request is still open for
-    /// one that would rather ask again.
+    /// The failure that tells the peer of `err`. A verifier short of memory, canceled or given a
+    /// request of another trust reached no verdict: `internal`, for a caller that ends the handshake
+    /// over it; the request is still open for one that would rather ask again.
     pub fn of(err: Error) VerifyFailure {
         return switch (err) {
             error.NoTrustedPath => .untrusted,
@@ -64,7 +64,7 @@ pub const VerifyFailure = enum {
             error.MissingRevocation, error.InvalidRevocation, error.StaleRevocation, error.UnknownRevocation, error.UnsupportedRevocation => .bad_status,
             // A verifier's own refusal names no defect of the certificate.
             error.Failed => .unknown,
-            error.OutOfMemory, error.Canceled => .internal,
+            error.OutOfMemory, error.Canceled, error.WrongVerificationRequest => .internal,
             else => .bad_certificate,
         };
     }
@@ -188,5 +188,6 @@ test "a verifier's error is told to the peer as the reason it names, and one tha
         .{ error.MissingTransparency, .bad_certificate },
         .{ error.OutOfMemory, .internal },
         .{ error.Canceled, .internal },
+        .{ error.WrongVerificationRequest, .internal },
     }) |case| try expect.equal(case[1], VerifyFailure.of(case[0]));
 }
