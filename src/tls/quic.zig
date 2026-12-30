@@ -7,7 +7,10 @@ pub const Level = Handshake.Level;
 /// The keys of one direction at one level: a packet sealed, opened, its header masked, the keys of
 /// the next key phase, and Initial packets' keys.
 pub const Keys = @import("quic/Keys.zig");
+/// A Retry packet's integrity tag, made and checked.
+pub const retry = @import("quic/retry.zig");
 test {
     _ = Handshake;
     _ = Keys;
+    _ = retry;
 }

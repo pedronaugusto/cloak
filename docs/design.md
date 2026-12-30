@@ -946,7 +946,7 @@ or a run, and gives header masks; it neither parses nor writes a header, since w
 lies is QUIC's to know. It holds no count: the packet number, which must never repeat under a key, the
 key phase and the limits of RFC 9001 section 6.6 are the caller's, and a packet that does not open leaves
 the keys as they were, where a TLS record that does not open ends its epoch. Only version 1 has keys
-here, no 0-RTT ones among them.
+here, no 0-RTT ones among them. `quic.retry` is the Retry packet's tag, under a key the RFC prints.
 
 ## TLS 1.3 server
 
