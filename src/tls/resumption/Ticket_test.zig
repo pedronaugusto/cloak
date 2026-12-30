@@ -69,6 +69,44 @@ test "ticket seals and opens the session state under its ring key alone" {
     try std.testing.expect(!std.mem.eql(u8, sealed[25..], other[25..]));
 }
 
+test "a ticket that permits early data keeps the guard's mark, the time and the caller's bytes, up to their bound" {
+    var keys = try TicketKeys.init(std.testing.allocator, .{});
+    defer keys.deinit();
+    try keys.rotate(&@as([32]u8, @splat(3)), types.RealSeconds.fromRaw(1000).toTimestamp());
+    var snapshot = keys.acquire().?;
+    defer snapshot.release();
+    const longest: [Ticket.max_remembered]u8 = @splat(0xab);
+    // The longest of everything else too, so that the longest ticket is the one `max_length` says.
+    for ([_][]const u8{ "", "limits", &longest }) |remembered| {
+        var state = sample();
+        defer state.deinit();
+        state.client_pin = 7;
+        state.alpn_len = 255;
+        state.server_name_len = 253;
+        @memset(&state.alpn, 'a');
+        @memset(&state.server_name, 'n');
+        state.early = .{ .mark = @splat(0x4d), .issued = .fromRaw(1_000_250), .remembered = try .fromSlice(remembered) };
+        var buffer: [Ticket.max_length]u8 = undefined;
+        const sealed = Ticket.seal(snapshot.ring().issuing(1000).?, &@as([16]u8, @splat(4)), &state, &buffer);
+        if (remembered.len == longest.len) try expect.equal(@as(usize, Ticket.max_length), sealed.len);
+        var opened: Ticket.State = undefined;
+        try std.testing.expect(Ticket.open(snapshot.ring(), sealed, 1001, &opened));
+        defer opened.deinit();
+        const early = opened.early.?;
+        try expect.equalSlices(u8, &@as([16]u8, @splat(0x4d)), &early.mark);
+        try expect.equal(@as(i64, 1_000_250), early.issued.raw());
+        try expect.equalSlices(u8, remembered, early.remembered.constItems());
+    }
+    // One made without the word says nothing of early data.
+    var plain = sample();
+    defer plain.deinit();
+    var buffer: [Ticket.max_length]u8 = undefined;
+    var opened: Ticket.State = undefined;
+    try std.testing.expect(Ticket.open(snapshot.ring(), Ticket.seal(snapshot.ring().issuing(1000).?, &@as([16]u8, @splat(4)), &plain, &buffer), 1001, &opened));
+    defer opened.deinit();
+    try std.testing.expect(opened.early == null);
+}
+
 test "ticket property: a sealed state opens whole under its key, and any change, cut or other key is the one refusal" {
     // Ticket.open's promise: opened only by the ring key that sealed it, and every failure is the
     // same refusal (an unknown, retired, forged or malformed ticket), never a state.
@@ -106,6 +144,13 @@ fn sealedState(_: void, case: *shakedown.Case) !void {
     for (state.alpn[0..state.alpn_len]) |*byte| byte.* = shakedown.gen.intRange(case.source, u8, 0x21, 0x7e);
     state.server_name_len = shakedown.gen.intRange(case.source, u8, 0, 64);
     for (state.server_name[0..state.server_name_len]) |*byte| byte.* = shakedown.gen.intRange(case.source, u8, 'a', 'z');
+    if (shakedown.gen.boolean(case.source)) {
+        var remembered: [Ticket.max_remembered]u8 = undefined;
+        const length = shakedown.gen.intRange(case.source, usize, 0, remembered.len);
+        for (remembered[0..length]) |*byte| byte.* = shakedown.gen.int(case.source, u8);
+        state.early = .{ .mark = undefined, .issued = .fromRaw(shakedown.gen.int(case.source, i64)), .remembered = try .fromSlice(remembered[0..length]) };
+        for (&state.early.?.mark) |*byte| byte.* = shakedown.gen.int(case.source, u8);
+    }
     var salt: [16]u8 = undefined;
     for (&salt) |*byte| byte.* = shakedown.gen.int(case.source, u8);
 
@@ -125,6 +170,12 @@ fn sealedState(_: void, case: *shakedown.Case) !void {
     try expect.equal(state.client_authenticated, opened.client_authenticated);
     try expect.equal(state.server_raw, opened.server_raw);
     try expect.equalSlices(u8, &state.policy, &opened.policy);
+    try expect.equal(state.early == null, opened.early == null);
+    if (state.early) |*early| {
+        try expect.equalSlices(u8, &early.mark, &opened.early.?.mark);
+        try expect.equal(early.issued, opened.early.?.issued);
+        try expect.equalSlices(u8, early.remembered.constItems(), opened.early.?.remembered.constItems());
+    }
 
     var refused: Ticket.State = undefined;
     // One byte changed anywhere: the format, the key id, the salt, the body or the tag.
