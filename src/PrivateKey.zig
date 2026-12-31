@@ -755,6 +755,26 @@ fn parseReleased(gpa: std.mem.Allocator, bytes: []const u8, options: ParseOption
     key.deinit();
 }
 
+/// An `Io` that draws from a seed and does nothing else, so that a generation takes the same steps
+/// in every run: how many candidates an RSA prime takes is the draws' to say.
+const Drawn = struct {
+    rng: std.Random.ChaCha,
+    vtable: std.Io.VTable,
+
+    fn init(seed: u8) Drawn {
+        var vtable = std.Io.failing.vtable.*;
+        vtable.randomSecure = randomSecure;
+        return .{ .rng = .init(@splat(seed)), .vtable = vtable };
+    }
+    fn io(self: *Drawn) std.Io {
+        return .{ .userdata = self, .vtable = &self.vtable };
+    }
+    fn randomSecure(raw: ?*anyopaque, buffer: []u8) std.Io.RandomSecureError!void {
+        const self: *Drawn = @ptrCast(@alignCast(raw.?)); // this vtable receives the live aligned Drawn owned by the test
+        self.rng.fill(buffer);
+    }
+};
+
 fn generateReleased(gpa: std.mem.Allocator, io: std.Io, kind: Kind) GenerateError!void {
     const key = try generateKey(gpa, io, kind);
     key.deinit();
@@ -828,7 +848,10 @@ test "a parse, a generation, a signature, a decryption and a PKCS#8 reach less s
     }
     // A generation of each kind, RSA's at its widest, builds its key in the parse's depth.
     const kinds = [_]Kind{ .p256, .p384, .p521, .ed25519, .mldsa44, .mldsa87, .{ .rsa = .@"4096" } };
-    for (kinds) |kind| parsing = @max(parsing, aegis.secret.stackReach(4 * parse_stack, generateReleased, .{ gpa, std.testing.io, kind }));
+    for (kinds) |kind| {
+        var drawn: Drawn = .init(28);
+        parsing = @max(parsing, aegis.secret.stackReach(4 * parse_stack, generateReleased, .{ gpa, drawn.io(), kind }));
+    }
     if (parsing >= parse_stack or signing >= sign_stack or decrypting >= sign_stack or decrypting == 0) {
         std.debug.print("stack reached: parsing {d} of {d}, signing {d} and decrypting {d} of {d}\n", .{ parsing, parse_stack, signing, decrypting, sign_stack });
         return error.TestUnexpectedResult;
