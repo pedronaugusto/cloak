@@ -507,7 +507,11 @@ fn releaseQuic(options: QuicOptions, step: usize) !bool {
 /// What a key expands to, sixteen bytes at a time: AES's round keys, GHASH's powers, ChaCha20's key.
 fn addExpanded(needles: *Needles, bytes: []const u8) !void {
     var at: usize = 0;
-    while (at + 16 <= bytes.len) : (at += 16) try needles.add(bytes[at..][0..16]);
+    while (at + 16 <= bytes.len) : (at += 16) {
+        const piece = bytes[at..][0..16];
+        // One byte over and over, as a few pieces of AES's bitsliced round keys are, is in any erased memory too.
+        if (!std.mem.allEqual(u8, piece, piece[0])) try needles.add(piece);
+    }
 }
 
 fn addPacketKeys(needles: *Needles, keys: *const PacketKeys) !void {
