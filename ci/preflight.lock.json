@@ -12,10 +12,22 @@
   },
   "measured": {
     "legs_seconds": {
-      "ReleaseSafe": 223,
+      "ReleaseSafe": 224,
       "ReleaseFast": 440,
       "hardened": 221,
       "coverage": 127
+    },
+    "steps_seconds": {
+      "documented snippets": 2,
+      "lint-types": 317,
+      "link x86-linux-musl": 61,
+      "test x86-linux-musl": 600,
+      "link x86_64-freebsd": 63,
+      "link x86_64-netbsd": 54,
+      "source checks": 190,
+      "link aarch64-linux-gnu": 36,
+      "link x86_64-linux-musl": 17,
+      "link x86_64-openbsd": 36
     }
   }
 }
