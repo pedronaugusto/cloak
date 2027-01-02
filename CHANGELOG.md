@@ -4,6 +4,14 @@ All notable changes are documented here, following [Keep a Changelog 1.1.0](http
 
 ## [Unreleased]
 
+### Breaking
+
+- `tls.offload.linux.Capabilities` and `tls.offload.freebsd.Capabilities` are one type, where they were two with the same
+  fields and functions. So `tls.offload.freebsd.probe`, `tls.offload.freebsd.Capabilities.supports` and
+  `tls.offload.freebsd.Capabilities.rekeys`, and those of `tls.offload.linux`, return and take that one. Migration: code
+  that names either type compiles as it is; code that tells the two types apart, as a `switch` over types does, has one
+  case fewer.
+
 ## [0.28.0] - 2026-12-30
 
 ### Breaking
