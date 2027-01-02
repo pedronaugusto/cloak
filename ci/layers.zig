@@ -11,7 +11,7 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "trust", .patterns = &.{"src/Trust.zig"} },
     .{ .name = "certificates module", .patterns = &.{"src/certificates.zig"} },
     .{ .name = "TLS wire and crypto", .patterns = &.{ "src/tls/wire.zig", "src/tls/wire/**", "src/tls/crypto.zig", "src/tls/crypto/**" } },
-    .{ .name = "TLS kernel keys", .patterns = &.{"src/tls/offload/Keys.zig"} },
+    .{ .name = "TLS kernel keys", .patterns = &.{ "src/tls/offload/Keys.zig", "src/tls/offload/Capabilities.zig" } },
     .{ .name = "TLS record", .patterns = &.{ "src/tls/record.zig", "src/tls/record/**" } },
     .{ .name = "TLS resumption", .patterns = &.{ "src/tls/resumption.zig", "src/tls/resumption/**" } },
     .{ .name = "TLS handshake", .patterns = &.{ "src/tls/handshake.zig", "src/tls/handshake/**" } },

@@ -179,7 +179,7 @@ test "client hello without an extension block parses and offers no version" {
 /// A ClientHello whose extension block is supported_versions and `n` one-byte extensions with
 /// IDs spread over every high byte, in the order `order` gives (0: ascending, 1: descending),
 /// the extension of index `changed` (if any) holding another byte.
-fn spreadHello(out: []u8, n: usize, order: u1, changed: ?usize) ![]const u8 {
+fn spreadHello(out: []u8, n: usize, order: u1, changed: ?usize) []const u8 {
     const prefix = "\x03\x03rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\x00\x00\x02\x13\x01\x01\x00";
     const versions = "\x00\x2b\x00\x03\x02\x03\x04";
     var at: usize = 4 + prefix.len + 2;
@@ -205,11 +205,11 @@ test "F101 catalogue_extension_count_unbounded_unique (the retry fingerprint cov
     var a: [8192]u8 = undefined;
     var b: [8192]u8 = undefined;
     for ([_]usize{ 3, 64, 200, 1000 }) |n| {
-        const first = try ClientHello.parse(try spreadHello(&a, n, 0, null), .stream);
-        const same = try ClientHello.parse(try spreadHello(&b, n, 0, null), .stream);
+        const first = try ClientHello.parse(spreadHello(&a, n, 0, null), .stream);
+        const same = try ClientHello.parse(spreadHello(&b, n, 0, null), .stream);
         try expect.equal(first.fingerprint(), same.fingerprint());
         for ([_]usize{ 0, n / 2, n - 1 }) |i| {
-            const other = try ClientHello.parse(try spreadHello(&b, n, 0, i), .stream);
+            const other = try ClientHello.parse(spreadHello(&b, n, 0, i), .stream);
             try std.testing.expect(!std.mem.eql(u8, &first.fingerprint(), &other.fingerprint()));
         }
     }
@@ -221,12 +221,12 @@ test "F104 catalogue_retry_hello_extension_order (the retry fingerprint binds ev
     var a: [8192]u8 = undefined;
     var b: [8192]u8 = undefined;
     for ([_]usize{ 3, 64, 1000 }) |n| {
-        const ascending = try ClientHello.parse(try spreadHello(&a, n, 0, null), .stream);
-        const descending = try ClientHello.parse(try spreadHello(&b, n, 1, null), .stream);
+        const ascending = try ClientHello.parse(spreadHello(&a, n, 0, null), .stream);
+        const descending = try ClientHello.parse(spreadHello(&b, n, 1, null), .stream);
         try expect.equal(ascending.fingerprint(), descending.fingerprint());
         // Reordered and changed is still a different hello, wherever the change sits.
         for ([_]usize{ 0, n / 2, n - 1 }) |i| {
-            const changed = try ClientHello.parse(try spreadHello(&b, n, 1, i), .stream);
+            const changed = try ClientHello.parse(spreadHello(&b, n, 1, i), .stream);
             try std.testing.expect(!std.mem.eql(u8, &ascending.fingerprint(), &changed.fingerprint()));
         }
     }

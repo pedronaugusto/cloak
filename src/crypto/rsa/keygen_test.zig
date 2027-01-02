@@ -96,8 +96,8 @@ test "the fixed-step gcd of two odd values is the integers' gcd" {
         if (mb.isEven()) try mb.addScalar(&mb, common);
         var la: [4]u64 = @splat(0);
         var lb: [4]u64 = @splat(0);
-        try toLimbs(&ma, la[0..k]);
-        try toLimbs(&mb, lb[0..k]);
+        toLimbs(&ma, la[0..k]);
+        toLimbs(&mb, lb[0..k]);
         var g: [4]u64 = undefined;
         keygen.gcdOdd(g[0..k], la[0..k], lb[0..k]);
         var expected = try Managed.init(gpa);
@@ -107,7 +107,7 @@ test "the fixed-step gcd of two odd values is the integers' gcd" {
     }
 }
 
-fn toLimbs(m: *const Managed, out: []u64) !void {
+fn toLimbs(m: *const Managed, out: []u64) void {
     var bytes: [8 * 4]u8 = @splat(0);
     m.toConst().writeTwosComplement(bytes[0 .. 8 * out.len], .little);
     for (out, 0..) |*limb, i| limb.* = std.mem.readInt(u64, bytes[8 * i ..][0..8], .little);
@@ -127,14 +127,14 @@ test "a division by a small factor of a multiple of it is exact" {
         defer factor.deinit();
         try product.mul(&product, &factor);
         var limbs: [16]u64 = undefined;
-        try toLimbsWide(&product, &limbs);
+        toLimbsWide(&product, &limbs);
         var out: [16]u64 = undefined;
         keygen.divideSmall(&out, &limbs, g);
         try expect.equalSlices(u64, &x, &out);
     }
 }
 
-fn toLimbsWide(m: *const Managed, out: []u64) !void {
+fn toLimbsWide(m: *const Managed, out: []u64) void {
     var bytes: [8 * 16]u8 = @splat(0);
     m.toConst().writeTwosComplement(bytes[0 .. 8 * out.len], .little);
     for (out, 0..) |*limb, i| limb.* = std.mem.readInt(u64, bytes[8 * i ..][0..8], .little);
